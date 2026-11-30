@@ -1,0 +1,90 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { collectNodeAssetRefs } from "../src/capture/assetrefs";
+import type { KageNode } from "../src/ir/schema";
+import { resolveJobDir } from "../src/util/jobdir";
+
+function node(patch: Partial<KageNode> & Pick<KageNode, "id">): KageNode {
+  return {
+    parent: null,
+    depth: 0,
+    tag: "div",
+    rect: [0, 0, 10, 10],
+    style: {},
+    ...patch,
+  } as KageNode;
+}
+
+describe("collectNodeAssetRefs", () => {
+  it("收 img 主图、背景图、伪元素背景图三类", () => {
+    const refs = collectNodeAssetRefs([
+      node({ id: "n0", tag: "img", src: "https://a.com/1.png" }),
+      node({ id: "n1", bg: ["https://a.com/2.png"] }),
+      node({
+        id: "n2",
+        pse: { before: { content: '""', style: { "background-image": 'url("https://a.com/3.png")' } } },
+      }),
+    ]);
+    expect(refs).toEqual([
+      { url: "https://a.com/1.png", kind: "image" },
+      { url: "https://a.com/2.png", kind: "background" },
+      { url: "https://a.com/3.png", kind: "background" },
+    ]);
+  });
+
+  it("同一 URL 被多处引用只收一次（素材清单不能重复下载）", () => {
+    const refs = collectNodeAssetRefs([
+      node({ id: "n0", tag: "img", src: "https://a.com/x.png" }),
+      node({ id: "n1", bg: ["https://a.com/x.png"] }),
+    ]);
+    expect(refs).toHaveLength(1);
+  });
+
+  it("内联 data: URI 不算外部素材", () => {
+    const refs = collectNodeAssetRefs([
+      node({ id: "n0", tag: "img", src: "data:image/png;base64,AAAA" }),
+      node({ id: "n1", bg: ["data:image/svg+xml,%3Csvg%3E"] }),
+    ]);
+    expect(refs).toEqual([]);
+  });
+
+  it("空树返回空数组", () => {
+    expect(collectNodeAssetRefs([])).toEqual([]);
+  });
+});
+
+describe("resolveJobDir", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "kage-jobs-"));
+    // 一个正常任务
+    await mkdir(path.join(root, "20260101000000-aaaaaaaa"), { recursive: true });
+    await writeFile(path.join(root, "20260101000000-aaaaaaaa", "capture.json"), "{}");
+    // 一个采集失败留下的空壳（目录更晚，但没有 capture.json）
+    await mkdir(path.join(root, "20260101000001-bbbbbbbb"), { recursive: true });
+  });
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("latest 跳过没有快照的空壳任务", async () => {
+    const dir = await resolveJobDir(undefined, root, "capture.json");
+    expect(path.basename(dir)).toBe("20260101000000-aaaaaaaa");
+  });
+
+  it("指定的任务缺快照时给出可读原因，而不是 ENOENT", async () => {
+    await expect(
+      resolveJobDir(path.join(root, "20260101000001-bbbbbbbb"), root, "capture.json"),
+    ).rejects.toThrow(/缺少 capture\.json/);
+  });
+
+  it("根目录里没有可用任务时报明确错误", async () => {
+    await expect(resolveJobDir(undefined, path.join(root, "nope"), "capture.json")).rejects.toThrow(
+      /先跑一次 capture/,
+    );
+  });
+});

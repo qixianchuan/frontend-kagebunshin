@@ -8,6 +8,7 @@ import {
 } from "../ir/schema";
 import { makeJobId } from "../util/hash";
 import { downloadAssets } from "./assets";
+import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
 
 export interface CaptureOptions {
@@ -178,9 +179,38 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
 
     log(`提取移动端 DOM（${mobileViewport.width}）…`);
     const rawMobile = (await page.evaluate(EXTRACT_SCRIPT)) as RawExtract;
-    const mobileCapture = {
+    timings.shots = Date.now() - tShots;
+
+    log(`下载素材 ${raw.assets.length} 个…`);
+    const tAssets = Date.now();
+    const assets = await downloadAssets(raw.assets, assetsDir, {
+      referer: raw.meta.url,
+      ua: raw.meta.ua,
+    });
+    timings.assets = Date.now() - tAssets;
+
+    // 移动端快照必须带上素材清单，否则 out-mobile/ 里所有图片都退回远程 URL：
+    // 产物看着能打开，断网就全是破图，且移动端还原度秘密依赖原站可访问。
+    // 素材按「桌面 + 移动」两份节点引用的并集裁剪，避免漏掉只在窄视口出现的图。
+    const mobileRefs = collectNodeAssetRefs(rawMobile.nodes as unknown as KageNode[]);
+    const mobileAssetUrls = new Set(mobileRefs.map((r) => r.url));
+    const mobileAssets = assets.filter((a) => mobileAssetUrls.has(a.url));
+
+    // 移动端独有（桌面端未出现）的素材此前根本没进下载队列，这里补下并合并。
+    const knownUrls = new Set(assets.map((a) => a.url));
+    const missing = mobileRefs.filter((r) => !knownUrls.has(r.url) && !r.url.startsWith("data:"));
+    if (missing.length > 0) {
+      log(`补下移动端独有素材 ${missing.length} 个…`);
+      const extra = await downloadAssets(missing, assetsDir, {
+        referer: raw.meta.url,
+        ua: raw.meta.ua,
+      });
+      mobileAssets.push(...extra);
+    }
+
+    const mobileCapture: CaptureResult = {
       irVersion: KAGE_IR_VERSION,
-      kind: "capture" as const,
+      kind: "capture",
       meta: {
         url: options.url,
         finalUrl: rawMobile.meta.url,
@@ -197,21 +227,12 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
         timings: {},
       },
       nodes: rawMobile.nodes as unknown as KageNode[],
-      assets: [] as CaptureResult["assets"],
+      assets: mobileAssets,
       shots: mobileShots,
       risks: rawMobile.risks as CaptureResult["risks"],
       stats: rawMobile.stats,
     };
     await writeFile(path.join(dir, "capture-mobile.json"), JSON.stringify(mobileCapture), "utf8");
-    timings.shots = Date.now() - tShots;
-
-    log(`下载素材 ${raw.assets.length} 个…`);
-    const tAssets = Date.now();
-    const assets = await downloadAssets(raw.assets, assetsDir, {
-      referer: raw.meta.url,
-      ua: raw.meta.ua,
-    });
-    timings.assets = Date.now() - tAssets;
 
     if (httpStatus >= 400) {
       raw.risks.push({

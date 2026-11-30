@@ -2,6 +2,7 @@ import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
+import { prunePaintless } from "./prune";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
@@ -35,6 +36,8 @@ export interface TranspileOptions {
   snapshot?: string;
   /** 产物目录后缀，移动端用 out-mobile，避免覆盖桌面产物 */
   outSuffix?: string;
+  /** 是否剪掉不产生任何像素的空壳节点（默认 true，靠像素比对兜底） */
+  prune?: boolean;
 }
 
 export interface TranspileResult {
@@ -43,6 +46,8 @@ export interface TranspileResult {
   route: string;
   cssPath?: string;
   renderedCount: number;
+  /** 被剪掉的不产生像素的节点数 */
+  prunedCount: number;
   localAssetRefs: number;
   remoteAssetRefs: number;
   /** 生成的 CSS 规则条数 */
@@ -166,7 +171,13 @@ export async function transpile(
 
   const body: string[] = [];
 
-  for (const node of raw.nodes) {
+  // 剪枝必须在拍平之后：此时父子关系已丢弃、不存在继承与裁切，
+  // 「自己没画东西」等价于「删了对像素没影响」。实测 vuejs 首页可剪掉 73% 节点。
+  const { kept, prunedCount } = options.prune === false
+    ? { kept: raw.nodes, prunedCount: 0 }
+    : prunePaintless(raw.nodes);
+
+  for (const node of kept) {
     const meta =
       (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;
 
@@ -268,6 +279,7 @@ ${body.join("\n")}
     route,
     cssPath,
     renderedCount: body.length,
+    prunedCount,
     localAssetRefs: localRefs,
     remoteAssetRefs: remoteRefs,
     cssRuleCount: rules.length,

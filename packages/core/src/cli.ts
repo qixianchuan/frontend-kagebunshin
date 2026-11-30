@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { capture } from "./capture/capture";
 import { transpile } from "./codegen/transpile";
 import { CaptureResultSchema } from "./ir/schema";
+import { resolveJobDir } from "./util/jobdir";
 import { verifyJob } from "./verify/verify";
 
 function formatBytes(n: number): string {
@@ -41,19 +42,9 @@ function parseViewport(input: string | undefined, fallback: { width: number; hei
   return { width: Number(m[1]), height: Number(m[2]) };
 }
 
-/** 支持 `--job latest` 或直接给 jobs/xxx 路径 */
-async function resolveJobDir(input: string | undefined, outRoot = "jobs"): Promise<string> {
-  if (!input || input === "latest") {
-    const entries = await readdir(outRoot, { withFileTypes: true }).catch(() => []);
-    const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
-    const last = dirs[dirs.length - 1];
-    if (!last) throw new Error(`产物目录 ${outRoot} 为空，先跑一次 capture`);
-    return path.join(outRoot, last);
-  }
-  const asPath = input.replace(/\\/g, "/");
-  const s = await stat(asPath).catch(() => null);
-  if (s?.isDirectory()) return asPath;
-  return path.join(outRoot, asPath);
+/** 支持 `--job latest` 或直接给 jobs/xxx 路径；移动端构建要求 capture-mobile.json 存在 */
+async function resolveJob(input: string | undefined, outRoot: string | undefined, snapshot: string) {
+  return resolveJobDir(input, outRoot ?? "jobs", snapshot);
 }
 
 const HELP = `
@@ -147,7 +138,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "build-mobile") {
-    const dir = await resolveJobDir(rest[0], flags.out);
+    const dir = await resolveJob(rest[0], flags.out, "capture-mobile.json");
     const res = await transpile(dir, {
       css: (flags.css as "inline" | "file") ?? "file",
       cssDir: flags["css-dir"],
@@ -165,7 +156,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "build") {
-    const dir = await resolveJobDir(rest[0], flags.out);
+    const dir = await resolveJob(rest[0], flags.out, "capture.json");
     const res = await transpile(dir, {
       css: (flags.css as "inline" | "file") ?? "file",
       cssDir: flags["css-dir"],
@@ -175,7 +166,7 @@ async function main(): Promise<void> {
     console.log(`
 ✔ 直译完成  ${res.htmlPath}
   路由      ${res.route} → ${res.fileName}
-  节点      ${res.renderedCount} 个 div/img（伪元素也拍平）
+  节点      ${res.renderedCount} 个 div/img（伪元素也拍平，剪掉无像素节点 ${res.prunedCount}）
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
   素材引用  本地 ${res.localAssetRefs}  远程 ${res.remoteAssetRefs}
   体积      index.html ${formatBytes(size)}`);

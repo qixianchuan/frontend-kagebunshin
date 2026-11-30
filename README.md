@@ -24,6 +24,7 @@
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
 | [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 33 单测 + 6 站 E2E 回归 + 移动端验证，命名/404 两个 bug | v1 |
+| [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -57,14 +58,14 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 33 个单测（路由/schema/直译/css 前缀/XSS）
+npm test                    # 56 个单测（路由/schema/直译/css 前缀/XSS/剪枝/素材清单）
 npm run e2e                 # 6 站全链路回归，出对照表（基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
 node scripts/verify-mobile.mjs   # 375 视口产物比对
 ```
 
-**回归基线（2026-11-30）**：example 97.6 / vuejs 97.2 / vuejs 内页 96.3 / apple 95.4 / people 94.4 / element-plus 97.3，平均 **96.4**，移动端 vuejs **98.1**。
+**回归基线（2026-11-30）**：example 97.6 / vuejs 98.6 / vuejs 内页 96.8 / apple 95.4 / people 94.4 / element-plus 97.3，平均 **96.7**，移动端 vuejs **97.1**。
 
 页面命名默认按路由推断，需要改名用 `--name` 覆盖：
 
@@ -84,9 +85,12 @@ packages/
     src/capture/script.ts   注入页面的采集脚本（一次 evaluate 拿全量）
     src/capture/capture.ts  浏览器生命周期、多视口、截图、编排
     src/capture/assets.ts   素材下载（并发 + 失败降级）
+    src/capture/assetrefs.ts  从节点树收集素材引用（桌面/移动端共用）
     src/codegen/transpile.ts  直译：capture.json → index.html + css/style.css
+    src/codegen/prune.ts      剪掉不产生像素的空壳节点（产物 591→150 条规则）
     src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
-    src/cli.ts              命令行入口（capture / build / all）
+    src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
+    src/cli.ts              命令行入口（capture / build / build-mobile / all）
 jobs/                       运行时产物（gitignore）
 fixtures/                   测试站点快照 + 基线分（D9）
 docs/                       规划与落地记录
@@ -94,15 +98,17 @@ docs/                       规划与落地记录
 
 ## 当前状态
 
-**D1 + D3 完成**：
+**D1 + D3 + D7(剪枝) 完成**：
 
 - 采集器跑通 4 个真实站点（252~1106 节点，素材 51~87 个，单页 10~18 秒）
 - 直译产出 `index.html` + `css/style.css` + `assets/`（自包含，可直接双击打开）
-- 还原度实测：**people.com.cn 94.4**、**apple 95.4**、**vuejs.org 内页 96.3**、**example.com 97.6**
+- 还原度实测：**vuejs 首页 98.6**、**example 97.6**、**element-plus 97.3**、**vuejs 内页 96.8**、**apple 95.4**、**people 94.4**
+- DOM 剪枝：不产生像素的空壳节点被剪掉，产物 CSS 规则 **591 → 150（−74.6%）**，差异像素逐位相同
+- 移动端产物素材已本地化（此前全为远程 URL，断网即破图）
 - 产物健康检查全绿（0 console 错误 / 0 失败请求 / 0 破图）：`npm run check-output`
 - 页面命名按路由推断，`--name` 可覆盖
 
-下一步 **D4 布局推断**（把绝对定位还原成 flex row/column，减层提可读性）→ **D2 令牌提取** → D5 评分升级。
+下一步 **D4 布局推断**（把绝对定位还原成 flex row/column，减层提可读性）→ **D2 令牌提取** → D5 评分升级。详见 [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md)。
 
 ## 边界
 

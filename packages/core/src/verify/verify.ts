@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
-import { chromium } from "playwright-core";
+import { chromium, type Browser } from "playwright-core";
 import type { CaptureResult } from "../ir/schema";
 
 export interface VerifyResult {
@@ -21,8 +21,38 @@ export interface VerifyResult {
   renderSize: { width: number; height: number };
 }
 
-/** 裁到两张图共同的尺寸（高度常差几像素，直接比会全员错位） */
-function cropTo(png: PNG, width: number, height: number): PNG {
+const VERIFY_ARGS = [
+  "--hide-scrollbars",
+  "--font-render-hinting=none",
+  "--disable-lcd-text",
+  "--force-device-scale-factor=1",
+];
+
+/**
+ * 启动用于渲染分身的浏览器。
+ * 顺序与采集侧一致：显式 channel → 本机 chrome → msedge → Playwright 自带内核。
+ * 内置内核未安装时会给出安装提示，而不是把「环境缺失」误报成「还原度失败」。
+ */
+async function launchForVerify(channel?: string): Promise<Browser> {
+  const candidates = channel ? [channel] : ["chrome", "msedge", ""];
+  const errors: string[] = [];
+  for (const c of candidates) {
+    try {
+      return await chromium.launch({
+        headless: true,
+        args: VERIFY_ARGS,
+        ...(c ? { channel: c } : {}),
+      });
+    } catch (err) {
+      errors.push(`${c || "bundled"}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    }
+  }
+  throw new Error(
+    `无法启动用于比对的浏览器：\n  ${errors.join("\n  ")}\n提示：装一个 Chrome，或用 --channel 指定，或执行 npx playwright install chromium`,
+  );
+}
+
+/** 裁到两张图共同的尺寸（高度常差几像素，直接比会全员错位） */function cropTo(png: PNG, width: number, height: number): PNG {
   if (png.width === width && png.height === height) return png;
   const out = new PNG({ width, height });
   for (let y = 0; y < height; y++) {
@@ -33,15 +63,33 @@ function cropTo(png: PNG, width: number, height: number): PNG {
   return out;
 }
 
+export interface VerifyOptions {
+  /** 浏览器通道；不传则按 chrome → msedge → 内置 顺序回退 */
+  channel?: string;
+  /** 产物目录名，默认 out；移动端比对用 out-mobile */
+  outDirName?: string;
+  /** 原站截图文件名，默认 1440.png */
+  shotName?: string;
+}
+
 /**
  * 渲染分身后与原站截图做像素比对。
  *
  * 注意：这里只做「首屏整页」比对，不做分区域加权——MVP 阶段先看一个总账。
  */
-export async function verifyJob(jobDir: string, channel?: string): Promise<VerifyResult> {
+export async function verifyJob(
+  jobDir: string,
+  channelOrOptions?: string | VerifyOptions,
+): Promise<VerifyResult> {
+  const options: VerifyOptions =
+    typeof channelOrOptions === "string" ? { channel: channelOrOptions } : (channelOrOptions ?? {});
+  const channel = options.channel;
+  const outName = options.outDirName ?? "out";
+  const shotName = options.shotName ?? "1440.png";
+
   const raw = JSON.parse(await readFile(path.join(jobDir, "capture.json"), "utf8")) as CaptureResult;
   // 产物文件名可配置，优先读清单
-  const outDir = path.join(jobDir, "out");
+  const outDir = path.join(jobDir, outName);
   let htmlPath = path.join(outDir, "index.html");
   try {
     const manifest = JSON.parse(await readFile(path.join(outDir, "kage.manifest.json"), "utf8")) as {
@@ -54,22 +102,16 @@ export async function verifyJob(jobDir: string, channel?: string): Promise<Verif
   if (!(await stat(htmlPath).catch(() => null))) {
     throw new Error(`找不到产物 HTML：${htmlPath}，先跑 kage build`);
   }
-  const originalPath = path.join(jobDir, "shots", "1440.png");
-  const renderPath = path.join(jobDir, "out", "render.png");
-  const diffPath = path.join(jobDir, "out", "diff.png");
+  const originalPath = path.join(jobDir, "shots", shotName);
+  const renderPath = path.join(outDir, "render.png");
+  const diffPath = path.join(outDir, "diff.png");
 
   const width = raw.meta.viewport.width;
 
-  const browser = await chromium.launch({
-    headless: true,
-    args: [
-      "--hide-scrollbars",
-      "--font-render-hinting=none",
-      "--disable-lcd-text",
-      "--force-device-scale-factor=1",
-    ],
-    ...(channel ? { channel } : {}),
-  });
+  // 与采集侧同一套回退顺序：优先本机 chrome / msedge，最后才试 Playwright 自带内核。
+  // 之前只传 channel 时，CLI 不带 --channel 就直接去启动自带内核，
+  // 机器上没装 chromium 的会整条评分链路失败——而采集明明跑通了，很容易误判成采集问题。
+  const browser = await launchForVerify(channel);
 
   try {
     const context = await browser.newContext({

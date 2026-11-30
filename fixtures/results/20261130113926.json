@@ -1,0 +1,31 @@
+{
+  "stamp": "20261130113926",
+  "summary": {
+    "total": 1,
+    "pass": 1,
+    "warn": 0,
+    "fail": 0,
+    "error": 0,
+    "avgScore": 97.6
+  },
+  "rows": [
+    {
+      "id": "example",
+      "url": "https://example.com",
+      "score": 97.6,
+      "baseline": 97.6,
+      "delta": 0,
+      "nodes": 13,
+      "assets": 0,
+      "assetFail": 0,
+      "ms": 6620,
+      "fileName": "index.html",
+      "nameOk": true,
+      "healthErrors": 0,
+      "brokenImgs": 0,
+      "cssMissing": 0,
+      "status": "PASS",
+      "note": ""
+    }
+  ]
+}
