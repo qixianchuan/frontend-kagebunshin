@@ -27,6 +27,7 @@
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77 | v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
+| [docs/14-D2-令牌提取.md](docs/14-D2-令牌提取.md) | D2 令牌提取：OKLCH 颜色聚类、间距栅格判据、字阶规范化 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -62,9 +63,10 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 147 个单测（路由/schema/直译/剪枝/布局推断/边框/引用校验/参数解析/QA 几何断言）
+npm test                    # 188 个单测（路由/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/引用校验/参数解析）
 npm run e2e                 # 6 站全链路回归，出对照表（基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
+npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
 node scripts/verify-mobile.mjs   # 375 视口产物比对
 ```
@@ -95,6 +97,8 @@ packages/
     src/codegen/transpile.ts  直译：capture.json → index.html + css/style.css
     src/codegen/prune.ts      剪枝：只剪叶子空壳，保留承载布局的结构容器
     src/codegen/layout.ts     布局推断：兄弟节点几何反推 flex row/column（纯函数）
+    src/distill/color.ts      颜色科学：sRGB↔OKLCH、ΔE 感知距离、色阶生成
+    src/distill/tokens.ts     令牌提取：颜色/字体/间距/圆角/阴影（纯函数）
     src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
     src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
@@ -108,7 +112,7 @@ docs/                       规划与落地记录
 
 ## 当前状态
 
-**D1 + D3 + D7(剪枝) + D4(布局推断) 完成**：
+**D1 + D3 + D7(剪枝) + D4(布局推断) + D2(令牌提取) 完成**：
 
 - 采集器跑通 6 个真实站点（252~1118 节点，单页 15~60 秒）
 - 直译产出 `index.html` + `css/style.css` + `assets/`（自包含，可直接双击打开）
@@ -126,7 +130,12 @@ docs/                       规划与落地记录
 > 还原父子嵌套修正 z 序。**D4 的价值是产物结构可读、人改得动代码，不是分数变高。**
 > 详见 [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) §8b。
 
-下一步 **D2 令牌提取**（`design-system.json`）→ D5 评分升级（分区域加权 + 结构相似度）。
+- **D2 令牌提取**：`kage tokens` 产出 `design-system.json`，5 类令牌（颜色含 10 档色阶 /
+  语义字阶 / 间距 / 圆角 / 阴影）。颜色用 OKLCH + ΔE 感知距离聚类，间距自动判定栅格体系
+  （有栅格的走 4px 刻度，没有的保留原始值不吸附）
+
+下一步 **令牌接入直译器**（`padding-top:16px` → `var(--space-4)`，前提像素逐位不变）
+→ **D5 评分升级**（分区域加权 + 结构相似度）。详见 [docs/14-D2-令牌提取.md](docs/14-D2-令牌提取.md)。
 
 ## 边界
 
