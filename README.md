@@ -50,7 +50,16 @@ shots/375.png        移动端整页截图
 capture.json         采集快照（IR 的唯一输入，可落盘、可重放）
 ```
 
-常用参数：`--css file|inline`、`--css-dir css`、`--channel chrome|msedge`、`--viewport 1440x900`、`--mobile 375x812`、`--out <dir>`。
+常用参数：`--css file|inline`、`--css-dir css`、`--name aboutus.html`、`--channel chrome|msedge`、`--viewport 1440x900`、`--out <dir>`。
+
+页面命名默认按路由推断，需要改名用 `--name` 覆盖：
+
+| 路由 | 默认文件名 |
+| --- | --- |
+| `/` | `index.html` |
+| `/about` · `/about/` | `about.html` |
+| `/news/list` | `list.html`（取最后一段，同织梦「栏目/文档命名」习惯） |
+| 任意 | `--name aboutus.html` 强制指定 |
 
 ## 目录
 
@@ -74,7 +83,9 @@ docs/                       规划与落地记录
 **D1 + D3 完成**：
 
 - 采集器跑通 4 个真实站点（252~1106 节点，素材 51~87 个，单页 10~18 秒）
-- 直译产出 `index.html` + `css/style.css` + `assets/`，**people.com.cn 还原度 94.0**（Gate 1 要求 ≥75，通过）
+- 直译产出 `index.html` + `css/style.css` + `assets/`（自包含，可直接双击打开）
+- 还原度实测：**people.com.cn 94.0**、**vuejs.org 内页 96.3**（Gate 1 要求 ≥75，通过）
+- 页面命名按路由推断，`--name` 可覆盖
 
 下一步 **D4 布局推断**（把绝对定位还原成 flex row/column，减层提可读性）→ **D2 令牌提取** → D5 评分升级。
 

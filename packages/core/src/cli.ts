@@ -72,6 +72,7 @@ kage — 前端影分身之术 CLI
   --settle <ms>      稳定等待（默认 700）
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
   --css-dir <name>   CSS 目录名（默认 css）
+  --name <file>      输出文件名，如 aboutus.html（默认按路由：/ → index.html，/about → about.html）
   --no-verify        仅采集+直译，不做比对
 
 示例：
@@ -145,10 +146,15 @@ async function main(): Promise<void> {
 
   if (cmd === "build") {
     const dir = await resolveJobDir(rest[0], flags.out);
-    const res = await transpile(dir, { css: (flags.css as "inline" | "file") ?? "file", cssDir: flags["css-dir"] });
+    const res = await transpile(dir, {
+      css: (flags.css as "inline" | "file") ?? "file",
+      cssDir: flags["css-dir"],
+      fileName: flags.name,
+    });
     const size = (await stat(res.htmlPath)).size;
     console.log(`
 ✔ 直译完成  ${res.htmlPath}
+  路由      ${res.route} → ${res.fileName}
   节点      ${res.renderedCount} 个 div/img（伪元素也拍平）
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
   素材引用  本地 ${res.localAssetRefs}  远程 ${res.remoteAssetRefs}
@@ -170,8 +176,14 @@ async function main(): Promise<void> {
     });
     await summarizeCapture(out.dir);
 
-    const res = await transpile(out.dir, { css: (flags.css as "inline" | "file") ?? "file", cssDir: flags["css-dir"] });
-    console.log(`\n✔ 直译 ${res.htmlPath}（${res.renderedCount} 个元素，本地素材 ${res.localAssetRefs}）`);
+    const res = await transpile(out.dir, {
+      css: (flags.css as "inline" | "file") ?? "file",
+      cssDir: flags["css-dir"],
+      fileName: flags.name,
+    });
+    console.log(
+      `\n✔ 直译 ${res.route} → ${res.fileName}（${res.renderedCount} 个元素，本地素材 ${res.localAssetRefs}）`,
+    );
 
     if (flags["no-verify"]) return;
 

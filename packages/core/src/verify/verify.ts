@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
@@ -40,7 +40,20 @@ function cropTo(png: PNG, width: number, height: number): PNG {
  */
 export async function verifyJob(jobDir: string, channel?: string): Promise<VerifyResult> {
   const raw = JSON.parse(await readFile(path.join(jobDir, "capture.json"), "utf8")) as CaptureResult;
-  const htmlPath = path.join(jobDir, "out", "index.html");
+  // 产物文件名可配置，优先读清单
+  const outDir = path.join(jobDir, "out");
+  let htmlPath = path.join(outDir, "index.html");
+  try {
+    const manifest = JSON.parse(await readFile(path.join(outDir, "kage.manifest.json"), "utf8")) as {
+      file?: string;
+    };
+    if (manifest.file) htmlPath = path.join(outDir, manifest.file);
+  } catch {
+    /* 老产物没有清单，回落到 index.html */
+  }
+  if (!(await stat(htmlPath).catch(() => null))) {
+    throw new Error(`找不到产物 HTML：${htmlPath}，先跑 kage build`);
+  }
   const originalPath = path.join(jobDir, "shots", "1440.png");
   const renderPath = path.join(jobDir, "out", "render.png");
   const diffPath = path.join(jobDir, "out", "diff.png");

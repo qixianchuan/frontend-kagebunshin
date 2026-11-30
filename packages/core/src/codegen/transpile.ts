@@ -1,6 +1,7 @@
 import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
+import { fileNameForRoute, routeOf } from "../util/route";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
@@ -26,10 +27,16 @@ export interface TranspileOptions {
   outDir?: string;
   /** 是否把素材复制进产物目录，让 out/ 能直接双击打开（默认 true） */
   selfContained?: boolean;
+  /** 直接指定输出文件名，如 aboutus.html；不传则按路由推断 */
+  fileName?: string;
+  /** 路由 → 文件名 的覆盖规则，如 { "/about": "aboutus.html" } */
+  rules?: Record<string, string>;
 }
 
 export interface TranspileResult {
   htmlPath: string;
+  fileName: string;
+  route: string;
   cssPath?: string;
   renderedCount: number;
   localAssetRefs: number;
@@ -215,11 +222,33 @@ ${body.join("\n")}
 </html>
 `;
 
-  const htmlPath = path.join(outDir, "index.html");
+  const route = routeOf(raw.meta.finalUrl);
+  const fileName = path.basename(options.fileName ?? fileNameForRoute(route, options.rules));
+  const htmlPath = path.join(outDir, fileName);
   await writeFile(htmlPath, html, "utf8");
+
+  // 清单：下游（verify、未来的 server）靠它找文件，不再硬编码 index.html
+  await writeFile(
+    path.join(outDir, "kage.manifest.json"),
+    JSON.stringify(
+      {
+        route,
+        file: fileName,
+        css: cssPath ? `${cssDir}/style.css` : null,
+        assetsDir: selfContained ? "assets" : "../assets",
+        source: raw.meta.finalUrl,
+        capturedAt: raw.meta.capturedAt,
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
 
   return {
     htmlPath,
+    fileName,
+    route,
     cssPath,
     renderedCount: body.length,
     localAssetRefs: localRefs,
