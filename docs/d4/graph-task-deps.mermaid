@@ -1,0 +1,5 @@
+graph LR
+  T01["T01 剪枝判据升级<br/>prune.ts / fixtures.ts / prune.test.ts"] --> T02["T02 推断引擎<br/>layout.ts / layout.test.ts / layout-stats.mjs"]
+  T01 --> T03["T03 递归渲染 + 回退开关<br/>transpile.ts / transpile.test.ts / index.ts"]
+  T02 --> T03
+  T03 --> T04["T04 CLI 接线 + A/B 闸门<br/>cli.ts / ab-layout.mjs / 本文档"]

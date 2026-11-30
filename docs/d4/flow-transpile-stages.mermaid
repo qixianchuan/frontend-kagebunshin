@@ -1,0 +1,12 @@
+flowchart TD
+  A["capture.json<br/>扁平数组 + parent 索引"] --> B{"P1 剪枝<br/>isPaintless(n) && 无子节点"}
+  B -->|"kept: Set&lt;number&gt;<br/>树形索引完整保留"| C["P2 推断 planLayout<br/>逐父节点试 row → column"]
+  C -->|"全部拒绝条件通过"| D["FlexPlan<br/>dir / gap / padMain / padCross / items"]
+  C -->|"任一条件命中"| E["FlexReject<br/>记拒因，容器保持平铺"]
+  D --> F["P3 转换容器 = 嵌套根<br/>items 进流（无 left/top）<br/>非 items 子节点绝对定位 + 坐标重基"]
+  E --> G["P3 平铺<br/>position:absolute + 文档坐标<br/>= D3 基线"]
+  F --> H["out/index.html + css/style.css"]
+  G --> H
+  H --> I{"A/B 像素闸门 verifyJob"}
+  I -->|"diffPixels ≤ 基线"| J["接受"]
+  I -->|"diffPixels > 基线"| K["--layout absolute 回退<br/>按拒因收紧判据"]

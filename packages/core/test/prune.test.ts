@@ -90,11 +90,64 @@ describe("prunePaintless", () => {
   });
 
   it("空数组不炸", () => {
-    expect(prunePaintless([])).toEqual({ kept: [], prunedCount: 0 });
+    expect(prunePaintless([])).toEqual({ kept: [], keptIndex: [], prunedCount: 0 });
   });
 
   it("全部有内容时一个不剪", () => {
     const nodes = [node({ id: "n0", text: "x" }), node({ id: "n1", src: "y.png" })];
     expect(prunePaintless(nodes).prunedCount).toBe(0);
+  });
+});
+
+/**
+ * D4 判据升级：`isPaintless && 无子节点`。
+ *
+ * 背景：D3 把所有节点拍平成绝对定位，父子关系在产物里不存在，空壳容器剪掉零影响，
+ * 于是全剪（1118→592）。D4 要反推 flex，布局信息全在父子关系里，
+ * 把结构容器剪掉等于先把要推断的对象删了。实测保留结构容器是像素零代价的
+ * （592 vs 1003 节点，还原度同为 96.8，差异像素 349432 逐位相同）。
+ */
+describe("prunePaintless · 保留结构容器（D4）", () => {
+  it("无绘制但有子节点的空壳保留", () => {
+    const nodes = [
+      node({ id: "p", parent: null }),
+      node({ id: "c", parent: 0, depth: 1, text: "有内容" }),
+    ];
+    const { kept, keptIndex, prunedCount } = prunePaintless(nodes);
+    expect(kept.map((n) => n.id)).toEqual(["p", "c"]);
+    // 下标必须是原数组下标，下游按它建树
+    expect(keptIndex).toEqual([0, 1]);
+    expect(prunedCount).toBe(0);
+  });
+
+  it("叶子空壳（无子节点）仍被剪", () => {
+    const nodes = [
+      node({ id: "p", parent: null }),
+      node({ id: "leaf", parent: 0, depth: 1 }),
+      node({ id: "txt", parent: 0, depth: 1, text: "内容" }),
+    ];
+    const { kept, keptIndex, prunedCount } = prunePaintless(nodes);
+    expect(kept.map((n) => n.id)).toEqual(["p", "txt"]);
+    expect(keptIndex).toEqual([0, 2]);
+    expect(prunedCount).toBe(1);
+  });
+
+  it("keepContainers:false 与旧行为逐项相同（A/B 回退用）", () => {
+    // 两个带子节点的空壳（a、d）+ 两条有内容的叶子（b、e）+ 一个叶子空壳（c），
+    // 保证开关两侧都能覆盖到「有孩子 / 没孩子」的差异点。
+    const nodes = [
+      node({ id: "a", parent: null }),
+      node({ id: "b", parent: 0, depth: 1, text: "x" }),
+      node({ id: "c", parent: 0, depth: 1 }),
+      node({ id: "d", parent: null }),
+      node({ id: "e", parent: 3, depth: 1, text: "y" }),
+    ];
+    const legacy = nodes.filter((n) => !isPaintless(n));
+    const r = prunePaintless(nodes, { keepContainers: false });
+    expect(r.kept).toEqual(legacy);
+    expect(r.keptIndex).toEqual([1, 4]);
+    expect(r.prunedCount).toBe(3);
+    // 默认（keepContainers:true）会多留 a、d 两个有孩子的空壳
+    expect(prunePaintless(nodes).kept.map((n) => n.id)).toEqual(["a", "b", "d", "e"]);
   });
 });
