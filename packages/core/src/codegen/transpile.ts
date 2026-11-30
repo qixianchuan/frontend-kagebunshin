@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 
@@ -24,6 +24,8 @@ export interface TranspileOptions {
   cssDir?: string;
   /** 产物目录名，默认 out */
   outDir?: string;
+  /** 是否把素材复制进产物目录，让 out/ 能直接双击打开（默认 true） */
+  selfContained?: boolean;
 }
 
 export interface TranspileResult {
@@ -54,6 +56,7 @@ export async function transpile(
   const cssMode = options.css ?? "file";
   const cssDir = options.cssDir ?? "css";
   const outDirName = options.outDir ?? "out";
+  const selfContained = options.selfContained ?? true;
 
   const capturePath = path.join(jobDir, "capture.json");
   const raw = JSON.parse(await readFile(capturePath, "utf8")) as CaptureResult;
@@ -61,10 +64,35 @@ export async function transpile(
   await mkdir(outDir, { recursive: true });
   if (cssMode === "file") await mkdir(path.join(outDir, cssDir), { recursive: true });
 
-  // url -> ../assets/xxx 的相对路径（assets 放在 job 根，产物与素材同属一个可打包目录）
+  // 产物默认自包含：素材复制进 out/assets/，这样 out/ 可以单独拷走、直接双击打开
+  const assetPrefix = selfContained ? "assets" : "../assets";
+  if (selfContained) {
+    const srcAssets = path.join(jobDir, "assets");
+    const dstAssets = path.join(outDir, "assets");
+    await mkdir(dstAssets, { recursive: true });
+    for (const a of raw.assets) {
+      if (a.status !== "ok" || !a.localPath) continue;
+      const fileName = path.basename(a.localPath);
+      const from = path.join(srcAssets, fileName);
+      const to = path.join(dstAssets, fileName);
+      try {
+        await unlink(to);
+      } catch {
+        /* 目标不存在是常态 */
+      }
+      try {
+        await link(from, to);
+      } catch {
+        await cp(from, to).catch(() => {});
+      }
+    }
+  }
+
   const assetMap = new Map<string, string>();
   for (const a of raw.assets) {
-    if (a.status === "ok" && a.localPath) assetMap.set(a.url, `../${a.localPath}`);
+    if (a.status === "ok" && a.localPath) {
+      assetMap.set(a.url, `${assetPrefix}/${path.basename(a.localPath)}`);
+    }
   }
 
   let localRefs = 0;
