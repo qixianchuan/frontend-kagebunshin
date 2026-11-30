@@ -21,25 +21,36 @@
 | [docs/05-技术选型.md](docs/05-技术选型.md) | **v2：Node 24 + TS + Fastify + React 19**（含 v1 Java 方案的决策记录） | v2 |
 | [docs/06-架构形态-Web还是桌面.md](docs/06-架构形态-Web还是桌面.md) | Web vs Electron 四种形态、采集契约、决策树（v2 备注：桌面成本降至 12~15 天） | v1 |
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
+| [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、还原度口径、people.com.cn 94.0 分记录 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
 
 ```bash
 npm install
+
+# 一条龙：采集 → 直译 → 像素比对
+npm run kage -- all https://cn.vuejs.org/
+
+# 分步
 npm run kage -- capture https://cn.vuejs.org/
+npm run kage -- build latest
 ```
 
 产物落在 `jobs/<时间戳>-<url哈希>/`：
 
 ```
-capture.json     采集快照（IR 的唯一输入，可落盘、可重放）
-shots/1440.png   首屏整页截图
-shots/375.png    移动端整页截图
-assets/          已下载素材（hash 命名）
+out/index.html       直译产物（结构 + 引用）
+out/css/style.css    样式（--css inline 则内联）
+out/render.png       分身渲染截图
+out/diff.png         与原站的差异热力图
+assets/              已下载素材（hash 命名）
+shots/1440.png       原站首屏整页截图
+shots/375.png        移动端整页截图
+capture.json         采集快照（IR 的唯一输入，可落盘、可重放）
 ```
 
-可选参数：`--channel chrome|msedge`、`--viewport 1440x900`、`--mobile 375x812`、`--out <dir>`、`--settle 700`。
+常用参数：`--css file|inline`、`--css-dir css`、`--channel chrome|msedge`、`--viewport 1440x900`、`--mobile 375x812`、`--out <dir>`。
 
 ## 目录
 
@@ -50,8 +61,9 @@ packages/
     src/capture/script.ts   注入页面的采集脚本（一次 evaluate 拿全量）
     src/capture/capture.ts  浏览器生命周期、多视口、截图、编排
     src/capture/assets.ts   素材下载（并发 + 失败降级）
-    src/cli.ts              命令行入口
-    cli 命令：capture（已实现）/ distill、build、report（待做）
+    src/codegen/transpile.ts  直译：capture.json → index.html + css/style.css
+    src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
+    src/cli.ts              命令行入口（capture / build / all）
 jobs/                       运行时产物（gitignore）
 fixtures/                   测试站点快照 + 基线分（D9）
 docs/                       规划与落地记录
@@ -59,9 +71,12 @@ docs/                       规划与落地记录
 
 ## 当前状态
 
-**D1 完成**：采集器跑通，4 个真实站点验证通过（节点 252~1106，素材全部成功下载 51~87 个，单页 10~18 秒）。
+**D1 + D3 完成**：
 
-下一步 **D3 令牌提取 → D4 绝对定位直译**，D4 是全项目 Gate 1：直译还原度须 ≥75%，否则回去补采集，不往下走。
+- 采集器跑通 4 个真实站点（252~1106 节点，素材 51~87 个，单页 10~18 秒）
+- 直译产出 `index.html` + `css/style.css` + `assets/`，**people.com.cn 还原度 94.0**（Gate 1 要求 ≥75，通过）
+
+下一步 **D4 布局推断**（把绝对定位还原成 flex row/column，减层提可读性）→ **D2 令牌提取** → D5 评分升级。
 
 ## 边界
 

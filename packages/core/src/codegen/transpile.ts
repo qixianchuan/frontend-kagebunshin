@@ -1,0 +1,201 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { CaptureResult, KageNode } from "../ir/schema";
+
+/** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
+const SKIP_STYLE = new Set([
+  "position", "top", "right", "bottom", "left",
+  "float", "clear", "display", "transform", "filter", "backdrop-filter",
+  "transition", "animation", "visibility", "pointer-events",
+]);
+
+const esc = (s: string): string =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** 伪元素的 content 是带引号的字符串，去掉引号才是真正要渲染的文字 */
+function pseudoText(content: string): string {
+  const m = /^"(.*)"$/s.exec(content) ?? /^'(.*)'$/s.exec(content);
+  return m && m[1] ? m[1] : "";
+}
+
+export interface TranspileOptions {
+  /** inline：样式写在元素上；file：抽到 css/style.css（默认，接近仿站工具的产物形态） */
+  css?: "inline" | "file";
+  cssDir?: string;
+  /** 产物目录名，默认 out */
+  outDir?: string;
+}
+
+export interface TranspileResult {
+  htmlPath: string;
+  cssPath?: string;
+  renderedCount: number;
+  localAssetRefs: number;
+  remoteAssetRefs: number;
+  /** 生成的 CSS 规则条数 */
+  cssRuleCount: number;
+}
+
+/**
+ * 直译：把 capture.json 拍平成「一张图」。
+ *
+ * 关键取舍（写在代码里，免得后人以为是偷懒）：
+ * 1. 所有节点都是 root 的直接子元素，用文档坐标绝对定位。嵌套会让 absolute 的参照系变成父级，坐标全错。
+ * 2. 丢掉 transform —— rect 已经是变换后的视觉边界，再加一次变换等于偏两次。
+ * 3. 保真优先于优雅：这一版故意不生成 flex、不拆组件，只求像素对得上。
+ *
+ * 不产出 js/：原站 JS 属于他人代码，搬运既有版权问题也无法维护；
+ * 交互要到 M2 的「交互蒸馏 → 状态机 → 新写的脚本」，那是一份我们自己生成的 js。
+ */
+export async function transpile(
+  jobDir: string,
+  options: TranspileOptions = {},
+): Promise<TranspileResult> {
+  const cssMode = options.css ?? "file";
+  const cssDir = options.cssDir ?? "css";
+  const outDirName = options.outDir ?? "out";
+
+  const capturePath = path.join(jobDir, "capture.json");
+  const raw = JSON.parse(await readFile(capturePath, "utf8")) as CaptureResult;
+  const outDir = path.join(jobDir, outDirName);
+  await mkdir(outDir, { recursive: true });
+  if (cssMode === "file") await mkdir(path.join(outDir, cssDir), { recursive: true });
+
+  // url -> ../assets/xxx 的相对路径（assets 放在 job 根，产物与素材同属一个可打包目录）
+  const assetMap = new Map<string, string>();
+  for (const a of raw.assets) {
+    if (a.status === "ok" && a.localPath) assetMap.set(a.url, `../${a.localPath}`);
+  }
+
+  let localRefs = 0;
+  let remoteRefs = 0;
+  let classSeq = 0;
+  const rules: string[] = [];
+
+  const rewriteUrls = (value: string): string =>
+    value.replace(/url\((['"]?)(.*?)\1\)/g, (_m, _q, url: string) => {
+      const hit = assetMap.get(url);
+      if (hit) {
+        localRefs++;
+        return `url("${hit}")`;
+      }
+      if (url.startsWith("data:")) return `url("${url}")`;
+      remoteRefs++;
+      return `url("${url}")`;
+    });
+
+  /** 返回该节点的 CSS 声明列表（不含 position/left... 这些由调用方补） */
+  const declsOf = (node: KageNode): string[] => {
+    const decls: string[] = [];
+    for (const [k, v] of Object.entries(node.style)) {
+      if (SKIP_STYLE.has(k)) continue;
+      decls.push(`${k}:${k === "background-image" ? rewriteUrls(v) : v}`);
+    }
+    if (!node.style["box-sizing"]) decls.push("box-sizing:border-box");
+    if (!node.style["overflow-x"] && !node.style["overflow-y"]) decls.push("overflow:hidden");
+    return decls;
+  };
+
+  /** 统一出口：inline 返回 style 属性，file 返回 class 名并把规则塞进 rules */
+  const emitStyle = (rect: [number, number, number, number], decls: string[]): string => {
+    const base = [
+      "position:absolute",
+      `left:${rect[0]}px`,
+      `top:${rect[1]}px`,
+      `width:${rect[2]}px`,
+      `height:${rect[3]}px`,
+      ...decls,
+    ];
+    if (cssMode === "inline") return ` style="${base.join(";")}"`;
+    const cls = `k${++classSeq}`;
+    rules.push(`.${cls}{${base.join(";")}}`);
+    return ` class="${cls}"`;
+  };
+
+  const body: string[] = [];
+
+  for (const node of raw.nodes) {
+    const meta =
+      (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;
+
+    if (node.tag === "img" && node.src) {
+      const decls = declsOf(node);
+      if (!decls.some((d) => d.startsWith("object-fit:"))) {
+        decls.push(`object-fit:${node.style["object-fit"] ?? "fill"}`);
+      }
+      const local = assetMap.get(node.src);
+      const src = local ?? node.src;
+      if (local) localRefs++;
+      else remoteRefs++;
+      body.push(
+        `<img src="${esc(src)}" alt="${esc(node.alt ?? "")}"${meta}${emitStyle(node.rect, decls)}>`,
+      );
+    } else {
+      const style = emitStyle(node.rect, declsOf(node));
+      body.push(`<div${meta}${style}>${node.text ? esc(node.text) : ""}</div>`);
+    }
+
+    // 伪元素：同样拍平成兄弟节点，位置取父节点边界
+    for (const which of ["before", "after"] as const) {
+      const pse = node.pse?.[which];
+      if (!pse) continue;
+      const pDecls: string[] = [];
+      for (const [k, v] of Object.entries(pse.style)) {
+        if (k === "content" || SKIP_STYLE.has(k)) continue;
+        pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v) : v}`);
+      }
+      const style = emitStyle(node.rect, pDecls);
+      body.push(
+        `<div data-pseudo="${which}"${style}>${esc(pseudoText(pse.content))}</div>`,
+      );
+    }
+  }
+
+  const width = Math.max(raw.meta.scrollWidth, raw.meta.viewport.width);
+  const height = raw.meta.scrollHeight;
+
+  const reset = `*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:#fff}
+img{display:block}
+#kage-root{position:relative;width:${width}px;height:${height}px;overflow:hidden}`;
+
+  let cssPath: string | undefined;
+  let headLinks = "";
+  let inlineStyle = "";
+
+  if (cssMode === "file") {
+    cssPath = path.join(outDir, cssDir, "style.css");
+    await writeFile(cssPath, `${reset}\n\n${rules.join("\n")}\n`, "utf8");
+    headLinks = `<link rel="stylesheet" href="${cssDir}/style.css">`;
+  } else {
+    inlineStyle = `<style>\n${reset}\n</style>`;
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>${esc(raw.meta.title)} · kage clone</title>
+<!-- 由 前端影分身之术 生成 | Source: ${esc(raw.meta.finalUrl)} | Captured: ${esc(raw.meta.capturedAt)} | 仅供学习/自有项目迁移 -->
+${headLinks}${inlineStyle}
+</head>
+<body>
+<div id="kage-root">
+${body.join("\n")}
+</div>
+</body>
+</html>
+`;
+
+  const htmlPath = path.join(outDir, "index.html");
+  await writeFile(htmlPath, html, "utf8");
+
+  return {
+    htmlPath,
+    cssPath,
+    renderedCount: body.length,
+    localAssetRefs: localRefs,
+    remoteAssetRefs: remoteRefs,
+    cssRuleCount: rules.length,
+  };
+}
