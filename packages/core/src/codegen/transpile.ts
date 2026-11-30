@@ -2,6 +2,7 @@ import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
+import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan } from "./layout";
 import { prunePaintless } from "./prune";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
@@ -9,6 +10,51 @@ const SKIP_STYLE = new Set([
   "position", "top", "right", "bottom", "left",
   "float", "clear", "display", "transform", "filter", "backdrop-filter",
   "transition", "animation", "visibility", "pointer-events",
+]);
+
+/**
+ * 进流的子项必须丢掉的「流相关」声明。
+ *
+ * 它们描述的是原站那套布局（float / 自身是 flex item 时的对齐与顺序），
+ * 而进流后位置完全由父容器的 flex + gap 决定。留着会与派生布局冲突：
+ * 例如原站的 `align-self:center` 会让子项在交叉轴上偏离 padCross 的位置。
+ */
+const FLOW_PROPS = new Set([
+  "align-self",
+  "order",
+  "flex",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "vertical-align",
+]);
+
+/**
+ * 转换容器必须丢掉的原站 flex 容器声明。
+ *
+ * 这是实测踩到的真回归（A/B 闸门从 412727 反弹到 577789 的主因之一）：
+ * vue 有 4 个、apple 有 5 个候选容器自己就是 `display:flex`，采集侧把
+ * `justify-content:space-between` / `flex-wrap:wrap` / `align-items:center`
+ * 一起存了下来。我们派生的是「单一 gap + 起点 padding」的模型，
+ * 原站的 `justify-content:space-between` 会**重新分配剩余空间**，
+ * 把 gap 顶掉；`flex-wrap:wrap` 会让子项换行；`align-items:center`
+ * 会让交叉轴对齐偏离 padCross。三者都会让派生值失效 → 必须丢。
+ *
+ * `display` 本来就在 SKIP_STYLE 里（由我们决定发 flex 还是 absolute）。
+ * 注意 `gap`/`row-gap`/`column-gap` 也要丢，否则原站的 gap 会覆盖派生 gap。
+ */
+const CONTAINER_FLOW_PROPS = new Set([
+  "flex-direction",
+  "flex-wrap",
+  "flex-flow",
+  "justify-content",
+  "align-items",
+  "align-content",
+  "place-items",
+  "place-content",
+  "gap",
+  "row-gap",
+  "column-gap",
 ]);
 
 /**
@@ -52,6 +98,13 @@ export interface TranspileOptions {
   outSuffix?: string;
   /** 是否剪掉不产生任何像素的空壳节点（默认 true，靠像素比对兜底） */
   prune?: boolean;
+  /**
+   * 布局模式。`flex`（默认，推断失败自动回落 absolute）| `absolute`（D3 旧行为，回退开关）。
+   *
+   * `absolute` 的产物必须与 D4 之前的版本逐字节相同 —— A/B 像素闸门靠它做对照，
+   * 一旦这里产生差异，闸门结论就不可信了。
+   */
+  layout?: "flex" | "absolute";
 }
 
 export interface TranspileResult {
@@ -66,6 +119,8 @@ export interface TranspileResult {
   remoteAssetRefs: number;
   /** 生成的 CSS 规则条数 */
   cssRuleCount: number;
+  /** 布局推断统计（mode=absolute 时全为 0） */
+  layout: { mode: "flex" | "absolute" } & LayoutStats;
 }
 
 /**
@@ -170,28 +225,75 @@ export async function transpile(
       return `url("${url}")`;
     });
 
+  /** declsOf 的行为开关：不同渲染位置对「原站声明」的取舍不同 */
+  interface DeclsOpts {
+    /** 是否补 overflow:hidden。§7：产物里有内部渲染节点时必须不补 */
+    injectOverflow: boolean;
+    /** 是否丢掉 margin。进流的子项间距已由 gap 精确复现，margin 留着会再叠一次 */
+    dropMargin: boolean;
+    /** 是否丢掉流相关声明（align-self / order / flex-* / vertical-align） */
+    dropFlowProps: boolean;
+    /** 是否丢掉原站 flex 容器声明（justify-content / flex-wrap / gap / align-items…） */
+    dropContainerFlowProps: boolean;
+  }
+
   /** 返回该节点的 CSS 声明列表（不含 position/left... 这些由调用方补） */
-  const declsOf = (node: KageNode): string[] => {
+  const declsOf = (node: KageNode, opts: DeclsOpts): string[] => {
     const decls: string[] = [];
     for (const [k, v] of Object.entries(node.style)) {
       if (SKIP_STYLE.has(k)) continue;
+      if (opts.dropMargin && k.startsWith("margin")) continue;
+      if (opts.dropFlowProps && FLOW_PROPS.has(k)) continue;
+      if (opts.dropContainerFlowProps && CONTAINER_FLOW_PROPS.has(k)) continue;
       decls.push(`${k}:${k === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
     }
     if (!node.style["box-sizing"]) decls.push("box-sizing:border-box");
-    if (!node.style["overflow-x"] && !node.style["overflow-y"]) decls.push("overflow:hidden");
+    // §7 不变式：基线产物里任意两节点可见像素互不裁切，所以「子树收进父盒 +
+    // 移除该父盒 overflow」在几何贴合时是像素等价变换。反过来，一旦节点有了
+    // 内部渲染节点，overflow:hidden 就从「形同虚设」变成「真的裁切」：
+    // 父盒与子项边界精确贴合，任何 0.1px 舍入都会被切成一条缺边。
+    if (opts.injectOverflow && !node.style["overflow-x"] && !node.style["overflow-y"]) {
+      decls.push("overflow:hidden");
+    }
     return decls;
   };
 
-  /** 统一出口：inline 返回 style 属性，file 返回 class 名并把规则塞进 rules */
-  const emitStyle = (rect: [number, number, number, number], decls: string[]): string => {
-    const base = [
-      "position:absolute",
-      `left:${rect[0]}px`,
-      `top:${rect[1]}px`,
-      `width:${rect[2]}px`,
-      `height:${rect[3]}px`,
-      ...decls,
-    ];
+  /**
+   * 统一出口：inline 返回 style 属性，file 返回 class 名并把规则塞进 rules。
+   *
+   * 两种形态：
+   *   absolute — 定位到相对 origin 的坐标（D3 基线，逐字节不变）
+   *   inFlow   — 进流，位置交给父容器 flex 决定，只留 position:relative 作
+   *              自身绝对定位子节点（伪元素）的参照系
+   *
+   * `tail` 是必须排在原站声明**之后**的派生声明（flex 容器的 display/gap/padding）。
+   * 顺序在这里统一保证，调用方不用做字符串拼接 —— 曾经用「取最后一条规则再追加」
+   * 的写法，file 模式下会改写错规则（并发两次 emitStyle 时索引就飘了）。
+   */
+  const emitStyle = (
+    parts: { mode: "absolute"; left: number; top: number } | { mode: "inFlow" },
+    size: { w: number; h: number },
+    decls: string[],
+    tail: string[] = [],
+  ): string => {
+    const base =
+      parts.mode === "absolute"
+        ? [
+            "position:absolute",
+            `left:${parts.left}px`,
+            `top:${parts.top}px`,
+            `width:${size.w}px`,
+            `height:${size.h}px`,
+            ...decls,
+            ...tail,
+          ]
+        : [
+            "position:relative",
+            `width:${size.w}px`,
+            `height:${size.h}px`,
+            ...decls,
+            ...tail,
+          ];
     if (cssMode === "inline") return ` style="${base.join(";")}"`;
     const cls = `k${++classSeq}`;
     rules.push(`.${cls}{${base.join(";")}}`);
@@ -201,45 +303,277 @@ export async function transpile(
   const body: string[] = [];
 
   // 剪枝必须在拍平之后：此时父子关系已丢弃、不存在继承与裁切，
-  // 「自己没画东西」等价于「删了对像素没影响」。实测 vuejs 首页可剪掉 73% 节点。
-  const { kept, prunedCount } = options.prune === false
-    ? { kept: raw.nodes, prunedCount: 0 }
-    : prunePaintless(raw.nodes);
+  // 「自己没画东西」等价于「删了对像素没影响」。
+  //
+  // D4 起判据加「无子节点」：现在的产物会按父子关系嵌套，布局信息全在
+  // 父子关系里，把结构容器剪掉等于先把要推断的对象删了（1118→1003 而非 592）。
+  const { kept, keptIndex, prunedCount } = options.prune === false
+    ? { kept: raw.nodes, keptIndex: raw.nodes.map((_n, i) => i), prunedCount: 0 }
+    // 显式传 keepContainers: true —— 默认值恰好是 true，但 D4 的布局推断完全依赖
+    // 结构容器存活，靠默认值兜着太脆（改一次默认值就静默毁掉整个推断）。
+    : prunePaintless(raw.nodes, { keepContainers: true });
+  const keptSet = new Set(keptIndex);
 
-  for (const node of kept) {
+  // P2 推断：必须跑在**完整树**上。交叉轴齐平要看得见全部直子项，
+  // 用 keptSet 过滤「是否会渲染」——被剪掉的子项不进 items，否则流里会留空洞。
+  const layoutPlan: LayoutPlan =
+    options.layout === "absolute"
+      ? {
+          flex: new Map(),
+          rejects: [],
+          stats: {
+            containersConverted: 0,
+            itemsInFlow: 0,
+            leftTopSaved: 0,
+            netDeclDelta: 0,
+            lossyContainers: 0,
+            rejected: {},
+          },
+        }
+      : planLayout(raw.nodes, keptSet);
+
+  // 完整树的直子索引。注意木格式是「原始下标」，不做重映射：
+  // 剪掉的父节点不会把它保留的子节点提升上来 —— 那些子节点按 nested 判定
+  // 会退化成 #kage-root 的绝对定位兄弟，与 D3 基线一致。
+  const kidsOfFull = buildChildIndex(raw.nodes);
+  /** 该节点会被渲染的直子项（文档顺序） */
+  const keptKidsOf = (i: number): number[] =>
+    (kidsOfFull[i] ?? []).filter((k) => keptSet.has(k));
+
+  /**
+   * 收拢判定（§4）：
+   *   inFlow(i) = i 的父节点是转换容器 && i ∈ 该容器的 items
+   *   nested(i) = inFlow(i) || nested(父节点)
+   *
+   * **未 nested 的节点必须仍是 #kage-root 的兄弟**，绝对定位 + 文档坐标
+   * —— 这是「与 D3 逐字节一致」的落地方式，也是 M4（root 子元素降幅）能
+   * 如实反映「收拢真的发生了」的前提。若无条件按父子关系嵌套 DOM，
+   * root 子元素会永远变成 1，指标就失去意义了。
+   *
+   * 递归而非按 depth 排序：父不一定比子先算完（数组是文档顺序，不保证深度序）。
+   */
+  const mockNode = raw.nodes;
+  const nestedMemo = new Map<number, boolean>();
+  const isNested = (i: number): boolean => {
+    const hit = nestedMemo.get(i);
+    if (hit !== undefined) return hit;
+    const p = mockNode[i]?.parent ?? null;
+    let v: boolean;
+    if (p === null) {
+      v = false;
+    } else {
+      const plan = layoutPlan.flex.get(p);
+      const inFlow = plan ? plan.items.includes(i) : false;
+      v = inFlow || isNested(p);
+    }
+    nestedMemo.set(i, v);
+    return v;
+  };
+
+  const px = (v?: string): number => (v && v.endsWith("px") ? parseFloat(v) : 0);
+
+  /**
+   * 平铺形态的 declsOf 开关，等价于 D4 之前那三个写死的 boolean：
+   * 无条件补 overflow:hidden、margin 与流属性原样保留。
+   */
+  const FLAT_DECLS: DeclsOpts = {
+    injectOverflow: true,
+    dropMargin: false,
+    dropFlowProps: false,
+    dropContainerFlowProps: false,
+  };
+
+  /**
+   * 递归渲染。
+   *
+   * @param i      节点下标（原始数组下标）
+   * @param origin 最近一个「绝对定位祖先」的内容盒原点。绝对定位子节点要相对它算
+   *               left/top —— 收拢后我们要的是「相对父盒」而非「文档坐标」，
+   *               否则嵌套一层就偏一次父的偏移量。
+   * @param inFlow 该节点是否作为 flex item 进流（位置由父容器决定，不写 left/top）
+   */
+  const renderNode = (i: number, origin: readonly [number, number], inFlow: boolean): string => {
+    const node = raw.nodes[i] as KageNode;
+    const plan = layoutPlan.flex.get(i);
+    const kids = keptKidsOf(i);
+    // hasInner 判的是「产物里这个节点 DOM 内还有没有东西」，所以必须数**会被嵌套**的
+    // 子项，而不是 kept 子项：未收拢的子项都成了 #kage-root 的兄弟，不在本节点内部，
+    // 对本节点的 overflow:hidden 毫无影响。
+    //
+    // 两种错法都会真退像素：
+    //   按原始子项数 → 「子项全被剪掉」的叶子被误判为容器，不注入 overflow，长文本溢出
+    //   按 kept 子项数 → 「子项全被剪掉」或「子项都平铺到 root」的节点同样被误判为容器
+    const hasInner = kids.some((k) => isNested(k));
+    const [x, y, w, h] = node.rect;
+
+    const decls = declsOf(node, {
+      injectOverflow: !hasInner && !plan,
+      // 嵌套模式下 margin 必须一律丢掉，**不只是进流子项**。
+      //
+      // 依据：rect 是浏览器算出来的 border box 位置，margin 的效果已经体现在里面了。
+      // 再发一次 margin，绝对定位的节点会 `top(已含 margin) + margin` 双重计算。
+      // 实测：vue 里 #527 <div tip custom-block> 的 rect 是 y=703.1，但带
+      // margin-top:28 后实际渲染到 731.1 —— 平铺模式下这个 28px 只错它自己一个，
+      // 一旦收拢就把它所有后代一起往下推 28px，这正是 A/B 闸门 Δ165030 的主因。
+      //
+      // 平铺模式（renderFlat）不能改，那里必须保持 D3 逐字节一致（A/B 对照基线）。
+      dropMargin: true,
+      dropFlowProps: inFlow,
+      // 转换容器必须丢掉原站 flex 容器声明（实测 A/B 回归主因之一）
+      dropContainerFlowProps: plan !== undefined,
+    });
+
     const meta =
       (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;
 
-    if (node.tag === "img" && node.src) {
-      const decls = declsOf(node);
-      if (!decls.some((d) => d.startsWith("object-fit:"))) {
-        decls.push(`object-fit:${node.style["object-fit"] ?? "fill"}`);
-      }
-      const local = htmlAssetMap.get(node.src);
-      const src = local ?? node.src;
-      if (local) localRefs++;
-      else remoteRefs++;
-      body.push(
-        `<img src="${esc(src)}" alt="${esc(node.alt ?? "")}"${meta}${emitStyle(node.rect, decls)}>`,
-      );
-    } else {
-      const style = emitStyle(node.rect, declsOf(node));
-      body.push(`<div${meta}${style}>${node.text ? esc(node.text) : ""}</div>`);
+    // 转换容器：flex + gap + 派生 padding。排在 decls 之后，
+    // 否则原站同名声明（padding-left 等）会把派生值覆盖掉。
+    const containerDecls: string[] = [];
+    if (plan) {
+      containerDecls.push("display:flex");
+      // row 是 flex-direction 默认值，不发（少一条声明也是收益，net 指标直接受益）。
+      if (plan.dir === "column") containerDecls.push("flex-direction:column");
+      containerDecls.push(`gap:${plan.gap}px`);
+      // align-items 不发：子项宽高都显式，normal(=stretch) 在尺寸确定时等价于 flex-start。
+      // plan.align 目前恒为 start，P2 放开 center/end 时才需要发对应值。
+      if (plan.align === "center") containerDecls.push("align-items:center");
+      else if (plan.align === "end") containerDecls.push("align-items:flex-end");
+      containerDecls.push(`padding-left:${plan.dir === "row" ? plan.padMain : plan.padCross}px`);
+      containerDecls.push(`padding-top:${plan.dir === "row" ? plan.padCross : plan.padMain}px`);
     }
 
-    // 伪元素：同样拍平成兄弟节点，位置取父节点边界
-    for (const which of ["before", "after"] as const) {
-      const pse = node.pse?.[which];
-      if (!pse) continue;
-      const pDecls: string[] = [];
-      for (const [k, v] of Object.entries(pse.style)) {
-        if (k === "content" || SKIP_STYLE.has(k)) continue;
-        pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
-      }
-      const style = emitStyle(node.rect, pDecls);
-      body.push(
-        `<div data-pseudo="${which}"${style}>${esc(pseudoText(pse.content))}</div>`,
+  // 子节点渲染顺序：转换容器按主轴升序（= 视觉顺序，可能 ≠ 文档顺序），
+  // 未转换节点保持文档顺序。
+  const order = plan ? plan.items : kids;
+  // 子级的坐标基准：父节点内容盒左上角（border box 内缩边框）
+  const innerOrigin: [number, number] = [
+    x + px(node.style["border-left-width"]),
+    y + px(node.style["border-top-width"]),
+  ];
+
+  if (node.tag === "img" && node.src) {
+    const local = htmlAssetMap.get(node.src);
+    const src = local ?? node.src;
+    if (local) localRefs++;
+    else remoteRefs++;
+    if (!decls.some((d) => d.startsWith("object-fit:"))) {
+      decls.push(`object-fit:${node.style["object-fit"] ?? "fill"}`);
+    }
+    const style = emitStyle(
+      { mode: "absolute", left: x - origin[0], top: y - origin[1] },
+      { w, h },
+      decls,
+    );
+    return `<img src="${esc(src)}" alt="${esc(node.alt ?? "")}"${meta}${style}>`;
+  }
+
+  // 样式必须在递归之前发：class 编号 k1..kN 的顺序决定 rules 里的输出顺序，
+  // 先发子节点会让编号与文档顺序错位，file 模式产物随之变动（曾踩到）。
+  const style = inFlow
+    ? emitStyle({ mode: "inFlow" }, { w, h }, decls, [
+        // flex item 的基线形态：尺寸显式、不许收缩、不放大。
+        // 显式写 flex:0 0 auto 而不是靠默认值 —— 默认 flex-shrink 是 1，
+        // 一旦父盒被 padding 挤窄，子项会被压缩，与实测 rect 不符。
+        "flex:0 0 auto",
+        "min-width:0",
+        "min-height:0",
+        ...containerDecls,
+      ])
+    : emitStyle(
+        { mode: "absolute", left: x - origin[0], top: y - origin[1] },
+        { w, h },
+        decls,
+        containerDecls,
       );
+
+  const children: string[] = [];
+  for (const k of order) {
+    // 只有会被嵌套的节点（父是转换容器且它是 items，或祖先已经嵌套）才放进 DOM 子树。
+    // 其余节点稍后由顶层循环作为 #kage-root 的兄弟输出（= D3 基线形态）。
+    if (!isNested(k)) continue;
+    children.push(renderNode(k, innerOrigin, plan ? plan.items.includes(k) : false));
+  }
+  // 伪元素：没有独立 rect，恒作绝对定位子节点挂在父节点内部；
+  // 父节点是定位元素（absolute 或 relative），所以 left/top 从 0 起算。
+  for (const which of ["before", "after"] as const) {
+    const pse = node.pse?.[which];
+    if (!pse) continue;
+    const pDecls: string[] = [];
+    for (const [k2, v] of Object.entries(pse.style)) {
+      if (k2 === "content" || SKIP_STYLE.has(k2)) continue;
+      pDecls.push(`${k2}:${k2 === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
+    }
+    const pStyle = emitStyle({ mode: "absolute", left: 0, top: 0 }, { w, h }, pDecls);
+    children.push(`<div data-pseudo="${which}"${pStyle}>${esc(pseudoText(pse.content))}</div>`);
+  }
+
+  const innerHtml = (node.text ? esc(node.text) : "") + children.join("");
+  return `<div${meta}${style}>${innerHtml}</div>`;
+};
+
+  /**
+   * D3 旧形态：全部节点拍平成 #kage-root 的绝对定位兄弟。
+   *
+   * 这段代码刻意保持与 D4 之前逐字节一致（A/B 像素闸门的对照基线）：
+   * 同一个扁平循环、同一条 emitStyle 调用、同一个 declsOf 语义、同样的
+   * 「先节点后伪元素」顺序。改动它会污染闸门结论。
+   */
+  const renderFlat = (): string[] => {
+    const out: string[] = [];
+    for (const node of kept) {
+      const meta =
+        (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;
+
+      if (node.tag === "img" && node.src) {
+        const decls = declsOf(node, FLAT_DECLS);
+        if (!decls.some((d) => d.startsWith("object-fit:"))) {
+          decls.push(`object-fit:${node.style["object-fit"] ?? "fill"}`);
+        }
+        const local = htmlAssetMap.get(node.src);
+        const src = local ?? node.src;
+        if (local) localRefs++;
+        else remoteRefs++;
+        out.push(
+          `<img src="${esc(src)}" alt="${esc(node.alt ?? "")}"${meta}${emitStyle({ mode: "absolute", left: node.rect[0], top: node.rect[1] }, { w: node.rect[2], h: node.rect[3] }, decls)}>`,
+        );
+      } else {
+        const style = emitStyle(
+          { mode: "absolute", left: node.rect[0], top: node.rect[1] },
+          { w: node.rect[2], h: node.rect[3] },
+          declsOf(node, FLAT_DECLS),
+        );
+        out.push(`<div${meta}${style}>${node.text ? esc(node.text) : ""}</div>`);
+      }
+
+      // 伪元素：同样拍平成兄弟节点，位置取父节点边界
+      for (const which of ["before", "after"] as const) {
+        const pse = node.pse?.[which];
+        if (!pse) continue;
+        const pDecls: string[] = [];
+        for (const [k, v] of Object.entries(pse.style)) {
+          if (k === "content" || SKIP_STYLE.has(k)) continue;
+          pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
+        }
+        const style = emitStyle(
+          { mode: "absolute", left: node.rect[0], top: node.rect[1] },
+          { w: node.rect[2], h: node.rect[3] },
+          pDecls,
+        );
+        out.push(`<div data-pseudo="${which}"${style}>${esc(pseudoText(pse.content))}</div>`);
+      }
+    }
+    return out;
+  };
+
+  if (options.layout === "absolute") {
+    body.push(...renderFlat());
+  } else {
+    // 顶层：所有「没被收拢进任何转换容器」的保留节点，都作为 #kage-root 的兄弟
+    // 绝对定位 + 文档坐标输出。转换容器自身也是顶层节点（它是收拢的根），
+    // 它的 items 已经在它的 DOM 子树里，不会在这里重复出现。
+    for (const i of keptIndex) {
+      if (isNested(i)) continue;
+      body.push(renderNode(i, [0, 0], false));
     }
   }
 
@@ -312,5 +646,6 @@ ${body.join("\n")}
     localAssetRefs: localRefs,
     remoteAssetRefs: remoteRefs,
     cssRuleCount: rules.length,
+    layout: { mode: options.layout ?? "flex", ...layoutPlan.stats },
   };
 }

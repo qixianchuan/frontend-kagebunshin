@@ -2,6 +2,20 @@ export { capture, type CaptureOptions, type CaptureOutput } from "./capture/capt
 export { downloadAssets } from "./capture/assets";
 export { EXTRACT_SCRIPT } from "./capture/script";
 export { transpile, type TranspileOptions, type TranspileResult } from "./codegen/transpile";
+export { prunePaintless, isPaintless, type PruneOptions, type PruneResult } from "./codegen/prune";
+export {
+  planLayout,
+  buildChildIndex,
+  containerDeclCost,
+  type FlexDir,
+  type Rect,
+  type RejectReason,
+  type FlexPlan,
+  type FlexReject,
+  type LayoutStats,
+  type LayoutPlan,
+  type LayoutOptions,
+} from "./codegen/layout";
 export { verifyJob, type VerifyResult } from "./verify/verify";
 export * from "./ir/schema";
 export { makeJobId, shortHash, sha1 } from "./util/hash";

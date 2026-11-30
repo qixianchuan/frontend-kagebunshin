@@ -269,3 +269,265 @@ describe("transpile · 控制字符转义", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+/**
+ * D4 / T03：递归收拢渲染与 layout 回退开关。
+ *
+ * 核心不变式：
+ *   转换容器 → display:flex + gap + 派生 padding，其 items **没有 left/top**
+ *   未转换节点 → position:absolute + 相对最近绝对定位祖先的坐标（= D3 基线）
+ *   layout:"absolute" → 与 D4 之前逐字节相同（A/B 像素闸门的对照基线）
+ */
+describe("transpile · D4 递归收拢（flex）", () => {
+  /** 造一棵「父 + n 个等距子节点」的最小树，parents 全部有绘制内容以免被剪 */
+  function makeFlexFixture(kind: "uniform" | "ragged"): CaptureResult {
+    const base = makeFixture();
+    const childStyle = { "background-color": "rgb(1, 2, 3)" };
+    const nodes: CaptureResult["nodes"] = [
+      {
+        id: "p",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 300, 100],
+        style: { "background-color": "rgb(9, 9, 9)" },
+      },
+    ];
+    if (kind === "uniform") {
+      // 等宽等高、同一 y、间距 10 → 应转成 flex row
+      nodes.push(
+        { id: "c0", parent: 0, depth: 1, tag: "div", rect: [10, 20, 80, 40], style: childStyle },
+        { id: "c1", parent: 0, depth: 1, tag: "div", rect: [100, 20, 80, 40], style: childStyle },
+        { id: "c2", parent: 0, depth: 1, tag: "div", rect: [190, 20, 80, 40], style: childStyle },
+      );
+    } else {
+      // 间距 4 与 8 不齐 → R7 拒绝，保持绝对定位平铺
+      nodes.push(
+        { id: "c0", parent: 0, depth: 1, tag: "div", rect: [0, 0, 80, 40], style: childStyle },
+        { id: "c1", parent: 0, depth: 1, tag: "div", rect: [84, 0, 80, 40], style: childStyle },
+        { id: "c2", parent: 0, depth: 1, tag: "div", rect: [172, 0, 80, 40], style: childStyle },
+      );
+    }
+    base.nodes = nodes;
+    base.stats = { nodeCount: nodes.length, hiddenCount: 0, inlineAssetCount: 0 };
+    return base;
+  }
+
+  async function run(fixture: CaptureResult, opts: Parameters<typeof transpile>[1] = {}) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-flex-"));
+    await mkdir(path.join(dir, "assets"), { recursive: true });
+    await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(dir, { outDir: "o", ...opts });
+    const html = await readFile(r.htmlPath, "utf8");
+    const css = r.cssPath ? await readFile(r.cssPath, "utf8") : "";
+    return { r, html, css, dir };
+  }
+
+  it("① 等距两列以上 → 含 display:flex / gap，且该容器子项无 left", async () => {
+    const { r, html, css, dir } = await run(makeFlexFixture("uniform"));
+    expect(r.layout.mode).toBe("flex");
+    expect(r.layout.containersConverted).toBe(1);
+    expect(css).toContain("display:flex");
+    expect(css).toContain("gap:10px");
+    // 容器自己的规则：flex + 派生 padding
+    expect(css).toMatch(/display:flex;[^}]*gap:10px/);
+    expect(css).toContain("padding-left:10px");
+    expect(css).toContain("padding-top:20px");
+
+    // 进流的三个子项必须是 position:relative 且不带 left/top
+    // （只看 class 规则：`#kage-root` 自身也是 position:relative，不能算进来）
+    const inFlowRules = css.split("\n").filter((l) => l.startsWith(".") && l.includes("position:relative"));
+    expect(inFlowRules.length).toBe(3);
+    for (const rule of inFlowRules) {
+      expect(rule).not.toMatch(/[;{]left:/);
+      expect(rule).not.toMatch(/[;{]top:/);
+    }
+    // 子项确实嵌在父元素里（不是 root 的兄弟）
+    expect(html).toMatch(/data-tag="div"[^>]*><div[^>]*data-tag="div"/);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("② 间距 4/8 不齐 → 无 display:flex，子项仍有 left", async () => {
+    const { r, html, css, dir } = await run(makeFlexFixture("ragged"));
+    expect(r.layout.mode).toBe("flex");
+    expect(r.layout.containersConverted).toBe(0);
+    expect(r.layout.rejected["gap-not-uniform"]).toBe(1);
+    expect(css).not.toContain("display:flex");
+    expect(css).not.toContain("gap:");
+    // 子项回到绝对定位 + 文档坐标（3 个子项各有自己的 left）
+    expect(css).toContain("left:0px;top:0px");
+    expect(css).toContain("left:84px");
+    expect(css).toContain("left:172px");
+    // 全部是平铺兄弟，没有嵌套
+    expect(html).not.toMatch(/data-tag="div"[^>]*><div/);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("③ layout:\"absolute\" 全部拍平，无 display:flex，产物与基线同形态", async () => {
+    const uniform = await run(makeFlexFixture("uniform"), { layout: "absolute" });
+    expect(uniform.r.layout.mode).toBe("absolute");
+    expect(uniform.r.layout.containersConverted).toBe(0);
+    expect(uniform.css).not.toContain("display:flex");
+    // 全部节点都是 root 的直接子元素：HTML 里是平铺的兄弟
+    const rootBlock = uniform.html.split('<div id="kage-root">')[1] ?? "";
+    let depth = 0;
+    let rootKids = 0;
+    for (let i = 0; i < rootBlock.length; i++) {
+      if (rootBlock.startsWith("<div", i)) {
+        if (depth === 0) rootKids++;
+        depth++;
+      } else if (rootBlock.startsWith("</div>", i)) {
+        depth--;
+      }
+    }
+    expect(rootKids).toBe(4); // 父 + 3 子，全部平铺
+    await rm(uniform.dir, { recursive: true, force: true });
+  });
+
+  it("④ 嵌套重基：外层 left:100 / 中层 relative / 内层 left:10（不是 110）", async () => {
+    const base = makeFixture();
+    // 三层：outer 在 x=100 绝对定位；outer 的两个子项等距 → outer 自己是转换容器，
+    // 子项「中层」进流（relative）；中层再有等距子项 → 中层也是转换容器，其子项也进流。
+    const style = { "background-color": "rgb(1, 2, 3)" };
+    base.nodes = [
+      { id: "outer", parent: null, depth: 0, tag: "div", rect: [100, 50, 400, 200], style: { "background-color": "rgb(9,9,9)" } },
+      // outer 的两个子项：同一 y 间距 10 → outer 转成 flex row，它们进流
+      // mid 自己有子节点所以不会被剪；mid2 必须带文本，否则作为空壳叶子被剪，
+      // outer 就只剩 1 个直子项、退化成 too-few-items
+      { id: "mid", parent: 0, depth: 1, tag: "div", rect: [110, 60, 150, 100], style: {} },
+      { id: "mid2", parent: 0, depth: 1, tag: "div", rect: [270, 60, 150, 100], style, text: "右" },
+      // mid 自己在 x=110..260 内有两个等距子项 → mid 也转成 flex row
+      { id: "a", parent: 1, depth: 2, tag: "div", rect: [110, 70, 60, 40], style },
+      { id: "b", parent: 1, depth: 2, tag: "div", rect: [190, 70, 60, 40], style },
+    ];
+    base.stats = { nodeCount: 5, hiddenCount: 0, inlineAssetCount: 0 };
+    const { r, css, dir } = await run(base);
+    expect(r.layout.containersConverted).toBe(2);
+    // 外层：文档坐标 100/50（origin 是 [0,0]）
+    expect(css).toContain("left:100px;top:50px");
+    // 关键：绝不能出现 110 —— 那是文档坐标，进流后应由 flex + padding 表达
+    expect(css).not.toContain("left:110px");
+    // 进流节点（4 个）都是 relative 且无 left/top
+    const inFlowRules = css.split("\n").filter((l) => l.startsWith(".") && l.includes("position:relative"));
+    expect(inFlowRules.length).toBe(4);
+    for (const rule of inFlowRules) {
+      expect(rule).not.toMatch(/[;{]left:/);
+      expect(rule).not.toMatch(/[;{]top:/);
+    }
+    // 两个转换容器都有 flex
+    expect((css.match(/display:flex/g) ?? []).length).toBe(2);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑤ 叶子仍含 overflow:hidden；有内部子项的容器不注入", async () => {
+    const base = makeFixture();
+    base.nodes = [
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 100], style: { "background-color": "rgb(9,9,9)" } },
+      { id: "leaf", parent: 0, depth: 1, tag: "div", rect: [0, 0, 100, 50], style: {}, text: "长文本" },
+      { id: "leaf2", parent: 0, depth: 1, tag: "div", rect: [100, 0, 100, 50], style: {}, text: "长文本2" },
+    ];
+    base.stats = { nodeCount: 3, hiddenCount: 0, inlineAssetCount: 0 };
+    const { r, css, dir } = await run(base, { layout: "absolute" });
+    // 叶子必须带 overflow:hidden
+    const leafRules = css.split("\n").filter((l) => l.includes("width:100px;height:50px"));
+    expect(leafRules.length).toBe(2);
+    for (const rule of leafRules) {
+      expect(rule).toContain("overflow:hidden");
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑤b 原始有子节点但全被剪掉的节点，在产物里是叶子 → 仍注入 overflow:hidden", async () => {
+    // 这是架构师专门点出的形态：hasInner 若按原始子项算会误判为「有内部节点」
+    const base = makeFixture();
+    base.nodes = [
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 100], style: { "background-color": "rgb(9,9,9)" } },
+      // 子节点全是不画任何东西的空壳叶子 → 全部被剪
+      { id: "e1", parent: 0, depth: 1, tag: "div", rect: [0, 0, 50, 50], style: {} },
+      { id: "e2", parent: 0, depth: 1, tag: "div", rect: [60, 0, 50, 50], style: {} },
+    ];
+    base.stats = { nodeCount: 3, hiddenCount: 0, inlineAssetCount: 0 };
+    const { r, css, dir } = await run(base, { layout: "absolute" });
+    expect(r.prunedCount).toBe(2);
+    // 父节点在产物里是叶子（没有内部渲染节点）→ 必须注入 overflow:hidden
+    const pRule = css.split("\n").find((l) => l.includes("position:absolute") && l.includes("width:200px"));
+    expect(pRule).toBeTruthy();
+    expect(pRule!).toContain("overflow:hidden");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑥ 转换容器默认不发 align-items（start 对齐靠默认值，省一条声明）", async () => {
+    const { css, dir } = await run(makeFlexFixture("uniform"));
+    expect(css).not.toContain("align-items");
+    // row 也不发 flex-direction（默认值）
+    expect(css).not.toContain("flex-direction:row");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑦ column 方向会发 flex-direction:column", async () => {
+    const base = makeFixture();
+    const style = { "background-color": "rgb(1, 2, 3)" };
+    base.nodes = [
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 300], style: { "background-color": "rgb(9,9,9)" } },
+      { id: "a", parent: 0, depth: 1, tag: "div", rect: [10, 10, 80, 40], style },
+      { id: "b", parent: 0, depth: 1, tag: "div", rect: [10, 60, 80, 40], style },
+    ];
+    base.stats = { nodeCount: 3, hiddenCount: 0, inlineAssetCount: 0 };
+    const { r, css, dir } = await run(base);
+    expect(r.layout.containersConverted).toBe(1);
+    expect(css).toContain("flex-direction:column");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑧ result.layout 统计与产物一致：display:flex 数 == containersConverted", async () => {
+    const { r, css, dir } = await run(makeFlexFixture("uniform"));
+    const flexRules = (css.match(/display:flex/g) ?? []).length;
+    expect(flexRules).toBe(r.layout.containersConverted);
+    expect(r.layout.itemsInFlow).toBe(3);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑨ 嵌套子树里的 margin 一律不发（rect 已含 margin，再发一次就双重计算）", async () => {
+    // 回归守卫：实测 vue #527「tip custom-block」rect.y=703.1 但带 margin-top:28px，
+    // 渲染到 731.1 —— 平铺模式只错它自己一个，收拢后会把整个子树下推 28px。
+    // 这是 D4 首轮 A/B 从 412727 反弹到 577756 的真因（Δ=165030）。
+    const base = makeFixture();
+    const style = { "background-color": "rgb(1, 2, 3)" };
+    base.nodes = [
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 400, 300], style: { "background-color": "rgb(9,9,9)" } },
+      // 带 margin-top 的转换容器（两个等距子项 → 会转 flex）
+      {
+        id: "box",
+        parent: 0,
+        depth: 1,
+        tag: "div",
+        rect: [10, 80, 200, 100],
+        style: { ...style, "margin-top": "28px" }, // rect.y=80 已经包含了这 28px
+      },
+      { id: "c0", parent: 1, depth: 2, tag: "div", rect: [20, 90, 80, 40], style: { "background-color": "rgb(2,3,4)" } },
+      { id: "c1", parent: 1, depth: 2, tag: "div", rect: [110, 90, 80, 40], style: { "background-color": "rgb(2,3,4)" } },
+    ];
+    base.stats = { nodeCount: 4, hiddenCount: 0, inlineAssetCount: 0 };
+    const { r, css, dir } = await run(base);
+    expect(r.layout.containersConverted).toBe(1); // box 转成 flex row，子项进流
+    // 关键断言：嵌套产物里不许出现 margin-*
+    expect(css).not.toMatch(/margin-/);
+    // 而 box 的绝对定位 top 就是文档坐标 80（不叠加 margin）
+    expect(css).toContain("top:80px");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("⑩ layout:\"absolute\" 仍然保留 margin（D3 逐字节兼容，不受上面那条影响）", async () => {
+    const base = makeFixture();
+    base.nodes = [
+      {
+        id: "n", parent: null, depth: 0, tag: "div", rect: [0, 80, 100, 50],
+        style: { "background-color": "rgb(1,2,3)", "margin-top": "28px" },
+      },
+    ];
+    base.stats = { nodeCount: 1, hiddenCount: 0, inlineAssetCount: 0 };
+    const { css, dir } = await run(base, { layout: "absolute" });
+    expect(css).toContain("margin-top:28px");
+    await rm(dir, { recursive: true, force: true });
+  });
+});

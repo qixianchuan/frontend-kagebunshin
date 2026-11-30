@@ -357,6 +357,13 @@ export function planLayout(
       continue;
     }
 
+    // 注：曾经想加「子项 display:inline 就拒绝」的闸门（§9 的 R-inline 预案），
+    // A/B 实测否决了它 —— 粗口径（有 inline 就拒）丢掉 vue 8 个、people 16 个容器，
+    // 细口径（≥2 inline 兄弟才拒）丢 8/1/15 个，两者对 diffPixels 的影响都在噪声内
+    // （vue 反而差 24px / 0.009%，people 细口径差 378px、粗口径差 925px，而 abs 自身
+    // 连跑两次就差 ~500px）。真正让像素退化的不是 inline，是 margin 双重计算
+    // （见 transpile.ts renderNode 里 dropMargin 的注释）。所以这条判据不加。
+
     // R11 流内伪元素没有独立 rect（transpile 复用父 rect），进流就得靠 computed 尺寸猜位置。
     // §6：只有「参与流 + 有显式 px 宽高」才可能在 allowFlowPseudo 下进流；
     // 尺寸为 auto/百分比时无解 → 放弃整个容器转换，伪元素回落为绝对装饰。
