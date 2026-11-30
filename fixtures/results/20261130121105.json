@@ -1,0 +1,31 @@
+{
+  "stamp": "20261130121105",
+  "summary": {
+    "total": 1,
+    "pass": 1,
+    "warn": 0,
+    "fail": 0,
+    "error": 0,
+    "avgScore": 96.8
+  },
+  "rows": [
+    {
+      "id": "vuejs-inner",
+      "url": "https://cn.vuejs.org/guide/quick-start.html",
+      "score": 96.8,
+      "baseline": 96.8,
+      "delta": 0,
+      "nodes": 1118,
+      "assets": 14,
+      "assetFail": 0,
+      "ms": 30250,
+      "fileName": "quick-start.html",
+      "nameOk": true,
+      "healthErrors": 0,
+      "brokenImgs": 0,
+      "cssMissing": 0,
+      "status": "PASS",
+      "note": ""
+    }
+  ]
+}

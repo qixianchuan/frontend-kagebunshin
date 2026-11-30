@@ -4,6 +4,7 @@ import path from "node:path";
 import { capture } from "./capture/capture";
 import { transpile } from "./codegen/transpile";
 import { CaptureResultSchema } from "./ir/schema";
+import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
 import { verifyJob } from "./verify/verify";
 
@@ -13,33 +14,25 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
-function parseArgs(argv: string[]): { cmd?: string; rest: string[]; flags: Record<string, string> } {
-  const flags: Record<string, string> = {};
-  const positional: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a) continue;
-    if (a.startsWith("--")) {
-      const key = a.slice(2);
-      const next = argv[i + 1];
-      if (next && !next.startsWith("--")) {
-        flags[key] = next;
-        i++;
-      } else {
-        flags[key] = "true";
-      }
-    } else {
-      positional.push(a);
-    }
-  }
-  return { cmd: positional[0], rest: positional.slice(1), flags };
-}
-
 function parseViewport(input: string | undefined, fallback: { width: number; height: number }) {
   if (!input) return fallback;
   const m = /^(\d+)x(\d+)$/i.exec(input);
   if (!m || !m[1] || !m[2]) throw new Error(`视口格式错误：${input}（应为 1440x900）`);
-  return { width: Number(m[1]), height: Number(m[2]) };
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  // 0 宽/0 高能「跑通」但采出来的 rect 全是错的（实测 0x0 时页面按最小宽度布局，
+  // 拿到 480px 宽的盒子却标着 758 的 scrollWidth），必须在入口拦住。
+  if (width <= 0 || height <= 0) throw new Error(`视口尺寸必须为正：${input}`);
+  return { width, height };
+}
+
+/** 毫秒参数：非数字或负数一律报错，不要静默传 NaN（NaN 会让等待逻辑立刻返回） */
+function parseMs(value: string | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  if (value === "true") throw new Error(`--${name} 需要一个毫秒值，例如 --${name} 700`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`--${name} 必须是非负数字，收到：${value}`);
+  return n;
 }
 
 /** 支持 `--job latest` 或直接给 jobs/xxx 路径；移动端构建要求 capture-mobile.json 存在 */
@@ -130,7 +123,7 @@ async function main(): Promise<void> {
       channel: flags.channel,
       viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),
       mobileViewport: parseViewport(flags.mobile, { width: 375, height: 812 }),
-      settleMs: flags.settle ? Number(flags.settle) : undefined,
+      settleMs: parseMs(flags.settle, 700, "settle"),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     await summarizeCapture(out.dir);
@@ -182,7 +175,7 @@ async function main(): Promise<void> {
       channel: flags.channel,
       viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),
       mobileViewport: parseViewport(flags.mobile, { width: 375, height: 812 }),
-      settleMs: flags.settle ? Number(flags.settle) : undefined,
+      settleMs: parseMs(flags.settle, 700, "settle"),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     await summarizeCapture(out.dir);

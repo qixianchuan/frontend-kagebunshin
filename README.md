@@ -25,6 +25,7 @@
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
 | [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 33 单测 + 6 站 E2E 回归 + 移动端验证，命名/404 两个 bug | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
+| [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -58,7 +59,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 56 个单测（路由/schema/直译/css 前缀/XSS/剪枝/素材清单）
+npm test                    # 77 个单测（路由/schema/直译/路径前缀/XSS/控制字符/剪枝/引用校验/参数解析）
 npm run e2e                 # 6 站全链路回归，出对照表（基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
@@ -89,7 +90,9 @@ packages/
     src/codegen/transpile.ts  直译：capture.json → index.html + css/style.css
     src/codegen/prune.ts      剪掉不产生像素的空壳节点（产物 591→150 条规则）
     src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
+    src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
+    src/util/args.ts          命令行参数解析（布尔开关不吞位置参数）
     src/cli.ts              命令行入口（capture / build / build-mobile / all）
 jobs/                       运行时产物（gitignore）
 fixtures/                   测试站点快照 + 基线分（D9）

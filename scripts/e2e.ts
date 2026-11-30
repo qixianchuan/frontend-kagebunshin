@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { capture } from "../packages/core/src/capture/capture";
 import { transpile } from "../packages/core/src/codegen/transpile";
+import { checkRefs } from "../packages/core/src/verify/refs";
 import { verifyJob } from "../packages/core/src/verify/verify";
 
 /**
@@ -46,32 +47,6 @@ const only = process.argv[2];
 const config = JSON.parse(readFileSync("fixtures/regression.json", "utf8")) as { sites: Site[] };
 const sites = only ? config.sites.filter((s) => s.id === only) : config.sites;
 
-/** 检查产物内部引用是否全部存在（HTML 与 CSS 分别按各自基准目录解析） */
-function checkRefs(outDir: string, entry: string): { missing: string[] } {
-  const missing: string[] = [];
-  const html = readFileSync(path.join(outDir, entry), "utf8");
-
-  // entry 可能带子目录（zh-CN/index.html），html 内的相对引用相对它所在目录解析
-  const baseDir = path.dirname(path.join(outDir, entry));
-  const htmlRefs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
-  for (const ref of htmlRefs) {
-    if (/^(https?:|data:|#|mailto:)/.test(ref)) continue;
-    if (!existsSync(path.join(baseDir, ref))) missing.push(`html:${ref}`);
-  }
-
-  const cssPath = path.join(outDir, "css", "style.css");
-  if (existsSync(cssPath)) {
-    const css = readFileSync(cssPath, "utf8");
-    const cssRefs = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]!);
-    for (const ref of cssRefs) {
-      if (/^(https?:|data:)/.test(ref)) continue;
-      // css 在 out/css/ 里，相对它自身解析
-      if (!existsSync(path.join(outDir, "css", ref))) missing.push(`css:${ref}`);
-    }
-  }
-  return { missing };
-}
-
 const rows: Row[] = [];
 
 for (const site of sites) {
@@ -113,7 +88,17 @@ for (const site of sites) {
     row.score = v.score;
     if (row.baseline !== null) row.delta = Math.round((v.score - row.baseline) * 10) / 10;
 
-    const { missing } = checkRefs(path.join(cap.dir, "out"), out.fileName);
+    // css 位置读清单，不硬编码——否则 --css-dir 一改，整段 css 引用校验会被静默跳过
+    let cssRel: string | null = null;
+    try {
+      const manifest = JSON.parse(
+        readFileSync(path.join(cap.dir, "out", "kage.manifest.json"), "utf8"),
+      ) as { css?: string | null };
+      cssRel = manifest.css ?? null;
+    } catch {
+      /* 无清单时只查 html，但改名/缺清单本身已由 nameOk 与命名断言覆盖 */
+    }
+    const { missing } = checkRefs(path.join(cap.dir, "out"), out.fileName, cssRel);
     row.cssMissing = missing.length;
 
     // 判定

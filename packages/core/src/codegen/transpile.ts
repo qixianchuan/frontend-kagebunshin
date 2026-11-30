@@ -11,8 +11,22 @@ const SKIP_STYLE = new Set([
   "transition", "animation", "visibility", "pointer-events",
 ]);
 
+/**
+ * HTML 文本/属性转义。
+ *
+ * 除了五个结构性字符，还必须处理 C0 控制字符：
+ * HTML 规范里 NUL 是解析错误，U+0001~U+0008 等也不允许出现在文档中，
+ * 浏览器会自行替换成 U+FFFD，导致产物文本与原站不一致。
+ * 原站若因编码嗅探失败带进裸控制字符，转义后至少产物仍是合法文档。
+ */
 const esc = (s: string): string =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    // eslint-disable-next-line no-control-regex -- 这里要处理的正是控制字符
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "\uFFFD");
 
 /** 伪元素的 content 是带引号的字符串，去掉引号才是真正要渲染的文字 */
 function pseudoText(content: string): string {
@@ -87,11 +101,19 @@ export async function transpile(
   const depth = depthOf(rawFileName);
   const up = "../".repeat(depth);
 
-  // 产物默认自包含：素材复制进 out/assets/，这样 out/ 可以单独拷走、直接双击打开
-  // html 引用 assets 相对 html 文件自身解析；CSS 里的 url() 相对 css 文件自身解析。
-  // 两个基准不同，必须分别给前缀——这是实测抓到的 bug（css 写 assets/xxx 会找 out/css/assets/）。
-  const htmlAssetPrefix = `${up}${selfContained ? "assets" : "../assets"}`;
-  const cssAssetPrefix = selfContained ? "../assets" : "../../assets";
+  // 产物默认自包含：素材复制进 out/assets/，这样 out/ 可以单独拷走、直接双击打开。
+  //
+  // 这里有三套「基准目录」，混用任意两个都会 404，必须各自算前缀：
+  //   html 在 out/<up>/file.html   → 到素材：up + assetsDirFromOut
+  //   css  在 out/<cssDir>/style.css → 到素材："../"×cssDir 段数 + assetsDirFromOut
+  //   inline 模式的样式落在 html 的 style 属性里，url() 按 html 的基准解析
+  //     → 必须用 html 的前缀，不能用 css 的（实测：曾把 ../assets 写进 html，断图）
+  const assetsDirFromOut = selfContained ? "assets" : "../assets";
+  const htmlAssetPrefix = `${up}${assetsDirFromOut}`;
+  // cssDir 可能配成多级（--css-dir a/b），此前固定写 "../assets"，
+  // 只对单级目录正确；多级时少了一层，引用会指到 out/a/assets。
+  const cssBaseDepth = cssDir.replace(/\\/g, "/").split("/").filter((s) => s && s !== ".").length;
+  const cssAssetPrefix = `${"../".repeat(cssBaseDepth)}${assetsDirFromOut}`;
   if (selfContained) {
     const srcAssets = path.join(jobDir, "assets");
     const dstAssets = path.join(outDir, "assets");
@@ -129,6 +151,13 @@ export async function transpile(
   let classSeq = 0;
   const rules: string[] = [];
 
+  /**
+   * 哪张映射表：file 模式的 url() 会落到 style.css 里，按 css 基准；
+   * inline 模式的 url() 直接落在 html 的 style 属性里，按 html 基准。
+   * 之前一律用 cssAssetMap，inline 产物里写的是 ../assets（html 在 out/ 根），断图。
+   */
+  const assetMapForStyles = cssMode === "inline" ? htmlAssetMap : cssAssetMap;
+
   const rewriteUrls = (value: string, map: Map<string, string>): string =>
     value.replace(/url\((['"]?)(.*?)\1\)/g, (_m, _q, url: string) => {
       const hit = map.get(url);
@@ -146,7 +175,7 @@ export async function transpile(
     const decls: string[] = [];
     for (const [k, v] of Object.entries(node.style)) {
       if (SKIP_STYLE.has(k)) continue;
-      decls.push(`${k}:${k === "background-image" ? rewriteUrls(v, cssAssetMap) : v}`);
+      decls.push(`${k}:${k === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
     }
     if (!node.style["box-sizing"]) decls.push("box-sizing:border-box");
     if (!node.style["overflow-x"] && !node.style["overflow-y"]) decls.push("overflow:hidden");
@@ -205,7 +234,7 @@ export async function transpile(
       const pDecls: string[] = [];
       for (const [k, v] of Object.entries(pse.style)) {
         if (k === "content" || SKIP_STYLE.has(k)) continue;
-        pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v, cssAssetMap) : v}`);
+        pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
       }
       const style = emitStyle(node.rect, pDecls);
       body.push(

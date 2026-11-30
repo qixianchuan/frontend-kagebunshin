@@ -178,3 +178,94 @@ describe("transpile", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+/**
+ * 路径前缀的三条回归（code review 揪出的真缺陷）。
+ * 三处曾各自写死前缀，只在默认参数下正确：
+ *   inline 模式用了 css 的 ../assets（html 在 out/ 根，断图）
+ *   cssDir 配成多级时固定 ../assets（少一层，指向 out/a/assets）
+ */
+describe("transpile · 素材路径前缀（三套基准目录）", () => {
+  let job: string;
+  const bgUrl = "https://demo.com/bg2.png";
+
+  beforeAll(async () => {
+    job = await mkdtemp(path.join(os.tmpdir(), "kage-prefix-"));
+    await mkdir(path.join(job, "assets"), { recursive: true });
+    await writeFile(path.join(job, "assets", "bg2.png"), "x");
+    const fixture = makeFixture();
+    fixture.nodes = [
+      {
+        id: "n0",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 100, 100],
+        style: { "background-image": `url("${bgUrl}")` },
+      },
+    ];
+    fixture.assets = [
+      { id: "a2", url: bgUrl, kind: "background", status: "ok", localPath: "assets/bg2.png" },
+    ];
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+  });
+
+  afterAll(async () => {
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("file 模式：css 在 out/css/，引用 ../assets", async () => {
+    const r = await transpile(job, { css: "file", outDir: "p1" });
+    expect(await readFile(r.cssPath!, "utf8")).toContain('url("../assets/bg2.png")');
+  });
+
+  it("inline 模式：样式落在 html（out/ 根），引用必须是 assets/ 而不是 ../assets", async () => {
+    const r = await transpile(job, { css: "inline", outDir: "p2" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain('url("assets/bg2.png")');
+    expect(html).not.toContain('url("../assets/bg2.png")');
+  });
+
+  it("cssDir 多级（a/b）：引用 ../ 的数量跟着目录深度走", async () => {
+    const r = await transpile(job, { css: "file", cssDir: "a/b", outDir: "p3" });
+    expect(await readFile(r.cssPath!, "utf8")).toContain('url("../../assets/bg2.png")');
+  });
+
+  it("html 落在子目录时，css 的 ../ 数量不受影响（css 基准与 html 无关）", async () => {
+    const r = await transpile(job, { css: "file", fileName: "zh-CN/index.html", outDir: "p4" });
+    expect(await readFile(r.cssPath!, "utf8")).toContain('url("../assets/bg2.png")');
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain('href="../css/style.css"');
+  });
+});
+
+describe("transpile · 控制字符转义", () => {
+  it("文本里的裸控制字符被替换，产物是合法 HTML", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-ctrl-"));
+    const fixture = makeFixture();
+    fixture.nodes = [
+      { id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 10, 10], style: {}, text: "a\u0000b\u0001c" },
+    ];
+    await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(dir, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).not.toContain("\u0000");
+    expect(html).not.toContain("\u0001");
+    expect(html).toContain("\uFFFD");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("正常文本与换行不受影响", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-ctrl2-"));
+    const fixture = makeFixture();
+    fixture.nodes = [
+      { id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 10, 10], style: {}, text: "第一行\n第二行" },
+    ];
+    await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(dir, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain("第一行\n第二行");
+    expect(html).not.toContain("\uFFFD");
+    await rm(dir, { recursive: true, force: true });
+  });
+});
