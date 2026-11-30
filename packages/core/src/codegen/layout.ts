@@ -1,4 +1,5 @@
 import type { KageNode } from "../ir/schema";
+import { realBorder } from "../util/border";
 
 export type FlexDir = "row" | "column";
 export type Rect = [number, number, number, number];
@@ -161,11 +162,15 @@ function tryDir(
   const MS = (r: Rect): number => (dir === "row" ? r[2] : r[3]); // 主轴尺寸
   const NS = (r: Rect): number => (dir === "row" ? r[3] : r[2]); // 交叉轴尺寸
 
-  // 父内容盒：border box 内缩边框。padding 边界才是子项可以贴合的最近边。
-  const bl = px(p.style["border-left-width"]);
-  const bt = px(p.style["border-top-width"]);
-  const br = px(p.style["border-right-width"]);
-  const bb = px(p.style["border-bottom-width"]);
+  // 父内容盒：border box 内缩**真实存在**的边框。padding 边界才是子项可以贴合的最近边。
+  //
+  // 必须用 realBorder 而不是直接读 width：采集侧漏了 border-left/right-style，
+  // 这种节点浏览器按 0 画（规范：style:none 时 width 计算值为 0）。这里若照扣 1px，
+  // 派生的 padMain 会比真实小 1px，子项整体左移（QA 实测 vue 191/1003 个节点中招）。
+  const bl = realBorder(p, "left");
+  const bt = realBorder(p, "top");
+  const br = realBorder(p, "right");
+  const bb = realBorder(p, "bottom");
   const cx = x0 + bl;
   const cy = y0 + bt;
   const ex = x0 + w - br;

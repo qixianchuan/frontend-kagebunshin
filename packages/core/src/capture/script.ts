@@ -17,7 +17,8 @@ export const EXTRACT_SCRIPT = `(() => {
     'gap','rowGap','columnGap','gridTemplateColumns','gridTemplateRows','gridAutoFlow','gridColumn','gridRow',
     'overflowX','overflowY','zIndex',
     'borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth',
-    'borderTopStyle','borderBottomStyle','borderTopColor','borderRadius',
+    'borderTopStyle','borderRightStyle','borderBottomStyle','borderLeftStyle',
+    'borderTopColor','borderRightColor','borderBottomColor','borderLeftColor','borderRadius',
     'backgroundColor','backgroundImage','backgroundSize','backgroundPosition','backgroundRepeat',
     'color','fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing',
     'textAlign','textDecorationLine','textTransform','whiteSpace','wordBreak','textOverflow','verticalAlign',
@@ -88,7 +89,9 @@ export const EXTRACT_SCRIPT = `(() => {
     'transform': 'none',
     'outline-style': 'none',
     'border-top-style': 'none',
+    'border-right-style': 'none',
     'border-bottom-style': 'none',
+    'border-left-style': 'none',
     'text-align': 'start',
     'vertical-align': 'baseline',
     'white-space': 'normal',
@@ -122,9 +125,12 @@ export const EXTRACT_SCRIPT = `(() => {
       if (v === '0px' && !ZERO_OK[k]) continue;
       s[k] = v;
     }
-    // 边框宽度为 0 时，边框颜色/样式只是噪音
+    // 边框宽度为 0 时，边框颜色/样式只是噪音（四条边都要清，否则左右残留 style 会让
+    // 下游误以为「有 style 但 width 缺失」；与 DEFAULT_VAL 的对称性也必须保持）
     if (!s['border-top-width']) { delete s['border-top-color']; delete s['border-top-style']; }
-    if (!s['border-bottom-width']) { delete s['border-bottom-style']; }
+    if (!s['border-right-width']) { delete s['border-right-color']; delete s['border-right-style']; }
+    if (!s['border-bottom-width']) { delete s['border-bottom-color']; delete s['border-bottom-style']; }
+    if (!s['border-left-width']) { delete s['border-left-color']; delete s['border-left-style']; }
     return s;
   };
 

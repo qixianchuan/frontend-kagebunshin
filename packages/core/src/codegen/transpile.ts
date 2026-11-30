@@ -2,6 +2,7 @@ import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
+import { realBorder } from "../util/border";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan } from "./layout";
 import { prunePaintless } from "./prune";
 
@@ -445,11 +446,10 @@ export async function transpile(
   // 子节点渲染顺序：转换容器按主轴升序（= 视觉顺序，可能 ≠ 文档顺序），
   // 未转换节点保持文档顺序。
   const order = plan ? plan.items : kids;
-  // 子级的坐标基准：父节点内容盒左上角（border box 内缩边框）
-  const innerOrigin: [number, number] = [
-    x + px(node.style["border-left-width"]),
-    y + px(node.style["border-top-width"]),
-  ];
+  // 子级的坐标基准：父节点内容盒左上角（border box 内缩**真实存在**的边框）。
+  // 用 realBorder 而非直接读 width，理由见 util/border.ts（P1：style 缺失时
+  // width 实际是 0，照扣会让整棵子树偏移 1px）。
+  const innerOrigin: [number, number] = [x + realBorder(node, "left"), y + realBorder(node, "top")];
 
   if (node.tag === "img" && node.src) {
     const local = htmlAssetMap.get(node.src);

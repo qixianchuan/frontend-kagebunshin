@@ -234,15 +234,23 @@ describe("D4 · 嵌套坐标重基：内层用相对父级的坐标", () => {
   });
 
   /**
-   * 缺陷回归（新发现）：border-style 缺失时不该扣 border-width。
+   * 缺陷回归（QA 发现，已修）：border-style 缺失时不该扣 border-width。
    *
    * 采集侧 PROPS 里有 border-top-style / border-bottom-style，
    * 但**没有 border-left-style / border-right-style**，所以左右边框样式永不入库。
    * 于是 IR 里只剩 `border-left-width:1px` 而无 style →
    * 产物发的这个 width 在原站根本不画边框（CSS 规范：style:none 时 width 被算成 0）→
    * D4 的 innerOrigin 无条件减去 border-left-width，就把整个子树左移 1px。
+   *
+   * 修复（两处，缺一不可）：
+   *   1. capture/script.ts 补 borderLeftStyle/borderRightStyle（及颜色）
+   *   2. util/border.ts 的 realBorder()：style 缺失/none/hidden 时 width 按 0 处理，
+   *      transpile.ts 的 innerOrigin 与 layout.ts 的内容盒都改用它
+   *
+   * 本用例原为「【已知缺陷】…偏移 1px」的钉住断言（QA 交接信号），
+   * 修复后改为断言偏移为 0 —— 旧快照没有 style 字段，必须与浏览器实际渲染一致。
    */
-  it("【已知缺陷】border-left-style 缺失时，innerOrigin 仍扣 border-left-width → 子树整体左移 1px", async () => {
+  it("border-left-style 缺失时，innerOrigin 不扣 border-left-width → 子树不偏移", async () => {
     const fx = capture([
       n({ id: "p", rect: [100, 100, 300, 200], cls: "p", style: { "background-color": "rgb(9,9,9)", "border-left-width": "1px", "border-top-width": "1px" } }),
       n({ id: "c0", parent: 0, depth: 1, rect: [110, 110, 60, 40], cls: "c0", style: { "background-color": "rgb(255,0,0)" } }),
@@ -252,12 +260,24 @@ describe("D4 · 嵌套坐标重基：内层用相对父级的坐标", () => {
     const got = await measure(browser, r.htmlPath);
     const c0 = got.find((x) => x.key === "c0")!;
     const c1 = got.find((x) => x.key === "c1")!;
-    // 实际渲染：父盒 computed border-left-width=0（无 style），子项落在 109 而非 110
-    // 断言「存在 1px 偏移」把这个缺陷钉住；修好后本用例应改为 toBe(true)
-    const offset = Math.abs(c0.x - 110);
-    expect(offset, `c0.x=${c0.x}（期望 110，说明 innerOrigin 多扣了不存在的边框）`).toBeGreaterThan(0.5);
-    expect(c0.x).toBeCloseTo(109, 0);
-    expect(c1.x).toBeCloseTo(109, 0);
+    // 无 style → 浏览器按 0 画 → 子项坐标系不该内缩，落在 110 而非 109
+    expect(c0.x, `c0.x=${c0.x}（应为 110，多扣就说明又按不存在的边框内缩了）`).toBeCloseTo(110, 0);
+    expect(c1.x, `c1.x=${c1.x}`).toBeCloseTo(110, 0);
+    expect(near(c0.x, 110)).toBe(true);
+    expect(near(c1.x, 110)).toBe(true);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("border-left-style:hidden 与 none 等价（同样按 0 处理）", async () => {
+    const fx = capture([
+      n({ id: "p", rect: [100, 100, 300, 200], cls: "p", style: { "background-color": "rgb(9,9,9)", "border-left-width": "1px", "border-left-style": "hidden", "border-top-width": "1px", "border-top-style": "hidden" } }),
+      n({ id: "c0", parent: 0, depth: 1, rect: [110, 110, 60, 40], cls: "c0", style: { "background-color": "rgb(255,0,0)" } }),
+      n({ id: "c1", parent: 0, depth: 1, rect: [110, 170, 60, 40], cls: "c1", style: { "background-color": "rgb(0,0,255)" } }),
+    ]);
+    const { r, dir } = await build(fx, { layout: "flex" });
+    const got = await measure(browser, r.htmlPath);
+    expect(near(got.find((x) => x.key === "c0")!.x, 110)).toBe(true);
+    expect(near(got.find((x) => x.key === "c0")!.y, 110)).toBe(true);
     await rm(dir, { recursive: true, force: true });
   });
 
