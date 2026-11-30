@@ -629,6 +629,10 @@ ${body.join("\n")}
         assetsDir: selfContained ? "assets" : "../assets",
         source: raw.meta.finalUrl,
         capturedAt: raw.meta.capturedAt,
+        // 产物是用哪种布局模式生成的。下游（A/B 脚本、人工排查、将来的增量重建）
+        // 靠它判断「这份 out/ 到底是 flex 还是 absolute」，不必去 grep CSS 猜。
+        layout: (options.layout ?? "flex") as "flex" | "absolute",
+        layoutStats: layoutPlan.stats,
       },
       null,
       2,

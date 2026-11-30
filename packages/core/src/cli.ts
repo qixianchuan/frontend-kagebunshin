@@ -2,7 +2,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { capture } from "./capture/capture";
-import { transpile } from "./codegen/transpile";
+import { transpile, type TranspileResult } from "./codegen/transpile";
 import { CaptureResultSchema } from "./ir/schema";
 import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
@@ -35,6 +35,43 @@ function parseMs(value: string | undefined, fallback: number, name: string): num
   return n;
 }
 
+/**
+ * 布局模式：`flex`（默认，推断不通的容器自动回落绝对定位）| `absolute`（D3 旧行为，回退开关）。
+ *
+ * 非法值必须报错而不是静默回落：D4 的放行结论建立在 A/B 对照上，
+ * 用户手滑写成 `--layout abs` 却静默拿到 flex 产物，会得到一份「以为在对照、
+ * 其实两次都是 flex」的假结论。宁可报错让他改对。
+ */
+function parseLayout(value: string | undefined): "flex" | "absolute" {
+  if (value === undefined) return "flex";
+  if (value === "true") {
+    throw new Error("--layout 需要一个值：absolute 或 flex（例如 --layout absolute）");
+  }
+  if (value !== "flex" && value !== "absolute") {
+    throw new Error(`--layout 只接受 absolute 或 flex，收到：${value}`);
+  }
+  return value;
+}
+
+/**
+ * 布局统计行的统一格式（`build` 与 `build-mobile` 共用，避免两处措辞漂移）。
+ *
+ * gross（leftTopSaved）与 net（netDeclDelta）必须同时出现：
+ * gross 只算省下的 left+top，会把「column + 2 item」的容器算成「省了 4 条」，
+ * 而它实际要多写 5 条（display/flex-direction/gap/padLeft/padTop），是净亏的。
+ * 只报 gross 会让人误以为收拢必然划算。
+ */
+function formatLayoutLine(layout: TranspileResult["layout"]): string {
+  if (layout.mode === "absolute") return "  absolute（未推断）";
+  const net = layout.netDeclDelta;
+  return (
+    `  flex（容器 ${layout.containersConverted} / 进流 ${layout.itemsInFlow} / ` +
+    `省下 left-top ${layout.leftTopSaved} / 净声明 ${net > 0 ? "+" : ""}${net}）` +
+    (layout.lossyContainers > 0 ? `  净亏容器 ${layout.lossyContainers}` : "")
+  );
+}
+
+
 /** 支持 `--job latest` 或直接给 jobs/xxx 路径；移动端构建要求 capture-mobile.json 存在 */
 async function resolveJob(input: string | undefined, outRoot: string | undefined, snapshot: string) {
   return resolveJobDir(input, outRoot ?? "jobs", snapshot);
@@ -58,11 +95,14 @@ kage — 前端影分身之术 CLI
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
   --css-dir <name>   CSS 目录名（默认 css）
   --name <file>      输出文件名，如 aboutus.html（默认按路由：/ → index.html，/about → about.html）
+  --layout <mode>    布局：flex（默认，把等距对齐的兄弟还原成 flex + gap，推断不通自动回落）
+                          | absolute（D3 旧行为，全平铺绝对定位；用于 A/B 对照与回退）
   --no-verify        仅采集+直译，不做比对
 
 示例：
   npm run kage -- all https://example.com
   npm run kage -- build latest
+  npm run kage -- build latest --layout absolute     # 回退到 D3 平铺产物
 `;
 
 async function summarizeCapture(dir: string): Promise<void> {
@@ -138,12 +178,14 @@ async function main(): Promise<void> {
       fileName: flags.name,
       snapshot: "capture-mobile.json",
       outSuffix: "-mobile",
+      layout: parseLayout(flags.layout),
     });
     const size = (await stat(res.htmlPath)).size;
     console.log(`
 ✔ 移动端直译  ${res.htmlPath}
   视口      375
   节点      ${res.renderedCount}
+  布局${formatLayoutLine(res.layout)}
   体积      ${formatBytes(size)}`);
     return;
   }
@@ -154,12 +196,14 @@ async function main(): Promise<void> {
       css: (flags.css as "inline" | "file") ?? "file",
       cssDir: flags["css-dir"],
       fileName: flags.name,
+      layout: parseLayout(flags.layout),
     });
     const size = (await stat(res.htmlPath)).size;
     console.log(`
 ✔ 直译完成  ${res.htmlPath}
   路由      ${res.route} → ${res.fileName}
   节点      ${res.renderedCount} 个 div/img（伪元素也拍平，剪掉无像素节点 ${res.prunedCount}）
+  布局${formatLayoutLine(res.layout)}
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
   素材引用  本地 ${res.localAssetRefs}  远程 ${res.remoteAssetRefs}
   体积      index.html ${formatBytes(size)}`);
@@ -184,10 +228,12 @@ async function main(): Promise<void> {
       css: (flags.css as "inline" | "file") ?? "file",
       cssDir: flags["css-dir"],
       fileName: flags.name,
+      layout: parseLayout(flags.layout),
     });
     console.log(
       `\n✔ 直译 ${res.route} → ${res.fileName}（${res.renderedCount} 个元素，本地素材 ${res.localAssetRefs}）`,
     );
+    console.log(`  布局${formatLayoutLine(res.layout)}`);
 
     if (flags["no-verify"]) return;
 
