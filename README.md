@@ -26,6 +26,7 @@
 | [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 33 单测 + 6 站 E2E 回归 + 移动端验证，命名/404 两个 bug | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77 | v1 |
+| [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -54,19 +55,23 @@ shots/375.png        移动端整页截图
 capture.json         采集快照（IR 的唯一输入，可落盘、可重放）
 ```
 
-常用参数：`--css file|inline`、`--css-dir css`、`--name aboutus.html`、`--channel chrome|msedge`、`--viewport 1440x900`、`--out <dir>`。
+常用参数：`--css file|inline`、`--css-dir css`、`--name aboutus.html`、`--channel chrome|msedge`、`--viewport 1440x900`、`--out <dir>`、`--layout flex|absolute`。
+
+`--layout absolute` 是 A/B 对照臂（平铺产物），**不是回到 D3 的安全网**——剪枝判据已变，回不到旧产物。
 
 ## 测试
 
 ```bash
-npm test                    # 77 个单测（路由/schema/直译/路径前缀/XSS/控制字符/剪枝/引用校验/参数解析）
+npm test                    # 147 个单测（路由/schema/直译/剪枝/布局推断/边框/引用校验/参数解析/QA 几何断言）
 npm run e2e                 # 6 站全链路回归，出对照表（基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
 node scripts/verify-mobile.mjs   # 375 视口产物比对
 ```
 
-**回归基线（2026-11-30）**：example 97.6 / vuejs 98.6 / vuejs 内页 96.8 / apple 95.4 / people 94.4 / element-plus 97.3，平均 **96.7**，移动端 vuejs **97.1**。
+**回归基线（2026-11-30，D4 后）**：example 99.6 / vuejs 97.4 / vuejs 内页 98.4 / apple 98.9 / people 95.9 / element-plus 98.0，平均 **98.0**。
+
+> 基线是**当前代码**的实测值，不是历史最好分。改代码后若某站回落，先跑 `npm run e2e -- <站>` 单独复跑确认是退化还是外部站点波动，再动基线。
 
 页面命名默认按路由推断，需要改名用 `--name` 覆盖：
 
@@ -88,8 +93,10 @@ packages/
     src/capture/assets.ts   素材下载（并发 + 失败降级）
     src/capture/assetrefs.ts  从节点树收集素材引用（桌面/移动端共用）
     src/codegen/transpile.ts  直译：capture.json → index.html + css/style.css
-    src/codegen/prune.ts      剪掉不产生像素的空壳节点（产物 591→150 条规则）
+    src/codegen/prune.ts      剪枝：只剪叶子空壳，保留承载布局的结构容器
+    src/codegen/layout.ts     布局推断：兄弟节点几何反推 flex row/column（纯函数）
     src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
+    src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
     src/util/args.ts          命令行参数解析（布尔开关不吞位置参数）
@@ -101,17 +108,25 @@ docs/                       规划与落地记录
 
 ## 当前状态
 
-**D1 + D3 + D7(剪枝) 完成**：
+**D1 + D3 + D7(剪枝) + D4(布局推断) 完成**：
 
-- 采集器跑通 4 个真实站点（252~1106 节点，素材 51~87 个，单页 10~18 秒）
+- 采集器跑通 6 个真实站点（252~1118 节点，单页 15~60 秒）
 - 直译产出 `index.html` + `css/style.css` + `assets/`（自包含，可直接双击打开）
-- 还原度实测：**vuejs 首页 98.6**、**example 97.6**、**element-plus 97.3**、**vuejs 内页 96.8**、**apple 95.4**、**people 94.4**
-- DOM 剪枝：不产生像素的空壳节点被剪掉，产物 CSS 规则 **591 → 150（−74.6%）**，差异像素逐位相同
-- 移动端产物素材已本地化（此前全为远程 URL，断网即破图）
+- 还原度实测：**example 99.6**、**apple 98.9**、**vuejs 内页 98.4**、**element-plus 98.0**、**people 95.9**、**vuejs 首页 97.4**，平均 **98.0**
+- **D4 布局推断**：严格对齐且间距均匀的兄弟节点还原成 `flex + gap`，产物 root 直接子元素
+  vuejs 内页 **1063 → 38**、apple **985 → 99**。产物从「一堆平铺的绝对定位 div」
+  变成有真实父子结构的页面，改一处间距从动 16 条声明变成动 1 条
 - 产物健康检查全绿（0 console 错误 / 0 失败请求 / 0 破图）：`npm run check-output`
 - 页面命名按路由推断，`--name` 可覆盖
 
-下一步 **D4 布局推断**（把绝对定位还原成 flex row/column，减层提可读性）→ **D2 令牌提取** → D5 评分升级。详见 [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md)。
+`--layout flex`（默认）| `--layout absolute`（平铺对照臂）可切换。
+
+> **D4 的收益要正确理解**：QA 做五级消融实测后发现，flex 布局推断对像素分的净贡献是
+> −11 ~ +15 px（等于零）。三站分数提升来自另外两件事：修 `margin` 双重计算（D3 遗留 bug）、
+> 还原父子嵌套修正 z 序。**D4 的价值是产物结构可读、人改得动代码，不是分数变高。**
+> 详见 [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) §8b。
+
+下一步 **D2 令牌提取**（`design-system.json`）→ D5 评分升级（分区域加权 + 结构相似度）。
 
 ## 边界
 
