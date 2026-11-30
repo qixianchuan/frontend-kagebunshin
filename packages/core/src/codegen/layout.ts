@@ -28,8 +28,16 @@ export interface FlexPlan {
   padCross: number;
   /** 子项下标，按主轴升序 = 渲染顺序（可能 ≠ 文档顺序） */
   items: number[];
-  /** items.length × 2（省下的 left + top 两条声明） */
+  /** items.length × 2（省下的 left + top 两条声明，gross，不含容器新增成本） */
   savedDecls: number;
+  /**
+   * 交叉轴对齐，默认 `"start"`。
+   *
+   * T03 只产 `start`（= 当前的 R6 判据）；`center` / `end` 是 P2 的事（§6c）。
+   * 字段现在就占位，免得 P2 放开三对齐时改类型签名波及 T03 的测试与调用点。
+   * `start` 渲染时**不发** `align-items`（子项尺寸显式，normal≡stretch≡flex-start）。
+   */
+  align?: "start" | "center" | "end";
 }
 
 export interface FlexReject {
@@ -42,7 +50,19 @@ export interface FlexReject {
 export interface LayoutStats {
   containersConverted: number;
   itemsInFlow: number;
+  /** gross：省下的 left + top 条数 = Σ items×2。不含容器自己新增的声明 */
   leftTopSaved: number;
+  /**
+   * 真实净声明变化：Σ(容器新增 cost − items×2)。负数 = 真的省了。
+   *
+   * 为什么必须和 leftTopSaved 并列：gross 只算省下的，没算容器自己要多写
+   * `display:flex` / `flex-direction` / `gap` / `padding-left` / `padding-top`。
+   * `column` + 2 item 的容器 cost 5 > 省 4，是**净亏**的，gross 口径会把它们
+   * 算成「省了 4 条」。实测三站 gross 458/336/220 对应的 net 是 −197/−44/−43。
+   */
+  netDeclDelta: number;
+  /** 净亏容器数（cost > items×2），排查用；这些容器按声明数算不划算但结构收拢有独立价值 */
+  lossyContainers: number;
   rejected: Record<string, number>;
 }
 
@@ -56,10 +76,15 @@ export interface LayoutOptions {
   /** 覆盖默认容差，单测与试验用 */
   tol?: number;
   /**
-   * 允许「参与流」的伪元素进流（P2 开关），默认 false。
+   * **P2 预留，本迭代不实现，传 true 也不会生效。**
    *
-   * 伪元素在 IR 里没有独立 rect（transpile 复用父 rect），进流就必须靠 computed 尺寸
-   * 猜主轴位置。默认关闭 = 宁可放弃转换也不猜错；打开后仍受 A/B 像素闸门约束。
+   * 设计意图（§6）：伪元素在 IR 里没有独立 rect（transpile 复用父 rect），
+   * 只有 `position` 参与流且宽高为显式 px 时才可能在已知尺寸的前提下进流，
+   * 排成 `items = [before, ...sorted, after]`。
+   *
+   * 本迭代刻意不实现：进流伪元素的 gap 贡献无法从 rect 推出来，只能猜，
+   * 违反「宁可放弃转换也不猜错」。字段先占位，P2 实现时不必改类型签名、不波及 T03 测试。
+   * 当前行为：无论传什么，带流内伪元素的容器一律被 R11 拒绝（fail-safe）。
    */
   allowFlowPseudo?: boolean;
 }
@@ -71,6 +96,12 @@ export interface LayoutOptions {
  * 相减后 ≤ 0.1px；实测 flex+gap 复现的最大偏差 0.2px。留 3 倍余量。
  */
 const TOL = 0.6;
+
+/**
+ * 本迭代是否支持「伪元素进流」。恒为 false —— P2 才放开，见 LayoutOptions.allowFlowPseudo。
+ * 单独常量而不是散在代码里，是为了 P2 打开时只有一个开关要翻。
+ */
+const flexPseudoSupported = false;
 
 /**
  * 只认显式 px 值：`auto`、`100%`、`normal` 一律当 0。
@@ -102,6 +133,10 @@ function isFlowPseudo(pse: { style: Record<string, string> } | undefined): boole
   const pos = pse.style["position"];
   return pos !== "absolute" && pos !== "fixed";
 }
+
+/** 显式 px 尺寸才算「可复现」：`auto` / `100%` 都无法定位 */
+const hasPxSize = (style: Record<string, string>): boolean =>
+  !!style["width"]?.endsWith("px") && !!style["height"]?.endsWith("px");
 
 interface Attempt {
   plan: FlexPlan;
@@ -234,6 +269,21 @@ function tryDir(
 const isPlan = (v: Attempt | FlexReject): v is Attempt => "plan" in v;
 
 /**
+ * 转换成一个 flex 容器要多写几条声明（与 T03 的实际发码严格对应）。
+ *
+ * row：display:flex + gap + padding-left + padding-top = 4
+ *   —— 不发 `flex-direction:row`（默认值）、不发 `align-items:flex-start`
+ *      （子项尺寸显式时 normal≡stretch≡flex-start）、不发 `flex-wrap:nowrap`（默认值）、
+ *      不发 `flex:0 0 auto`（R9/R10 已保证不溢出，shrink 不会触发）。
+ * column：多一条 `flex-direction:column` = 5。
+ *
+ * 这个数字直接决定 netDeclDelta 的正负，写错一条就会把净亏看成净赚。
+ */
+export function containerDeclCost(dir: FlexDir): number {
+  return dir === "row" ? 4 : 5;
+}
+
+/**
  * 布局推断：逐父节点试 row → column，全部通过才产出 FlexPlan。
  *
  * 任何不确定都拒绝（拒因进 rejects，容器保持绝对定位平铺 = D3 基线）。
@@ -308,14 +358,32 @@ export function planLayout(
     }
 
     // R11 流内伪元素没有独立 rect（transpile 复用父 rect），进流就得靠 computed 尺寸猜位置。
-    // 默认放弃整个容器转换，伪元素回落为绝对装饰。
-    if (!allowFlowPseudo) {
-      const flowWhich = (["before", "after"] as const).find((w) => isFlowPseudo(p.pse?.[w]));
-      if (flowWhich) {
+    // §6：只有「参与流 + 有显式 px 宽高」才可能在 allowFlowPseudo 下进流；
+    // 尺寸为 auto/百分比时无解 → 放弃整个容器转换，伪元素回落为绝对装饰。
+    // 实测三站候选容器内的流内伪元素 100% 无显式尺寸（0/2/123）。
+    //
+    // 本迭代 allowFlowPseudo 不实现（见 LayoutOptions 注释）：进流伪元素的 gap 贡献
+    // 无法从 rect 推出，只能猜。宁可如实拒绝，也不要「转换了但 items 里少了伪元素」
+    // 那种静默错产物 —— 后者会在流里留下无法解释的间距。
+    if (!allowFlowPseudo || !flexPseudoSupported) {
+      const flowWhich = (["before", "after"] as const).find((w) => {
+        const pse = p.pse?.[w];
+        return isFlowPseudo(pse) && !hasPxSize(pse?.style ?? {});
+      });
+      const flowSized = (["before", "after"] as const).find((w) => {
+        const pse = p.pse?.[w];
+        return isFlowPseudo(pse) && hasPxSize(pse?.style ?? {});
+      });
+      const blocked = flowWhich ?? flowSized;
+      if (blocked) {
+        const pseStyle = p.pse?.[blocked]?.style ?? {};
         rejects.push({
           parentIdx,
           reason: "flow-pseudo-no-size",
-          detail: `::${flowWhich} 参与流但无独立 rect（position=${p.pse?.[flowWhich]?.style["position"] ?? "static"}）`,
+          detail:
+            `::${blocked} 参与流（position=${pseStyle["position"] ?? "static"}）` +
+            `宽高 ${pseStyle["width"] ?? "auto"}×${pseStyle["height"] ?? "auto"}` +
+            (flowWhich ? "" : "（有尺寸但本迭代不支持伪元素进流）"),
         });
         continue;
       }
@@ -343,9 +411,14 @@ export function planLayout(
 
   let itemsInFlow = 0;
   let leftTopSaved = 0;
+  let netDeclDelta = 0;
+  let lossyContainers = 0;
   for (const plan of flex.values()) {
     itemsInFlow += plan.items.length;
     leftTopSaved += plan.savedDecls;
+    const cost = containerDeclCost(plan.dir);
+    if (cost > plan.savedDecls) lossyContainers++;
+    netDeclDelta += cost - plan.savedDecls;
   }
 
   return {
@@ -355,6 +428,8 @@ export function planLayout(
       containersConverted: flex.size,
       itemsInFlow,
       leftTopSaved,
+      netDeclDelta,
+      lossyContainers,
       rejected,
     },
   };

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { prunePaintless } from "../packages/core/src/codegen/prune";
-import { planLayout } from "../packages/core/src/codegen/layout";
+import { buildChildIndex, planLayout } from "../packages/core/src/codegen/layout";
 import type { CaptureResult } from "../packages/core/src/ir/schema";
 
 /**
@@ -41,12 +41,12 @@ function main(): void {
   const pruned = prunePaintless(nodes, { keepContainers: args.keepContainers });
   const kept = new Set(pruned.keptIndex);
   const plan = planLayout(nodes, kept);
+  const trueCandidates = countTrueCandidates(nodes, kept);
 
   const { stats } = plan;
-  const rejectTotal = plan.rejects.length;
-  const passRate = rejectTotal + stats.containersConverted === 0
-    ? 0
-    : stats.containersConverted / (rejectTotal + stats.containersConverted);
+  // 分母用「真候选」：保留节点中保留直子项 ≥2 的数量。
+  // 用 kept.size 做分母会把几百个叶子/单子项算成失败，看起来像转化率只有 5%。
+  const passRate = trueCandidates === 0 ? 0 : stats.containersConverted / trueCandidates;
 
   if (args.json) {
     console.log(JSON.stringify({
@@ -54,6 +54,8 @@ function main(): void {
       nodes: nodes.length,
       kept: kept.size,
       pruned: pruned.prunedCount,
+      trueCandidates,
+      passRate,
       ...stats,
     }, null, 2));
     return;
@@ -62,8 +64,10 @@ function main(): void {
   console.log(`### ${args.jobDir}`);
   console.log(`节点 ${nodes.length} → 保留 ${kept.size}（剪掉 ${pruned.prunedCount}，keepContainers=${args.keepContainers}）`);
   console.log("");
-  console.log(`flex 容器 ${stats.containersConverted}   进流子项 ${stats.itemsInFlow}   省下 left/top ${stats.leftTopSaved}`);
-  console.log(`候选容器 ${rejectTotal + stats.containersConverted}  通过率 ${(passRate * 100).toFixed(1)}%`);
+  console.log(`flex 容器 ${stats.containersConverted}   进流子项 ${stats.itemsInFlow}`);
+  console.log(`真候选 ${trueCandidates}（保留节点中保留直子项 ≥2）  转化率 ${(passRate * 100).toFixed(1)}%`);
+  console.log("");
+  console.log(`声明数：gross 省 ${stats.leftTopSaved}  net ${stats.netDeclDelta >= 0 ? "+" : ""}${stats.netDeclDelta}（${stats.netDeclDelta <= 0 ? "净省" : "净亏"}，负=省）  净亏容器 ${stats.lossyContainers}`);
   console.log("");
   console.log("拒因分布：");
   const entries = Object.entries(stats.rejected).sort((a, b) => b[1] - a[1]);
@@ -76,7 +80,23 @@ function main(): void {
     }
   }
   console.log("");
-  console.log("方向分布：", countDir(plan));
+  // 分母必须是真候选，不能是 rejects.length + converted：rejects 里 826 条是
+  // too-few-items（叶子/单子项，从未参与候选），把分母撑到 kept.size 会看起来像失败。
+  console.log("方向分布：", countDir(plan), `（真候选分母 ${trueCandidates}）`);
+}
+
+/** 真候选分母：保留节点里「保留直子项 ≥ 2」的个数 */
+function countTrueCandidates(
+  nodes: Parameters<typeof buildChildIndex>[0],
+  kept: ReadonlySet<number>,
+): number {
+  const kids = buildChildIndex(nodes);
+  let n = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    if (!kept.has(i)) continue;
+    if ((kids[i] ?? []).filter((c) => kept.has(c)).length >= 2) n++;
+  }
+  return n;
 }
 
 function countDir(plan: ReturnType<typeof planLayout>): string {

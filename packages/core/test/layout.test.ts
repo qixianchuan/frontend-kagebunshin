@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChildIndex, planLayout } from "../src/codegen/layout";
+import { buildChildIndex, containerDeclCost, planLayout } from "../src/codegen/layout";
 import type { FlexPlan } from "../src/codegen/layout";
 import { allKept, mkNode, mkTree } from "./fixtures";
 
@@ -116,6 +116,34 @@ describe("planLayout · 拒绝条件", () => {
     expect(reasonOf(nodes, kept)).toBe("child-out-of-flow");
   });
 
+  it("流内伪元素无显式 px 宽高 → flow-pseudo-no-size（§6 R11）", () => {
+    const { nodes, kept } = mkTree({
+      parentRect: [0, 0, 400, 100],
+      parentStyle: {
+        "::before": "ignored", // 只为在类型上不影响；伪元素走 pse 字段
+      },
+      children: [
+        { rect: [0, 0, 100, 50] },
+        { rect: [110, 0, 100, 50] },
+      ],
+    });
+    // 参与流（无 position）+ 宽高非 px → 拒绝整个容器转换
+    nodes[0]!.pse = { before: { content: '"|"', style: { width: "auto", height: "20px" } } };
+    expect(reasonOf(nodes, kept)).toBe("flow-pseudo-no-size");
+  });
+
+  it("绝对定位伪元素不触发 R11（回落为绝对装饰，不阻塞转换）", () => {
+    const { nodes, kept } = mkTree({
+      parentRect: [0, 0, 400, 100],
+      children: [
+        { rect: [0, 0, 100, 50] },
+        { rect: [110, 0, 100, 50] },
+      ],
+    });
+    nodes[0]!.pse = { before: { content: '"|"', style: { position: "absolute", width: "auto" } } };
+    expect(planOf(nodes, kept).dir).toBe("row");
+  });
+
   it("单个保留子项 → too-few-items", () => {
     const { nodes, kept } = mkTree({
       parentRect: [0, 0, 200, 100],
@@ -132,6 +160,8 @@ describe("planLayout · 拒绝条件", () => {
       containersConverted: 0,
       itemsInFlow: 0,
       leftTopSaved: 0,
+      netDeclDelta: 0,
+      lossyContainers: 0,
       rejected: {},
     });
   });
@@ -162,5 +192,48 @@ describe("buildChildIndex", () => {
     });
     expect(planLayout(nodes, kept).rejects[0]?.reason).toBe("too-few-items");
     expect(allKept(nodes).size).toBe(3);
+  });
+});
+
+/**
+ * 声明数经济性：gross（leftTopSaved）与 net（netDeclDelta）必须分开看。
+ *
+ * gross 只算省下的 left+top，会把「column + 2 item」这类容器算成省 4 条，
+ * 而它实际要多写 5 条（display/flex-direction/gap/padL/padT），是净亏。
+ * 三站实测 gross 458/336/220 → net −197/−44/−43，方向完全不同。
+ */
+describe("planLayout · 声明数经济性", () => {
+  it("row + 3 item：cost 4 < 省 6 → net −2，不算净亏容器", () => {
+    const { nodes, kept } = mkTree({
+      parentRect: [0, 0, 300, 100],
+      children: [
+        { rect: [0, 0, 80, 40] },
+        { rect: [90, 0, 80, 40] },
+        { rect: [180, 0, 80, 40] },
+      ],
+    });
+    const { stats } = planLayout(nodes, kept);
+    expect(stats.leftTopSaved).toBe(6);
+    expect(stats.netDeclDelta).toBe(4 - 6); // −2
+    expect(stats.lossyContainers).toBe(0);
+  });
+
+  it("column + 2 item：cost 5 > 省 4 → net +1，记 1 个净亏容器", () => {
+    const { nodes, kept } = mkTree({
+      parentRect: [0, 0, 200, 300],
+      children: [
+        { rect: [0, 0, 80, 40] },
+        { rect: [0, 50, 80, 40] },
+      ],
+    });
+    const { stats } = planLayout(nodes, kept);
+    expect(stats.leftTopSaved).toBe(4);
+    expect(stats.netDeclDelta).toBe(5 - 4); // +1（净亏）
+    expect(stats.lossyContainers).toBe(1);
+  });
+
+  it("containerDeclCost：row 4、column 5（column 多一条 flex-direction）", () => {
+    expect(containerDeclCost("row")).toBe(4);
+    expect(containerDeclCost("column")).toBe(5);
   });
 });
