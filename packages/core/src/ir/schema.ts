@@ -16,7 +16,14 @@ export const PseudoSchema = z.object({
 });
 
 /** 不可还原项的类型 */
-export const RiskKindSchema = z.enum(["canvas", "iframe", "video", "webgl", "svg-inline"]);
+export const RiskKindSchema = z.enum([
+  "canvas",
+  "iframe",
+  "video",
+  "webgl",
+  "svg-inline",
+  "http-error",
+]);
 export type RiskKind = z.infer<typeof RiskKindSchema>;
 
 /**
@@ -71,6 +78,8 @@ export const MetaSchema = z.object({
   url: z.string(),
   finalUrl: z.string(),
   title: z.string(),
+  /** 主文档 HTTP 状态码；>=400 说明这是个错误页，分身出来是废的 */
+  httpStatus: z.number().int().optional(),
   /** document.characterSet，用于记录源站编码（GBK 站常见） */
   charset: z.string(),
   ua: z.string(),

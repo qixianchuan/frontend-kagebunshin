@@ -62,6 +62,7 @@ kage — 前端影分身之术 CLI
 用法：
   kage capture <url> [选项]     采集页面 → jobs/<id>/capture.json + 截图 + 素材
   kage build [jobs/<id>|latest] 直译成 out/index.html（绝对定位）
+  kage build-mobile [jobs/<id>|latest]  移动端直译成 out-mobile/
   kage all <url> [选项]         一条龙：采集 → 直译 → 像素比对
 
 选项：
@@ -115,6 +116,7 @@ async function summarizeCapture(dir: string): Promise<void> {
   节点      ${r.stats.nodeCount}   (剪掉不可见 ${r.stats.hiddenCount})
   素材      ${r.assets.length}  成功 ${ok} / 失败 ${fail} / 跳过 ${skip}
   截图      ${shots.map((s) => `${path.basename(s.p)} ${formatBytes(s.size)}`).join("  ")}
+  状态      HTTP ${r.meta.httpStatus ?? "?"}${(r.meta.httpStatus ?? 0) >= 400 ? "  ⚠ 这是错误页，分身没有意义" : ""}
   风险      ${riskText}
   耗时      total ${r.meta.timings.total ?? 0}ms
   产物      ${dir}   capture.json ${formatBytes(jsonSize)}`);
@@ -141,6 +143,24 @@ async function main(): Promise<void> {
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     await summarizeCapture(out.dir);
+    return;
+  }
+
+  if (cmd === "build-mobile") {
+    const dir = await resolveJobDir(rest[0], flags.out);
+    const res = await transpile(dir, {
+      css: (flags.css as "inline" | "file") ?? "file",
+      cssDir: flags["css-dir"],
+      fileName: flags.name,
+      snapshot: "capture-mobile.json",
+      outSuffix: "-mobile",
+    });
+    const size = (await stat(res.htmlPath)).size;
+    console.log(`
+✔ 移动端直译  ${res.htmlPath}
+  视口      375
+  节点      ${res.renderedCount}
+  体积      ${formatBytes(size)}`);
     return;
   }
 

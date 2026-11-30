@@ -23,6 +23,7 @@
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 33 单测 + 6 站 E2E 回归 + 移动端验证，命名/404 两个 bug | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -53,11 +54,17 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 
 常用参数：`--css file|inline`、`--css-dir css`、`--name aboutus.html`、`--channel chrome|msedge`、`--viewport 1440x900`、`--out <dir>`。
 
-产物健康检查（真实浏览器打开每个产物，查 console 错误 / 失败请求 / 破图）：
+## 测试
 
 ```bash
-npm run check-output
+npm test                    # 33 个单测（路由/schema/直译/css 前缀/XSS）
+npm run e2e                 # 6 站全链路回归，出对照表（基线 ±5 容差）
+npm run e2e -- apple        # 只跑一站
+npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
+node scripts/verify-mobile.mjs   # 375 视口产物比对
 ```
+
+**回归基线（2026-11-30）**：example 97.6 / vuejs 97.2 / vuejs 内页 96.3 / apple 95.4 / people 94.4 / element-plus 97.3，平均 **96.4**，移动端 vuejs **98.1**。
 
 页面命名默认按路由推断，需要改名用 `--name` 覆盖：
 

@@ -120,10 +120,27 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const tGoto = Date.now();
     // 不用 networkidle 直接等：带心跳/长轮询的站点永远等不到，会白等满 45 秒。
     // 先用 domcontentloaded 保证结构就绪，再给 networkidle 一个短上限，超时就继续。
-    await page.goto(options.url, {
-      waitUntil: "domcontentloaded",
-      timeout: options.navTimeoutMs ?? 45_000,
-    });
+    // 打不开时重试一次：外部站点抖动会让整条 E2E 变成假失败，重试比"看起来更严谨"更可信。
+    let lastGotoErr: unknown = null;
+    let httpStatus = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        log(`打开失败，3 秒后重试（第 2 次）…`);
+        await page.waitForTimeout(3000);
+      }
+      try {
+        const resp = await page.goto(options.url, {
+          waitUntil: "domcontentloaded",
+          timeout: options.navTimeoutMs ?? 45_000,
+        });
+        httpStatus = resp?.status() ?? 0;
+        lastGotoErr = null;
+        break;
+      } catch (err) {
+        lastGotoErr = err;
+      }
+    }
+    if (lastGotoErr) throw lastGotoErr;
     await page.waitForLoadState("networkidle", { timeout: options.idleTimeoutMs ?? 12_000 }).catch(() => {});
     await page.waitForTimeout(300);
     timings.goto = Date.now() - tGoto;
@@ -142,18 +159,50 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const raw = (await page.evaluate(EXTRACT_SCRIPT)) as RawExtract;
     timings.extract = Date.now() - tExtract;
 
-    log(`截图 1440 …`);
+    log(`截图 ${viewport.width} …`);
     const tShots = Date.now();
     const shots: Record<string, string> = {};
-    const shot1440 = path.join(shotsDir, "1440.png");
+    const mobileShots: Record<string, string> = {};
+    const shot1440 = path.join(shotsDir, `${viewport.width}.png`);
     await page.screenshot({ path: shot1440, fullPage: true, animations: "disabled", timeout: 60_000 });
-    shots[String(viewport.width)] = "shots/1440.png";
+    shots[String(viewport.width)] = `shots/${viewport.width}.png`;
 
+    // 移动端：截图 + 另存一份 DOM 快照。
+    // 只截图不出分身，是之前明确的盲区——移动端还原度完全未知。这里补上快照，
+    // 让 out-mobile/ 有据可依（也顺手验证了「同一套采集脚本在窄视口是否还准」）。
     await page.setViewportSize(mobileViewport);
     await page.waitForTimeout(600);
-    const shot375 = path.join(shotsDir, "375.png");
+    const shot375 = path.join(shotsDir, `${mobileViewport.width}.png`);
     await page.screenshot({ path: shot375, fullPage: true, animations: "disabled", timeout: 60_000 });
-    shots[String(mobileViewport.width)] = "shots/375.png";
+    shots[String(mobileViewport.width)] = `shots/${mobileViewport.width}.png`;
+
+    log(`提取移动端 DOM（${mobileViewport.width}）…`);
+    const rawMobile = (await page.evaluate(EXTRACT_SCRIPT)) as RawExtract;
+    const mobileCapture = {
+      irVersion: KAGE_IR_VERSION,
+      kind: "capture" as const,
+      meta: {
+        url: options.url,
+        finalUrl: rawMobile.meta.url,
+        title: rawMobile.meta.title,
+        httpStatus,
+        charset: rawMobile.meta.charset,
+        ua: rawMobile.meta.ua,
+        dpr: rawMobile.meta.dpr,
+        viewport: { width: mobileViewport.width, height: mobileViewport.height },
+        scrollHeight: rawMobile.meta.scrollHeight,
+        scrollWidth: rawMobile.meta.scrollWidth,
+        fontsReady: true,
+        capturedAt: new Date().toISOString(),
+        timings: {},
+      },
+      nodes: rawMobile.nodes as unknown as KageNode[],
+      assets: [] as CaptureResult["assets"],
+      shots: mobileShots,
+      risks: rawMobile.risks as CaptureResult["risks"],
+      stats: rawMobile.stats,
+    };
+    await writeFile(path.join(dir, "capture-mobile.json"), JSON.stringify(mobileCapture), "utf8");
     timings.shots = Date.now() - tShots;
 
     log(`下载素材 ${raw.assets.length} 个…`);
@@ -164,12 +213,20 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     });
     timings.assets = Date.now() - tAssets;
 
+    if (httpStatus >= 400) {
+      raw.risks.push({
+        kind: "http-error",
+        message: `页面返回 HTTP ${httpStatus}，这可能是一个错误页，分身内容不是你想要的那个页面`,
+      });
+    }
+
     const result: CaptureResult = {
       irVersion: KAGE_IR_VERSION,
       kind: "capture",
       meta: {
         url: options.url,
         finalUrl: raw.meta.url,
+        httpStatus,
         title: raw.meta.title,
         charset: raw.meta.charset,
         ua: raw.meta.ua,

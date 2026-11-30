@@ -1,7 +1,7 @@
 import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
-import { fileNameForRoute, routeOf } from "../util/route";
+import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
@@ -31,6 +31,10 @@ export interface TranspileOptions {
   fileName?: string;
   /** 路由 → 文件名 的覆盖规则，如 { "/about": "aboutus.html" } */
   rules?: Record<string, string>;
+  /** 读哪个快照：capture.json / capture-mobile.json */
+  snapshot?: string;
+  /** 产物目录后缀，移动端用 out-mobile，避免覆盖桌面产物 */
+  outSuffix?: string;
 }
 
 export interface TranspileResult {
@@ -62,20 +66,26 @@ export async function transpile(
 ): Promise<TranspileResult> {
   const cssMode = options.css ?? "file";
   const cssDir = options.cssDir ?? "css";
-  const outDirName = options.outDir ?? "out";
+  const outDirName = options.outDir ?? `out${options.outSuffix ?? ""}`;
   const selfContained = options.selfContained ?? true;
 
-  const capturePath = path.join(jobDir, "capture.json");
+  const capturePath = path.join(jobDir, options.snapshot ?? "capture.json");
   const raw = JSON.parse(await readFile(capturePath, "utf8")) as CaptureResult;
   const outDir = path.join(jobDir, outDirName);
   await mkdir(outDir, { recursive: true });
   if (cssMode === "file") await mkdir(path.join(outDir, cssDir), { recursive: true });
 
+  // 文件名要在算路径前缀之前定下来：产物可能落在子目录（如 zh-CN/index.html），
+  // 此时相对 out/ 的层级不同，../ 的数量必须跟着变，否则又是一堆 404。
+  const route = routeOf(raw.meta.finalUrl);
+  const rawFileName = (options.fileName ?? fileNameForRoute(route, options.rules)).replace(/\\/g, "/");
+  const depth = depthOf(rawFileName);
+  const up = "../".repeat(depth);
+
   // 产物默认自包含：素材复制进 out/assets/，这样 out/ 可以单独拷走、直接双击打开
-  // html 引用 assets 相对 index.html（out/）解析；
-  // CSS 里的 url() 相对 css 文件自身（out/css/）解析 —— 两个基准不同，必须分别给前缀。
-  // 这是实测抓到的 bug：css 里写 assets/xxx 会让浏览器找 out/css/assets/xxx，21 个 404。
-  const htmlAssetPrefix = selfContained ? "assets" : "../assets";
+  // html 引用 assets 相对 html 文件自身解析；CSS 里的 url() 相对 css 文件自身解析。
+  // 两个基准不同，必须分别给前缀——这是实测抓到的 bug（css 写 assets/xxx 会找 out/css/assets/）。
+  const htmlAssetPrefix = `${up}${selfContained ? "assets" : "../assets"}`;
   const cssAssetPrefix = selfContained ? "../assets" : "../../assets";
   if (selfContained) {
     const srcAssets = path.join(jobDir, "assets");
@@ -208,7 +218,7 @@ img{display:block}
   if (cssMode === "file") {
     cssPath = path.join(outDir, cssDir, "style.css");
     await writeFile(cssPath, `${reset}\n\n${rules.join("\n")}\n`, "utf8");
-    headLinks = `<link rel="stylesheet" href="${cssDir}/style.css">`;
+    headLinks = `<link rel="stylesheet" href="${up}${cssDir}/style.css">`;
   } else {
     inlineStyle = `<style>\n${reset}\n</style>`;
   }
@@ -229,9 +239,9 @@ ${body.join("\n")}
 </html>
 `;
 
-  const route = routeOf(raw.meta.finalUrl);
-  const fileName = path.basename(options.fileName ?? fileNameForRoute(route, options.rules));
+  const fileName = rawFileName;
   const htmlPath = path.join(outDir, fileName);
+  await mkdir(path.dirname(htmlPath), { recursive: true });
   await writeFile(htmlPath, html, "utf8");
 
   // 清单：下游（verify、未来的 server）靠它找文件，不再硬编码 index.html

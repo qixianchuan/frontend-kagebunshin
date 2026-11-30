@@ -16,15 +16,17 @@ function sanitizeName(name: string): string {
 }
 
 /**
- * 路由 → 输出文件名。
+ * 路由 → 输出文件相对路径。
  *
- * 规则（对齐织梦那套习惯，但更简单）：
- *   /            → index.html
- *   /about       → about.html
- *   /about/      → about.html
- *   /news/list   → list.html（取最后一段，和织梦「栏目/文档命名」一致）
+ * 规则（对齐静态站的目录惯例，也对应织梦的「栏目目录」）：
+ *   /                → index.html
+ *   /about           → about.html               无尾斜杠 = 一个页面
+ *   /about/          → about/index.html         有尾斜杠 = 目录首页
+ *   /zh-CN/          → zh-CN/index.html         多语言首页不会互相覆盖
+ *   /news/list       → list.html                多段无尾斜杠，取末段（同织梦「文档命名」）
+ *   /news/list/      → list/index.html
  *
- * 想改成 aboutus.html 这种命名，用 rules 精确覆盖：
+ * 想改成人读的命名（aboutus.html 这种），用 rules 精确覆盖：
  *   { "/about": "aboutus.html", "/news/list": "list.html" }
  */
 export function fileNameForRoute(route: string, rules?: Record<string, string>): string {
@@ -38,14 +40,22 @@ export function fileNameForRoute(route: string, rules?: Record<string, string>):
 
   if (route === "/" || route === "") return "index.html";
 
+  // 尾斜杠 = 目录首页，产 <dir>/index.html，避免多语言/多栏目互相覆盖
+  const isDir = route.endsWith("/");
   const segs = route.replace(/\/+$/, "").split("/").filter(Boolean);
   const last = segs[segs.length - 1] ?? "page";
-  // 已经是 xxx.html 就原样保留
+
+  if (isDir) {
+    const dir = sanitizeName(last);
+    return dir ? `${dir}/index.html` : "index.html";
+  }
+
   if (/\.html?$/i.test(last)) return sanitizeName(last);
   return `${sanitizeName(last)}.html`;
 }
 
-/** 目录形式的产物路径：/ → site/，/about → site/ 里仍平铺（MVP 不做多级目录） */
-export function dirForRoute(_route: string): string {
-  return "";
+/** 产物在 out/ 下的目录深度，用于算 ./ 与 ../ 前缀 */
+export function depthOf(fileName: string): number {
+  const segs = fileName.split("/").filter(Boolean);
+  return Math.max(0, segs.length - 1);
 }

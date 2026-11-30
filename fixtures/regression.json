@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "note": "回归集：覆盖不同渲染难点的站点。baseline 为当前基线分，D4 布局推断后允许 ±3 波动。",
+  "sites": [
+    {
+      "id": "example",
+      "url": "https://example.com",
+      "type": "静态极简",
+      "expect": "index.html",
+      "baseline": 97.6,
+      "tolerance": 5
+    },
+    {
+      "id": "vuejs-doc",
+      "url": "https://cn.vuejs.org/",
+      "type": "文档站（Vue，Tailwind 类）",
+      "expect": "index.html",
+      "baseline": 97.2,
+      "tolerance": 5
+    },
+    {
+      "id": "vuejs-inner",
+      "url": "https://cn.vuejs.org/guide/quick-start.html",
+      "type": "文档内页（路由命名）",
+      "expect": "quick-start.html",
+      "baseline": 96.3,
+      "tolerance": 5
+    },
+    {
+      "id": "apple",
+      "url": "https://www.apple.com.cn/",
+      "type": "营销站（重图/渐变）",
+      "expect": "index.html",
+      "baseline": 95.4,
+      "tolerance": 5
+    },
+    {
+      "id": "people",
+      "url": "http://www.people.com.cn/",
+      "type": "门户（9318px 长页）",
+      "expect": "index.html",
+      "baseline": 94.4,
+      "tolerance": 5
+    },
+    {
+      "id": "element-plus",
+      "url": "https://element-plus.org/zh-CN/",
+      "type": "SPA 文档",
+      "expect": "zh-CN/index.html",
+      "baseline": 97.3,
+      "tolerance": 5
+    }
+  ]
+}
