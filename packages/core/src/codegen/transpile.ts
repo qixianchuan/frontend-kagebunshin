@@ -72,7 +72,11 @@ export async function transpile(
   if (cssMode === "file") await mkdir(path.join(outDir, cssDir), { recursive: true });
 
   // 产物默认自包含：素材复制进 out/assets/，这样 out/ 可以单独拷走、直接双击打开
-  const assetPrefix = selfContained ? "assets" : "../assets";
+  // html 引用 assets 相对 index.html（out/）解析；
+  // CSS 里的 url() 相对 css 文件自身（out/css/）解析 —— 两个基准不同，必须分别给前缀。
+  // 这是实测抓到的 bug：css 里写 assets/xxx 会让浏览器找 out/css/assets/xxx，21 个 404。
+  const htmlAssetPrefix = selfContained ? "assets" : "../assets";
+  const cssAssetPrefix = selfContained ? "../assets" : "../../assets";
   if (selfContained) {
     const srcAssets = path.join(jobDir, "assets");
     const dstAssets = path.join(outDir, "assets");
@@ -95,10 +99,13 @@ export async function transpile(
     }
   }
 
-  const assetMap = new Map<string, string>();
+  const htmlAssetMap = new Map<string, string>();
+  const cssAssetMap = new Map<string, string>();
   for (const a of raw.assets) {
     if (a.status === "ok" && a.localPath) {
-      assetMap.set(a.url, `${assetPrefix}/${path.basename(a.localPath)}`);
+      const name = path.basename(a.localPath);
+      htmlAssetMap.set(a.url, `${htmlAssetPrefix}/${name}`);
+      cssAssetMap.set(a.url, `${cssAssetPrefix}/${name}`);
     }
   }
 
@@ -107,9 +114,9 @@ export async function transpile(
   let classSeq = 0;
   const rules: string[] = [];
 
-  const rewriteUrls = (value: string): string =>
+  const rewriteUrls = (value: string, map: Map<string, string>): string =>
     value.replace(/url\((['"]?)(.*?)\1\)/g, (_m, _q, url: string) => {
-      const hit = assetMap.get(url);
+      const hit = map.get(url);
       if (hit) {
         localRefs++;
         return `url("${hit}")`;
@@ -124,7 +131,7 @@ export async function transpile(
     const decls: string[] = [];
     for (const [k, v] of Object.entries(node.style)) {
       if (SKIP_STYLE.has(k)) continue;
-      decls.push(`${k}:${k === "background-image" ? rewriteUrls(v) : v}`);
+      decls.push(`${k}:${k === "background-image" ? rewriteUrls(v, cssAssetMap) : v}`);
     }
     if (!node.style["box-sizing"]) decls.push("box-sizing:border-box");
     if (!node.style["overflow-x"] && !node.style["overflow-y"]) decls.push("overflow:hidden");
@@ -158,7 +165,7 @@ export async function transpile(
       if (!decls.some((d) => d.startsWith("object-fit:"))) {
         decls.push(`object-fit:${node.style["object-fit"] ?? "fill"}`);
       }
-      const local = assetMap.get(node.src);
+      const local = htmlAssetMap.get(node.src);
       const src = local ?? node.src;
       if (local) localRefs++;
       else remoteRefs++;
@@ -177,7 +184,7 @@ export async function transpile(
       const pDecls: string[] = [];
       for (const [k, v] of Object.entries(pse.style)) {
         if (k === "content" || SKIP_STYLE.has(k)) continue;
-        pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v) : v}`);
+        pDecls.push(`${k}:${k === "background-image" ? rewriteUrls(v, cssAssetMap) : v}`);
       }
       const style = emitStyle(node.rect, pDecls);
       body.push(

@@ -131,8 +131,12 @@ export const EXTRACT_SCRIPT = `(() => {
   const readPseudo = (el, which) => {
     const cs = getComputedStyle(el, which);
     const content = cs.content;
-    if (!content || content === 'none' || content === 'normal') return null;
-    return { content: content.slice(0, 120), style: pick(cs, PSEUDO_K) };
+    // content 为空时伪元素不存在，但它的 background-image 仍可能有效 —— 所以不能在这里 return null 后就丢样式
+    const style = pick(cs, PSEUDO_K);
+    const hasContent = content && content !== 'none' && content !== 'normal';
+    const hasVisual = style['background-image'] || style['background-color'] || style['width'] || style['border-top-width'];
+    if (!hasContent && !hasVisual) return null;
+    return { content: hasContent ? content.slice(0, 120) : '', style: style };
   };
 
   const walk = (el, parent, depth) => {
@@ -200,6 +204,21 @@ export const EXTRACT_SCRIPT = `(() => {
       node.pse = {};
       if (before) node.pse.before = before;
       if (after) node.pse.after = after;
+      // 伪元素里的背景图也是素材，必须进清单 —— 否则直译产物会出现静默破图
+      for (const p of [before, after]) {
+        if (!p) continue;
+        const bgImg = p.style['background-image'];
+        if (bgImg && bgImg !== 'none') {
+          const parts = bgImg.split('url(').slice(1);
+          for (const part of parts) {
+            const end = part.lastIndexOf(')');
+            const inner = end >= 0 ? part.slice(0, end) : part;
+            const url = inner.replace(/^['"]/, '').replace(/['"]$/, '');
+            const u = abs(url);
+            if (u) addAsset(u, 'background');
+          }
+        }
+      }
     }
 
     if (tag === 'CANVAS') { node.risk = 'canvas'; risks.push({ kind: 'canvas', nodeId: node.id, message: 'Canvas 无法还原内部结构' }); }

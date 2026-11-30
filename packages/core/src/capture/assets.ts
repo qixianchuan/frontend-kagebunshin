@@ -35,7 +35,13 @@ export interface DownloadOptions {
   limit: number;
   concurrency: number;
   timeoutMs: number;
+  /** 下载失败时的兜底：页面上仍引用原 URL，至少不静默 404 */
+  fallback?: "remote" | "none";
 }
+
+/** 每个素材的重试次数（首次 + 1 次重试，间隔 800ms） */
+const RETRIES = 1;
+const RETRY_DELAY_MS = 800;
 
 const DEFAULTS: DownloadOptions = {
   referer: "",
@@ -75,11 +81,33 @@ export async function downloadAssets(
       }
 
       try {
-        const res = await fetch(task.url, {
-          headers: { "user-agent": opts.ua, referer: opts.referer, accept: "*/*" },
-          signal: AbortSignal.timeout(opts.timeoutMs),
-          redirect: "follow",
-        });
+        let lastErr = "";
+        let res: Response | null = null;
+        // 首次 + 重试：反爬/慢响应站常见「第一枪超时」，失败重试一次能把成功率拉回两位数
+        for (let attempt = 0; attempt <= RETRIES; attempt++) {
+          if (attempt > 0) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+          try {
+            res = await fetch(task.url, {
+              headers: { "user-agent": opts.ua, referer: opts.referer, accept: "*/*" },
+              signal: AbortSignal.timeout(opts.timeoutMs),
+              redirect: "follow",
+            });
+            break;
+          } catch (err) {
+            lastErr = err instanceof Error ? err.message : String(err);
+            res = null;
+          }
+        }
+        if (!res) {
+          results[i] = {
+            id,
+            url: task.url,
+            kind: task.kind as AssetKind,
+            status: "fail",
+            error: (lastErr || "网络错误").slice(0, 160),
+          };
+          continue;
+        }
         if (!res.ok) {
           results[i] = { id, url: task.url, kind: task.kind as AssetKind, status: "fail", error: `HTTP ${res.status}` };
           continue;
