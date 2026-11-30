@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { capture } from "./capture/capture";
 import { transpile, type TranspileResult } from "./codegen/transpile";
-import { CaptureResultSchema } from "./ir/schema";
+import { extractDesignSystem } from "./distill/tokens";
+import { CaptureResultSchema, type CaptureResult } from "./ir/schema";
 import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
 import { verifyJob } from "./verify/verify";
@@ -84,6 +85,7 @@ kage — 前端影分身之术 CLI
   kage capture <url> [选项]     采集页面 → jobs/<id>/capture.json + 截图 + 素材
   kage build [jobs/<id>|latest] 直译成 out/index.html（绝对定位）
   kage build-mobile [jobs/<id>|latest]  移动端直译成 out-mobile/
+  kage tokens [jobs/<id>|latest]   提取设计令牌 → design-system.json
   kage all <url> [选项]         一条龙：采集 → 直译 → 像素比对
 
 选项：
@@ -187,6 +189,29 @@ async function main(): Promise<void> {
   节点      ${res.renderedCount}
   布局${formatLayoutLine(res.layout)}
   体积      ${formatBytes(size)}`);
+    return;
+  }
+
+  if (cmd === "tokens") {
+    const dir = await resolveJob(rest[0], flags.out, "capture.json");
+    const raw = JSON.parse(await readFile(path.join(dir, "capture.json"), "utf8")) as CaptureResult;
+    const ds = extractDesignSystem(raw.nodes, { source: raw.meta.finalUrl });
+    const outPath = path.join(dir, "design-system.json");
+    await writeFile(outPath, JSON.stringify(ds, null, 2), "utf8");
+
+    const st = ds.meta.strategy.spacing;
+    console.log(`
+✔ 令牌提取  ${outPath}
+  间距策略  ${st.mode}（全量命中 ${(st.coverage * 100).toFixed(1)}% / top5 ${(st.top5Coverage * 100).toFixed(1)}%，栅格 ${st.base}px）
+  颜色      ${ds.colors.length} 个（中性 ${ds.meta.strategy.color.neutralCount} / 品牌族 ${ds.meta.strategy.color.brandFamilies}）
+  字体      ${ds.typography.length} 档
+  间距      ${ds.spacing.length} 个
+  圆角      ${ds.radius.length} 个
+  阴影      ${ds.shadows.length} 个`);
+    if (ds.spacing.length) console.log(`  间距值    ${ds.spacing.map((s) => s.value).join("  ")}`);
+    if (ds.typography.length) {
+      console.log(`  字阶      ${ds.typography.map((t) => `${t.role}:${t.size}`).join(" ")}`);
+    }
     return;
   }
 

@@ -19,3 +19,6 @@ export {
 export { verifyJob, type VerifyResult } from "./verify/verify";
 export * from "./ir/schema";
 export { makeJobId, shortHash, sha1 } from "./util/hash";
+
+export { extractDesignSystem, type DesignSystem, type ExtractOptions } from "./distill/tokens";
+export { parseColor, rgbToOklch, deltaE, generateScale } from "./distill/color";
