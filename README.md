@@ -21,7 +21,8 @@
 | [docs/05-技术选型.md](docs/05-技术选型.md) | **v2：Node 24 + TS + Fastify + React 19**（含 v1 Java 方案的决策记录） | v2 |
 | [docs/06-架构形态-Web还是桌面.md](docs/06-架构形态-Web还是桌面.md) | Web vs Electron 四种形态、采集契约、决策树（v2 备注：桌面成本降至 12~15 天） | v1 |
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
-| [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、还原度口径、people.com.cn 94.0 分记录 | v1 |
+| [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
+| [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -51,6 +52,12 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ```
 
 常用参数：`--css file|inline`、`--css-dir css`、`--name aboutus.html`、`--channel chrome|msedge`、`--viewport 1440x900`、`--out <dir>`。
+
+产物健康检查（真实浏览器打开每个产物，查 console 错误 / 失败请求 / 破图）：
+
+```bash
+npm run check-output
+```
 
 页面命名默认按路由推断，需要改名用 `--name` 覆盖：
 
@@ -84,7 +91,8 @@ docs/                       规划与落地记录
 
 - 采集器跑通 4 个真实站点（252~1106 节点，素材 51~87 个，单页 10~18 秒）
 - 直译产出 `index.html` + `css/style.css` + `assets/`（自包含，可直接双击打开）
-- 还原度实测：**people.com.cn 94.0**、**vuejs.org 内页 96.3**（Gate 1 要求 ≥75，通过）
+- 还原度实测：**people.com.cn 94.4**、**apple 95.4**、**vuejs.org 内页 96.3**、**example.com 97.6**
+- 产物健康检查全绿（0 console 错误 / 0 失败请求 / 0 破图）：`npm run check-output`
 - 页面命名按路由推断，`--name` 可覆盖
 
 下一步 **D4 布局推断**（把绝对定位还原成 flex row/column，减层提可读性）→ **D2 令牌提取** → D5 评分升级。
