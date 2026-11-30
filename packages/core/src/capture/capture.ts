@@ -1,0 +1,201 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import {
+  KAGE_IR_VERSION,
+  type CaptureResult,
+  type KageNode,
+} from "../ir/schema";
+import { makeJobId } from "../util/hash";
+import { downloadAssets } from "./assets";
+import { EXTRACT_SCRIPT, type RawExtract } from "./script";
+
+export interface CaptureOptions {
+  url: string;
+  /** 产物根目录，默认 jobs/ */
+  outRoot?: string;
+  /** chrome | msedge | 留空用 Playwright 自带 chromium */
+  channel?: string;
+  /** 首屏视口，默认 1440x900 */
+  viewport?: { width: number; height: number };
+  /** 二级视口（移动端截图），默认 375x812 */
+  mobileViewport?: { width: number; height: number };
+  settleMs?: number;
+  navTimeoutMs?: number;
+  /** networkidle 的最长等待；等不到就继续，避免拖慢整条流水线 */
+  idleTimeoutMs?: number;
+  onProgress?: (msg: string) => void;
+}
+
+export interface CaptureOutput {
+  jobId: string;
+  dir: string;
+  result: CaptureResult;
+  /** 各阶段耗时（ms） */
+  timings: Record<string, number>;
+}
+
+const DEFAULT_ARGS = [
+  "--hide-scrollbars",
+  "--font-render-hinting=none",
+  "--disable-lcd-text",
+  "--force-device-scale-factor=1",
+  "--disable-dev-shm-usage",
+  "--disable-blink-features=AutomationControlled",
+];
+
+const NO_ANIM_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}`;
+
+async function launchBrowser(channel?: string): Promise<Browser> {
+  const candidates = channel ? [channel] : ["chrome", "msedge", ""];
+  const errors: string[] = [];
+  for (const c of candidates) {
+    try {
+      return await chromium.launch({
+        headless: true,
+        args: DEFAULT_ARGS,
+        ...(c ? { channel: c } : {}),
+      });
+    } catch (err) {
+      errors.push(`${c || "bundled"}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    }
+  }
+  throw new Error(`无法启动浏览器：\n  ${errors.join("\n  ")}`);
+}
+
+async function autoScroll(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const step = Math.max(window.innerHeight * 0.9, 400);
+    const height = Math.max(
+      document.documentElement.scrollHeight,
+      document.body ? document.body.scrollHeight : 0,
+    );
+    for (let y = 0; y < height; y += step) {
+      window.scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    window.scrollTo(0, height);
+    await new Promise((r) => setTimeout(r, 350));
+    window.scrollTo(0, 0);
+    await new Promise((r) => setTimeout(r, 250));
+  });
+}
+
+export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
+  const started = Date.now();
+  const timings: Record<string, number> = {};
+  const jobId = makeJobId(options.url);
+  const dir = path.join(options.outRoot ?? "jobs", jobId);
+  const shotsDir = path.join(dir, "shots");
+  const assetsDir = path.join(dir, "assets");
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(assetsDir, { recursive: true });
+
+  const log = options.onProgress ?? (() => {});
+  const viewport = options.viewport ?? { width: 1440, height: 900 };
+  const mobileViewport = options.mobileViewport ?? { width: 375, height: 812 };
+  const settleMs = options.settleMs ?? 700;
+
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  try {
+    log(`启动浏览器…`);
+    const tLaunch = Date.now();
+    browser = await launchBrowser(options.channel);
+    timings.launch = Date.now() - tLaunch;
+
+    context = await browser.newContext({
+      viewport,
+      deviceScaleFactor: 1,
+      locale: "zh-CN",
+      timezoneId: "Asia/Shanghai",
+      colorScheme: "light",
+      reducedMotion: "reduce",
+    });
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+
+    log(`打开 ${options.url} …`);
+    const tGoto = Date.now();
+    // 不用 networkidle 直接等：带心跳/长轮询的站点永远等不到，会白等满 45 秒。
+    // 先用 domcontentloaded 保证结构就绪，再给 networkidle 一个短上限，超时就继续。
+    await page.goto(options.url, {
+      waitUntil: "domcontentloaded",
+      timeout: options.navTimeoutMs ?? 45_000,
+    });
+    await page.waitForLoadState("networkidle", { timeout: options.idleTimeoutMs ?? 12_000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    timings.goto = Date.now() - tGoto;
+
+    await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
+
+    log(`等待字体与懒加载…`);
+    const tSettle = Date.now();
+    await page.evaluate(() => document.fonts.ready.then(() => true)).catch(() => {});
+    await autoScroll(page);
+    await page.waitForTimeout(settleMs);
+    timings.settle = Date.now() - tSettle;
+
+    log(`提取 DOM 与样式…`);
+    const tExtract = Date.now();
+    const raw = (await page.evaluate(EXTRACT_SCRIPT)) as RawExtract;
+    timings.extract = Date.now() - tExtract;
+
+    log(`截图 1440 …`);
+    const tShots = Date.now();
+    const shots: Record<string, string> = {};
+    const shot1440 = path.join(shotsDir, "1440.png");
+    await page.screenshot({ path: shot1440, fullPage: true, animations: "disabled", timeout: 60_000 });
+    shots[String(viewport.width)] = "shots/1440.png";
+
+    await page.setViewportSize(mobileViewport);
+    await page.waitForTimeout(600);
+    const shot375 = path.join(shotsDir, "375.png");
+    await page.screenshot({ path: shot375, fullPage: true, animations: "disabled", timeout: 60_000 });
+    shots[String(mobileViewport.width)] = "shots/375.png";
+    timings.shots = Date.now() - tShots;
+
+    log(`下载素材 ${raw.assets.length} 个…`);
+    const tAssets = Date.now();
+    const assets = await downloadAssets(raw.assets, assetsDir, {
+      referer: raw.meta.url,
+      ua: raw.meta.ua,
+    });
+    timings.assets = Date.now() - tAssets;
+
+    const result: CaptureResult = {
+      irVersion: KAGE_IR_VERSION,
+      kind: "capture",
+      meta: {
+        url: options.url,
+        finalUrl: raw.meta.url,
+        title: raw.meta.title,
+        charset: raw.meta.charset,
+        ua: raw.meta.ua,
+        dpr: raw.meta.dpr,
+        viewport: { width: viewport.width, height: viewport.height },
+        scrollHeight: raw.meta.scrollHeight,
+        scrollWidth: raw.meta.scrollWidth,
+        fontsReady: true,
+        capturedAt: new Date().toISOString(),
+        timings,
+      },
+      nodes: raw.nodes as unknown as KageNode[],
+      assets,
+      shots,
+      risks: raw.risks as CaptureResult["risks"],
+      stats: raw.stats,
+    };
+
+    timings.total = Date.now() - started;
+    result.meta.timings = timings;
+
+    await writeFile(path.join(dir, "capture.json"), JSON.stringify(result), "utf8");
+
+    return { jobId, dir, result, timings };
+  } finally {
+    await context?.close().catch(() => {});
+    await browser?.close().catch(() => {});
+  }
+}

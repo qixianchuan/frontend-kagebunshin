@@ -1,0 +1,276 @@
+/**
+ * 注入到页面里执行的采集脚本。
+ *
+ * 三条硬规则（踩过的坑）：
+ * 1. 必须一次性返回整棵树 —— 绝不能在 Node 侧 for 循环 evaluate，3000 次跨进程往返会让单页跑到 5 分钟。
+ * 2. rect 用文档坐标（加 scrollX/scrollY），否则整页截图对不上。
+ * 3. display:none 的子树整棵剪掉，但要计数，用于判断「漏采」。
+ *
+ * 因为要传进 page.evaluate，这里必须是自包含的字符串，不能引用外部常量。
+ */
+export const EXTRACT_SCRIPT = `(() => {
+  const PROPS = [
+    'display','position','top','right','bottom','left','float','clear','boxSizing',
+    'marginTop','marginRight','marginBottom','marginLeft',
+    'paddingTop','paddingRight','paddingBottom','paddingLeft',
+    'flexDirection','flexWrap','justifyContent','alignItems','alignSelf','flexGrow','flexShrink','flexBasis',
+    'gap','rowGap','columnGap','gridTemplateColumns','gridTemplateRows','gridAutoFlow','gridColumn','gridRow',
+    'overflowX','overflowY','zIndex',
+    'borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth',
+    'borderTopStyle','borderBottomStyle','borderTopColor','borderRadius',
+    'backgroundColor','backgroundImage','backgroundSize','backgroundPosition','backgroundRepeat',
+    'color','fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing',
+    'textAlign','textDecorationLine','textTransform','whiteSpace','wordBreak','textOverflow','verticalAlign',
+    'opacity','boxShadow','transform','filter','backdropFilter','mixBlendMode','objectFit','aspectRatio',
+    'cursor','pointerEvents','listStyleType','visibility','textShadow','outlineWidth','outlineStyle'
+  ];
+  const PSEUDO_PROPS = [
+    'content','position','top','right','bottom','left','width','height',
+    'marginTop','marginLeft','paddingTop','paddingLeft',
+    'backgroundColor','backgroundImage','borderRadius','transform','opacity',
+    'fontSize','fontFamily','color','lineHeight','zIndex','display'
+  ];
+  const SKIP_TAGS = {
+    SCRIPT:1, STYLE:1, LINK:1, META:1, TITLE:1, HEAD:1, NOSCRIPT:1,
+    TEMPLATE:1, BASE:1, COLGROUP:1, COL:1
+  };
+
+  const nodes = [];
+  const assets = [];
+  const risks = [];
+  const assetSeen = {};
+  let inlineAssets = 0;
+  let hidden = 0;
+  let idx = -1;
+
+  const abs = (u) => {
+    if (!u) return '';
+    try { return new URL(u, location.href).href; } catch (e) { return ''; }
+  };
+
+  const addAsset = (url, kind) => {
+    if (!url) return;
+    if (url.indexOf('data:') === 0) { inlineAssets++; return; }
+    if (assetSeen[url]) return;
+    assetSeen[url] = 1;
+    assets.push({ url: url, kind: kind });
+  };
+
+  const toKebab = (p) => p.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+  const PROPS_K = PROPS.map(toKebab);
+  const PSEUDO_K = PSEUDO_PROPS.map(toKebab);
+
+  // top/right/bottom/left 的 0px 是有意义的值（绝对定位），其余 0px 属默认值可丢
+  const ZERO_OK = { top: 1, right: 1, bottom: 1, left: 1 };
+
+  // computed style 里这些值等于「没写」，留着只会让 IR 变胖、让生成阶段的模板判断变脏
+  const DEFAULT_VAL = {
+    'position': 'static',
+    'box-sizing': 'content-box',
+    'flex-direction': 'row',
+    'flex-wrap': 'nowrap',
+    'flex-grow': '0',
+    'flex-shrink': '1',
+    'grid-auto-flow': 'row',
+    'grid-template-columns': 'none',
+    'grid-template-rows': 'none',
+    'justify-content': 'normal',
+    'align-items': 'normal',
+    'gap': 'normal',
+    'row-gap': 'normal',
+    'column-gap': 'normal',
+    'overflow-x': 'visible',
+    'overflow-y': 'visible',
+    'background-repeat': 'repeat',
+    'background-position': '0% 0%',
+    'background-size': 'auto',
+    'background-image': 'none',
+    'transform': 'none',
+    'outline-style': 'none',
+    'border-top-style': 'none',
+    'border-bottom-style': 'none',
+    'text-align': 'start',
+    'vertical-align': 'baseline',
+    'white-space': 'normal',
+    'word-break': 'normal',
+    'text-transform': 'none',
+    'text-decoration-line': 'none',
+    'text-overflow': 'clip',
+    'pointer-events': 'auto',
+    'mix-blend-mode': 'normal',
+    'object-fit': 'fill',
+    'list-style-type': 'disc',
+    'cursor': 'auto',
+    'opacity': '1',
+    'filter': 'none',
+    'backdrop-filter': 'none',
+    'text-shadow': 'none',
+    'font-style': 'normal',
+    'font-weight': '400',
+    'clear': 'none',
+    'float': 'none'
+  };
+
+  const pick = (cs, ks) => {
+    const s = {};
+    for (let i = 0; i < ks.length; i++) {
+      const k = ks[i];
+      const v = cs.getPropertyValue(k);
+      if (!v) continue;
+      if (v === 'auto' || v === 'rgba(0, 0, 0, 0)') continue;
+      if (DEFAULT_VAL[k] === v) continue;
+      if (v === '0px' && !ZERO_OK[k]) continue;
+      s[k] = v;
+    }
+    // 边框宽度为 0 时，边框颜色/样式只是噪音
+    if (!s['border-top-width']) { delete s['border-top-color']; delete s['border-top-style']; }
+    if (!s['border-bottom-width']) { delete s['border-bottom-style']; }
+    return s;
+  };
+
+  const readPseudo = (el, which) => {
+    const cs = getComputedStyle(el, which);
+    const content = cs.content;
+    if (!content || content === 'none' || content === 'normal') return null;
+    return { content: content.slice(0, 120), style: pick(cs, PSEUDO_K) };
+  };
+
+  const walk = (el, parent, depth) => {
+    const tag = el.tagName;
+    if (SKIP_TAGS[tag]) return;
+
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none') { hidden++; return; }
+
+    const box = el.getBoundingClientRect();
+    const w = Math.round(box.width * 10) / 10;
+    const h = Math.round(box.height * 10) / 10;
+    const directText = (el.textContent || '').trim();
+    if ((w <= 0 || h <= 0) && el.children.length === 0 && !directText) { hidden++; return; }
+
+    idx++;
+    const myIdx = idx;
+    const node = {
+      id: 'n' + myIdx,
+      parent: parent,
+      depth: depth,
+      tag: tag.toLowerCase(),
+      rect: [
+        Math.round((box.left + window.scrollX) * 10) / 10,
+        Math.round((box.top + window.scrollY) * 10) / 10,
+        w, h
+      ],
+      style: pick(cs, PROPS_K)
+    };
+
+    const cls = el.getAttribute('class');
+    if (cls) node.cls = cls.trim().slice(0, 120);
+    const role = el.getAttribute('role');
+    if (role) node.role = role;
+    const idAttr = el.getAttribute('id');
+    if (idAttr) node.domId = idAttr.slice(0, 60);
+
+    if (el.children.length === 0 && directText) node.text = directText.slice(0, 300);
+
+    if (tag === 'IMG') {
+      node.src = el.currentSrc || abs(el.getAttribute('src'));
+      if (el.getAttribute('srcset')) node.srcset = el.getAttribute('srcset').slice(0, 400);
+      if (el.getAttribute('alt')) node.alt = el.getAttribute('alt').slice(0, 200);
+      if (node.src) addAsset(node.src, 'image');
+      else if (el.getAttribute('src') && el.getAttribute('src').indexOf('data:') === 0) inlineAssets++;
+    } else if (tag === 'A' && el.getAttribute('href')) {
+      node.href = abs(el.getAttribute('href')).slice(0, 500);
+    }
+
+    const bg = cs.backgroundImage;
+    if (bg && bg !== 'none') {
+      const urls = [];
+      const re = /url\\((['"]?)(.*?)\\1\\)/g;
+      let m;
+      while ((m = re.exec(bg)) !== null) {
+        const u = abs(m[2]);
+        if (u) { urls.push(u); addAsset(u, 'background'); }
+      }
+      if (urls.length) node.bg = urls;
+    }
+
+    const before = readPseudo(el, '::before');
+    const after = readPseudo(el, '::after');
+    if (before || after) {
+      node.pse = {};
+      if (before) node.pse.before = before;
+      if (after) node.pse.after = after;
+    }
+
+    if (tag === 'CANVAS') { node.risk = 'canvas'; risks.push({ kind: 'canvas', nodeId: node.id, message: 'Canvas 无法还原内部结构' }); }
+    else if (tag === 'IFRAME') { node.risk = 'iframe'; risks.push({ kind: 'iframe', nodeId: node.id, message: 'iframe 内容不跨域采集' }); }
+    else if (tag === 'VIDEO') { node.risk = 'video'; risks.push({ kind: 'video', nodeId: node.id, message: '视频以封面图占位' }); }
+    else if (tag === 'SVG' && el.children.length > 8) { node.risk = 'svg-inline'; }
+
+    nodes.push(node);
+
+    for (let i = 0; i < el.children.length; i++) {
+      walk(el.children[i], myIdx, depth + 1);
+    }
+  };
+
+  walk(document.body, null, 0);
+
+  // @font-face 里的字体地址（跨域样式表会抛错，忽略即可）
+  try {
+    const walkSheets = (sheets) => {
+      for (let i = 0; i < sheets.length; i++) {
+        const sh = sheets[i];
+        let rules;
+        try { rules = sh.cssRules; } catch (e) { continue; }
+        if (!rules) continue;
+        for (let j = 0; j < rules.length; j++) {
+          const r = rules[j];
+          if (r.type === 5 && r.style) {
+            const src = r.style.getPropertyValue('src');
+            const re2 = /url\\((['"]?)(.*?)\\1\\)/g;
+            let m2;
+            while ((m2 = re2.exec(src)) !== null) addAsset(abs(m2[2]), 'font');
+          } else if (r.cssRules) {
+            walkSheets([r]);
+          }
+        }
+      }
+    };
+    walkSheets(document.styleSheets);
+  } catch (e) {}
+
+  return {
+    nodes: nodes,
+    assets: assets,
+    risks: risks,
+    stats: { nodeCount: nodes.length, hiddenCount: hidden, inlineAssetCount: inlineAssets },
+    meta: {
+      url: location.href,
+      title: document.title,
+      charset: document.characterSet || '',
+      scrollHeight: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),
+      scrollWidth: Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0),
+      dpr: window.devicePixelRatio,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      ua: navigator.userAgent
+    }
+  };
+})()`;
+
+export interface RawExtract {
+  nodes: Array<Record<string, unknown>>;
+  assets: Array<{ url: string; kind: string }>;
+  risks: Array<{ kind: string; nodeId?: string; message: string }>;
+  stats: { nodeCount: number; hiddenCount: number; inlineAssetCount: number };
+  meta: {
+    url: string;
+    title: string;
+    charset: string;
+    scrollHeight: number;
+    scrollWidth: number;
+    dpr: number;
+    viewport: { width: number; height: number };
+    ua: string;
+  };
+}

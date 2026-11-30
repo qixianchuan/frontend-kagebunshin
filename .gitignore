@@ -1,0 +1,39 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+dist/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+
+# 环境
+.env
+.env.*
+!.env.example
+
+# 参考物：第三方二进制不入库（见 references/README.md）
+references/**/*.zip
+references/**/*.exe
+references/**/*.dll
+references/**/*.7z
+references/**/*.rar
+
+# 采集与产物（运行时数据）
+.capture/
+.output/
+*.log
+shots/
+tmp/
+
+# 编辑器与系统
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# 采集产物
+jobs/
