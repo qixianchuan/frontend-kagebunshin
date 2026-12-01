@@ -5,6 +5,7 @@ import { capture } from "./capture/capture";
 import { transpile, type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, type CaptureResult } from "./ir/schema";
+import type { Alert } from "./util/alerts";
 import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
 import { checkCaptureUrl } from "./util/url";
@@ -73,6 +74,28 @@ function formatLayoutLine(layout: TranspileResult["layout"]): string {
   );
 }
 
+
+/**
+ * 打印非致命问题。
+ *
+ * 按 code 聚合而不是逐条刷屏：反爬站可能产生几百条同类告警，
+ * 逐条打印会淹没真正要看的信息。聚合后「哪类几条 + 一个样本」足够定位。
+ */
+function printAlerts(alerts: readonly Alert[]): void {
+  if (alerts.length === 0) return;
+  const groups = new Map<string, { count: number; level: string; message: string; sample?: string }>();
+  for (const a of alerts) {
+    const hit = groups.get(a.code);
+    if (hit) hit.count++;
+    else groups.set(a.code, { count: 1, level: a.level, message: a.message, sample: a.detail });
+  }
+  console.log(`\n⚠ 非致命问题 ${alerts.length} 条：`);
+  for (const [code, g] of groups) {
+    const mark = g.level === "error" ? "✖" : "·";
+    console.log(`  ${mark} ${g.message} ×${g.count}   (${code})`);
+    if (g.sample) console.log(`      e.g. ${g.sample}`);
+  }
+}
 
 /**
  * 校验 URL 并返回归一化 href。
@@ -182,6 +205,7 @@ async function main(): Promise<void> {
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     await summarizeCapture(out.dir);
+    printAlerts(out.alerts);
     return;
   }
 
@@ -202,6 +226,7 @@ async function main(): Promise<void> {
   节点      ${res.renderedCount}
   布局${formatLayoutLine(res.layout)}
   体积      ${formatBytes(size)}`);
+    printAlerts(res.alerts);
     return;
   }
 
@@ -245,6 +270,7 @@ async function main(): Promise<void> {
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
   素材引用  本地 ${res.localAssetRefs}  远程 ${res.remoteAssetRefs}
   体积      index.html ${formatBytes(size)}`);
+    printAlerts(res.alerts);
     return;
   }
 
@@ -271,6 +297,8 @@ async function main(): Promise<void> {
       `\n✔ 直译 ${res.route} → ${res.fileName}（${res.renderedCount} 个元素，本地素材 ${res.localAssetRefs}）`,
     );
     console.log(`  布局${formatLayoutLine(res.layout)}`);
+    printAlerts(out.alerts);
+    printAlerts(res.alerts);
 
     if (flags["no-verify"]) return;
 

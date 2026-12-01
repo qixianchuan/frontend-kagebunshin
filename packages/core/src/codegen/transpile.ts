@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 import { realBorder } from "../util/border";
+import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan } from "./layout";
 import { prunePaintless } from "./prune";
@@ -107,6 +108,11 @@ export interface TranspileOptions {
    * 一旦这里产生差异，闸门结论就不可信了。
    */
   layout?: "flex" | "absolute";
+  /**
+   * 非致命问题收集器。不传则内部新建一个（结果里回传），
+   * 由 CLI/e2e 决定怎么展示——库层不打印。
+   */
+  alerts?: AlertCollector;
 }
 
 export interface TranspileResult {
@@ -123,6 +129,8 @@ export interface TranspileResult {
   cssRuleCount: number;
   /** 布局推断统计（mode=absolute 时全为 0） */
   layout: { mode: "flex" | "absolute" } & LayoutStats;
+  /** 非致命问题（素材复制失败、样式注入失败等） */
+  alerts: readonly Alert[];
 }
 
 /**
@@ -140,6 +148,7 @@ export async function transpile(
   jobDir: string,
   options: TranspileOptions = {},
 ): Promise<TranspileResult> {
+  const alertBox = options.alerts ?? new AlertCollector();
   const cssMode = options.css ?? "file";
   const cssDir = options.cssDir ?? "css";
   const outDirName = options.outDir ?? `out${options.outSuffix ?? ""}`;
@@ -188,7 +197,17 @@ export async function transpile(
       try {
         await link(from, to);
       } catch {
-        await cp(from, to).catch(() => {});
+        // 硬链接失败常见于跨卷，退回复制；复制再失败就是真问题 ——
+        // 产物会引用一个不存在的文件（破图），必须让人知道，不能静默吞掉。
+        try {
+          await cp(from, to);
+        } catch (err) {
+          alertBox.error(
+            "asset-copy-failed",
+            "素材复制失败，产物会引用不存在的文件（破图）",
+            `${path.basename(a.localPath)}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
+          );
+        }
       }
     }
   }
@@ -647,5 +666,6 @@ ${body.join("\n")}
     remoteAssetRefs: remoteRefs,
     cssRuleCount: rules.length,
     layout: { mode: options.layout ?? "flex", ...layoutPlan.stats },
+    alerts: alertBox.all,
   };
 }

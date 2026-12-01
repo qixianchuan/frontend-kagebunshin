@@ -43,6 +43,19 @@ export interface DownloadOptions {
 const RETRIES = 1;
 const RETRY_DELAY_MS = 800;
 
+/**
+ * 按素材类型给超时，不能用统一 15s。
+ *
+ * 实测：vuejs 的 Inter 字体（woff2，多字重多子集）在 15s 内下不完，
+ * 一次采集稳定失败 5~8 个 —— 这些字体在产物里是 `font-family` 命中的关键，
+ * 丢失会让字宽整体偏移。字体文件天生比图片大，给 3 倍时间是合理的。
+ */
+function timeoutFor(kind: string, base: number): number {
+  if (kind === "font") return Math.max(base, 45_000);
+  if (kind === "video") return Math.max(base, 60_000);
+  return base;
+}
+
 const DEFAULTS: DownloadOptions = {
   referer: "",
   ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -89,7 +102,7 @@ export async function downloadAssets(
           try {
             res = await fetch(task.url, {
               headers: { "user-agent": opts.ua, referer: opts.referer, accept: "*/*" },
-              signal: AbortSignal.timeout(opts.timeoutMs),
+              signal: AbortSignal.timeout(timeoutFor(task.kind, opts.timeoutMs)),
               redirect: "follow",
             });
             break;

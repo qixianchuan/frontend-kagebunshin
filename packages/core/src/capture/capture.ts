@@ -7,6 +7,7 @@ import {
   type KageNode,
 } from "../ir/schema";
 import { makeJobId } from "../util/hash";
+import { AlertCollector, type Alert } from "../util/alerts";
 import { checkCaptureUrl } from "../util/url";
 import { downloadAssets } from "./assets";
 import { collectNodeAssetRefs } from "./assetrefs";
@@ -35,6 +36,8 @@ export interface CaptureOutput {
   result: CaptureResult;
   /** 各阶段耗时（ms） */
   timings: Record<string, number>;
+  /** 非致命问题（冻结样式注入失败等），由调用方决定如何展示 */
+  alerts: readonly Alert[];
 }
 
 const DEFAULT_ARGS = [
@@ -91,6 +94,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     throw new Error(checked.reason ?? "URL 校验失败");
   }
 
+  const alertBox = new AlertCollector();
   const started = Date.now();
   const timings: Record<string, number> = {};
   const jobId = makeJobId(checked.href);
@@ -150,14 +154,28 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       }
     }
     if (lastGotoErr) throw lastGotoErr;
+    // 可忽略：networkidle 只是「尽量等」，等不到说明有长轮询/心跳，
+    // 后续还有字体等待与稳定等待兜底。这里吞掉是刻意的，不是遗漏。
     await page.waitForLoadState("networkidle", { timeout: options.idleTimeoutMs ?? 12_000 }).catch(() => {});
     await page.waitForTimeout(300);
     timings.goto = Date.now() - tGoto;
 
-    await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
+    // 必须记录：这段样式负责冻结动画/过渡/光标闪烁。注入失败时截图可能截到
+    // 动画中间帧，像素分与人工看都会抖 —— 不是「无所谓」的失败。
+    try {
+      await page.addStyleTag({ content: NO_ANIM_CSS });
+    } catch (err) {
+      alertBox.warn(
+        "freeze-style-failed",
+        "冻结动画的样式注入失败，截图可能截到动画中间帧",
+        err instanceof Error ? err.message.slice(0, 150) : String(err).slice(0, 150),
+      );
+    }
 
     log(`等待字体与懒加载…`);
     const tSettle = Date.now();
+    // 可忽略：字体没就绪时由后面的 autoScroll + settleMs 兜底，
+    // 且字体缺失会在截图里表现为「字宽略偏」，不影响结构采集。
     await page.evaluate(() => document.fonts.ready.then(() => true)).catch(() => {});
     await autoScroll(page);
     await page.waitForTimeout(settleMs);
@@ -279,8 +297,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
 
     await writeFile(path.join(dir, "capture.json"), JSON.stringify(result), "utf8");
 
-    return { jobId, dir, result, timings };
+    return { jobId, dir, result, timings, alerts: alertBox.all };
   } finally {
+    // 可忽略：清理阶段的失败不该掩盖主流程的错误（否则 finally 抛错会吞掉真异常）
     await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
   }
