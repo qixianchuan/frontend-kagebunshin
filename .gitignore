@@ -40,3 +40,9 @@ jobs/
 
 # 回归跑批结果（可重现，不入库）
 fixtures/results/
+
+# 测试临时下载产物
+_dl.zip
+_real.zip
+_z.zip
+flow-compare.html
