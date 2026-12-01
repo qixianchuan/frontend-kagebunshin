@@ -169,3 +169,15 @@ describe("isPaintless · SVG 路径（剪枝遗漏的典型）", () => {
     expect(isPaintless(base({ d: "M0,0 L1,1", risk: "svg-inline" }))).toBe(false);
   });
 });
+
+describe("isPaintless · 保守判据（不因混排方案回退而放松）", () => {
+  it("无 text 且无 d 的空容器仍被剪（不因为要救混排文字就放宽）", () => {
+    const n = { id: "x", parent: null, depth: 0, tag: "div", rect: [0, 0, 10, 10], style: {} } as never;
+    expect(isPaintless(n)).toBe(true);
+  });
+
+  it("有 text 的节点保留", () => {
+    const n = { id: "x", parent: null, depth: 0, tag: "span", rect: [0, 0, 10, 10], style: {}, text: "文档" } as never;
+    expect(isPaintless(n)).toBe(false);
+  });
+});

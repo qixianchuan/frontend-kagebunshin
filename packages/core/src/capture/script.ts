@@ -155,7 +155,16 @@ export const EXTRACT_SCRIPT = `(() => {
     const box = el.getBoundingClientRect();
     const w = Math.round(box.width * 10) / 10;
     const h = Math.round(box.height * 10) / 10;
-    const directText = (el.textContent || '').trim();
+    // 只取**直接文本子节点**，不能用 textContent。
+    // 实测：用 textContent 会让文字量膨胀 4.3 倍（109523 vs 25603 字），
+    // 因为 div 容器会把它整棵子树的文字重复算一遍（实测某 div 7285 字，直接文字 0）。
+    // 而渲染时父节点与子节点都会输出 node.text，一旦重复就是产物里大段文字叠加。
+    let ownText = '';
+    for (let ci = 0; ci < el.childNodes.length; ci++) {
+      const cn = el.childNodes[ci];
+      if (cn && cn.nodeType === 3) ownText += cn.nodeValue || '';
+    }
+    const directText = ownText.trim();
     if ((w <= 0 || h <= 0) && el.children.length === 0 && !directText) { hidden++; return; }
 
     idx++;
@@ -180,7 +189,24 @@ export const EXTRACT_SCRIPT = `(() => {
     const idAttr = el.getAttribute('id');
     if (idAttr) node.domId = idAttr.slice(0, 60);
 
-    if (el.children.length === 0 && directText) node.text = directText.slice(0, 300);
+    // 文字记录策略（保守版，经三轮验证）：
+    //
+    // 记录条件：自己没有子元素，或子元素**都不含文字**（纯装饰图标场景，
+    // 如 span 内含 <i class=icon>、a 内含 <svg>）。这类节点的直接文字
+    // 记进 text 是安全的——它们不与任何子文字争位置。
+    //
+    // **不处理**「文字与内联元素混排」（如 h1 含锚点 a、p 含 code）。
+    // 实测两种方案都不可行：
+    //   - 记父节点 textContent：父输出整句 + 子元素又定位在原位 → 文字重复叠加
+    //   - 用 Range 逐段记 runs 再绝对定位：多行段落被裁（末字丢失）、
+    //     行内元素交错处错位，实测差异像素从 239763 涨到 277882（+16%）
+    // 这类混排要正确还原需要「按原站的行盒重新排版」，超出当前绝对定位模型的能力。
+    // 因此如实留作已知缺口（文字保真度因此停在 ~67%），不引入更差的渲染。
+    var childHasText = false;
+    for (var ce = 0; ce < el.children.length; ce++) {
+      if ((el.children[ce].textContent || '').trim()) { childHasText = true; break; }
+    }
+    if (directText && !childHasText) node.text = directText.slice(0, 300);
 
     if (tag === 'IMG') {
       node.src = el.currentSrc || abs(el.getAttribute('src'));
