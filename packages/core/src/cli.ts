@@ -4,7 +4,7 @@ import path from "node:path";
 import { capture } from "./capture/capture";
 import { transpile, type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
-import { CaptureResultSchema, type CaptureResult } from "./ir/schema";
+import { CaptureResultSchema, loadCapture, type CaptureResult } from "./ir/schema";
 import type { Alert } from "./util/alerts";
 import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
@@ -303,7 +303,7 @@ async function main(): Promise<void> {
 
   if (cmd === "tokens") {
     const dir = await resolveJob(rest[0], flags.out, "capture.json");
-    const raw = JSON.parse(await readFile(path.join(dir, "capture.json"), "utf8")) as CaptureResult;
+    const raw = loadCapture(await readFile(path.join(dir, "capture.json"), "utf8"), path.join(dir, "capture.json"));
     const ds = extractDesignSystem(raw.nodes, { source: raw.meta.finalUrl });
     const outPath = path.join(dir, "design-system.json");
     await writeFile(outPath, JSON.stringify(ds, null, 2), "utf8");

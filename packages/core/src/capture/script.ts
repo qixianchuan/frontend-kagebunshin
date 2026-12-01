@@ -44,6 +44,13 @@ export const EXTRACT_SCRIPT = `(() => {
   let hidden = 0;
   let idx = -1;
 
+  // flow（混排文字）相关：
+  // - elementIndexMap：Element → 它的 node 下标。行内子元素的 idx 在它被 walk 时才分配，
+  //   而父节点构建 runs 时（walk 进行中）拿不到后代的 idx，所以先占位、walk 全部结束后回填。
+  // - flowPending：收集「需要回填 runs 的容器」，每项 {node, el, slots}
+  const elementIndexMap = new Map();
+  const flowPending = [];
+
   const abs = (u) => {
     if (!u) return '';
     try { return new URL(u, location.href).href; } catch (e) { return ''; }
@@ -143,6 +150,72 @@ export const EXTRACT_SCRIPT = `(() => {
     const hasVisual = style['background-image'] || style['background-color'] || style['width'] || style['border-top-width'];
     if (!hasContent && !hasVisual) return null;
     return { content: hasContent ? content.slice(0, 120) : '', style: style };
+  };
+
+  /**
+   * 判断一个元素是否为「流式容器」（混排文字的处理对象）。
+   *
+   * 判据（docs/23 §3.5 T1，全部来自实测踩坑）：
+   * 1. 自身 display 为 block / list-item（不能是 flex/grid/inline——那些有自己的排版模型）
+   * 2. 自身 overflow-x / overflow-y 均为 visible（hidden 会裁掉重排后的溢出）
+   * 3. 子孙全是文本节点，或 computed display 以 inline 开头（不用标签白名单）
+   * 4. 子孙无 position:absolute/fixed、无 transform、无 float、无 columns
+   * 5. 自身 rect 宽 > 0 且有直接文本
+   *
+   * 返回 true 表示「这个容器的内部可以交还给浏览器文档流排版」。
+   *
+   * ⚠️ 这段判定与 codegen/layout.ts 的 planFlow 是同一套规则的两份实现：
+   * 这里是注入脚本的字符串版（不能 import），那边是 TS 版。用同一组表驱动用例钉住，
+   * 防两份漂移（docs/23 §3.5 T2）。
+   */
+  const isFlowContainer = (el, cs, w, directText) => {
+    if (w <= 0) return false;
+    if (!directText) return false;
+    var d = cs.display;
+    if (d !== 'block' && d !== 'list-item') return false;
+    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') return false;
+    if (cs.transform && cs.transform !== 'none') return false;
+    if (cs.float && cs.float !== 'none') return false;
+    if (cs.columnCount && cs.columnCount !== 'auto') return false;
+    // 子孙必须是 inline 或文本，不能有 absolute/fixed/float/transform
+    var kids = el.querySelectorAll('*');
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i];
+      var kcs = getComputedStyle(k);
+      if (kcs.display === 'none') continue; // 不可见的后代不影响排版
+      if (kcs.position === 'absolute' || kcs.position === 'fixed') return false;
+      if (kcs.float && kcs.float !== 'none') return false;
+      if (kcs.transform && kcs.transform !== 'none') return false;
+      if (kcs.columns && kcs.columnCount && kcs.columnCount !== 'auto') return false;
+      // inline 系列之外的一律排除（block 子元素会打断流）
+      var kd = kcs.display;
+      if (kd.indexOf('inline') !== 0) {
+        // 例外：none 已在上方 continue；其余 block/flex/grid/table 都算打断流
+        return false;
+      }
+    }
+    return true;
+  };
+
+  /** 取一个 Range 的行盒（文档坐标，1 位小数，过滤零面积，截 50 行） */
+  const collectLineBoxes = (textNode) => {
+    var out = [];
+    try {
+      var rg = document.createRange();
+      rg.selectNodeContents(textNode);
+      var rects = rg.getClientRects();
+      for (var i = 0; i < rects.length && out.length < 50; i++) {
+        var rc = rects[i];
+        if (rc.width < 1 || rc.height < 1) continue;
+        out.push([
+          Math.round((rc.left + window.scrollX) * 10) / 10,
+          Math.round((rc.top + window.scrollY) * 10) / 10,
+          Math.round(rc.width * 10) / 10,
+          Math.round(rc.height * 10) / 10
+        ]);
+      }
+    } catch (e) { /* Range 在脱离文档的节点上会抛错，忽略 */ }
+    return out;
   };
 
   const walk = (el, parent, depth) => {
@@ -318,6 +391,32 @@ export const EXTRACT_SCRIPT = `(() => {
     else if (tag === 'VIDEO') { node.risk = 'video'; risks.push({ kind: 'video', nodeId: node.id, message: '视频以封面图占位' }); }
     else if (tag === 'SVG' && el.children.length > 8) { node.risk = 'svg-inline'; }
 
+    // 记录 Element → node 下标，供父节点的 flow.runs 回填行内子元素 id
+    elementIndexMap.set(el, myIdx);
+
+    // 流式容器：构建 runs 占位（行内子元素的 idx 要等它们被 walk 才有，故先占位）
+    if (!visuallyHidden && isFlowContainer(el, cs, w, directText)) {
+      // 每项自带 lines，避免「k:n 不占 lines 位」导致的索引错位（实测踩过）
+      var slots = [];      // {k:'t', s, lines} 或 {k:'n', el}
+      for (var ci2 = 0; ci2 < el.childNodes.length; ci2++) {
+        var cn2 = el.childNodes[ci2];
+        if (!cn2) continue;
+        if (cn2.nodeType === 3) {
+          var tv = cn2.nodeValue || '';
+          // 纯空白段：若两侧都是行内元素则无排版意义；但若它位于容器首尾之间的
+          // 词间，它其实是有意义的间隔。为保守起见：只跳过「整个容器只有它」的情况，
+          // 这里全部保留（保留原始空白，docs/23 §3.4 取舍 3）。
+          if (tv.replace(/\s+/g, '') === '' && tv.length === 0) continue;
+          slots.push({ k: 't', s: tv.slice(0, 600), lines: collectLineBoxes(cn2) });
+        } else if (cn2.nodeType === 1) {
+          slots.push({ k: 'n', el: cn2 });
+        }
+      }
+      if (slots.length > 1) { // 单段纯文本不算混排，走原 text 路径即可
+        flowPending.push({ node: node, slots: slots });
+      }
+    }
+
     nodes.push(node);
 
     for (let i = 0; i < el.children.length; i++) {
@@ -326,6 +425,32 @@ export const EXTRACT_SCRIPT = `(() => {
   };
 
   walk(document.body, null, 0);
+
+  // 回填 flow.runs：此时所有节点的 idx 都已分配，行内子元素的 element→idx 可查
+  for (var fi = 0; fi < flowPending.length; fi++) {
+    var fp = flowPending[fi];
+    var runs = [];
+    var runLines = [];
+    var ok = true;
+    for (var si = 0; si < fp.slots.length; si++) {
+      var slot = fp.slots[si];
+      if (slot.k === 't') {
+        runs.push({ k: 't', s: slot.s });
+        runLines.push(slot.lines || []);
+      } else {
+        var cid = elementIndexMap.get(slot.el);
+        if (cid === undefined) { ok = false; break; } // 子元素被剪（display:none 等），放弃该容器
+        runs.push({ k: 'n', id: 'n' + cid });
+      }
+    }
+    // 只保留「至少有一个文本段拿到了行盒」的容器——完全没行盒的容器，
+    // 说明 Range 在这个容器上失效，采了也校验不了，不如不采（不制造虚假覆盖率）
+    var anyLines = false;
+    for (var li = 0; li < runLines.length; li++) { if (runLines[li].length > 0) { anyLines = true; break; } }
+    if (ok && runs.length > 1 && anyLines) {
+      fp.node.flow = { runs: runs, lines: runLines };
+    }
+  }
 
   // @font-face 里的字体地址（跨域样式表会抛错，忽略即可）
   try {

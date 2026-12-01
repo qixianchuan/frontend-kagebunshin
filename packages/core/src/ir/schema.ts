@@ -1,7 +1,15 @@
 import { z } from "zod";
 
-/** IR 版本。改动结构必须升版本，并在 migrate 里补迁移。 */
-export const KAGE_IR_VERSION = "0.1" as const;
+/**
+ * IR 版本。改动结构必须升版本，并在 loadCapture 的迁移里补处理。
+ *
+ * 0.1 → 0.2：新增 `flow` 字段（混排文字的行内流式结构，见 docs/23）。
+ * 全部 optional —— 0.1 的旧快照没有 flow 字段，语义上等价于「不是 flow 容器」，
+ * 所以迁移是**纯透传**（不需要改写数据，只需让读侧接受 0.1 的版本号）。
+ */
+export const KAGE_IR_VERSION = "0.2" as const;
+/** 读侧兼容的旧版本集合（只读，不再产出） */
+export const KAGE_IR_READABLE_VERSIONS = ["0.1", "0.2"] as const;
 
 /**
  * 样式表：只存浏览器算出来的真值（computed），不存意图。
@@ -30,6 +38,21 @@ export type RiskKind = z.infer<typeof RiskKindSchema>;
  * 节点：扁平数组 + parent 指针，顺序即文档顺序。
  * 之所以不用嵌套 children，是为了 3000+ 节点时 JSON 体积与遍历成本都可控。
  */
+/**
+ * flow 的 inline 序列项。
+ * - k:'t' 文本段（保留原始空白——尾随空格决定与后随行内元素的间距，trim 会改断行）
+ * - k:'n' 行内子元素引用（指向 nodes 数组里的 id，复用其 computedStyle，零冗余）
+ */
+export const FlowRunSchema = z.union([
+  z.object({ k: z.literal("t"), s: z.string().max(600) }),
+  z.object({ k: z.literal("n"), id: z.string() }),
+]);
+export type FlowRun = z.infer<typeof FlowRunSchema>;
+
+/** 行盒：[x, y, w, h]，文档坐标，保留 1 位小数 */
+export const LineBoxSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+export type LineBox = z.infer<typeof LineBoxSchema>;
+
 export const NodeSchema = z.object({
   id: z.string(),
   parent: z.number().int().nullable(),
@@ -81,6 +104,22 @@ export const NodeSchema = z.object({
   svgFill: z.string().optional(),
   svgStroke: z.string().optional(),
   svgStrokeWidth: z.string().optional(),
+  /**
+   * 混排文字的行内流式结构（0.2 新增，见 docs/23 §3.4）。
+   *
+   * 只有「流式容器」才有这个字段：这类节点的文字与行内子元素（a/code/span）交错，
+   * 用绝对定位矩形还原不了（三种方案实测均失败，见 docs/19 §6.1）。
+   * 现在改为「容器本身仍绝对定位，但内部回归文档流」——浏览器自己排版。
+   *
+   * - runs：有序 inline 序列（文档顺序），文本段与子元素引用交替
+   * - lines：参考行盒数据，**只作 T4 对账，不驱动渲染**（矩形是证据不是指令）
+   */
+  flow: z
+    .object({
+      runs: z.array(FlowRunSchema),
+      lines: z.array(z.array(LineBoxSchema)).optional(),
+    })
+    .optional(),
   risk: RiskKindSchema.optional(),
 });
 export type KageNode = z.infer<typeof NodeSchema>;
@@ -129,7 +168,8 @@ export type CaptureRisk = z.infer<typeof RiskSchema>;
 
 /** capture 阶段的产物（= 蒸馏的唯一输入，可落盘、可重放） */
 export const CaptureResultSchema = z.object({
-  irVersion: z.literal(KAGE_IR_VERSION),
+  /** 读侧宽容：接受 0.1（旧快照，flow 全缺）与 0.2 */
+  irVersion: z.enum(KAGE_IR_READABLE_VERSIONS),
   kind: z.literal("capture"),
   meta: MetaSchema,
   nodes: z.array(NodeSchema),
@@ -144,3 +184,56 @@ export const CaptureResultSchema = z.object({
   }),
 });
 export type CaptureResult = z.infer<typeof CaptureResultSchema>;
+
+/**
+ * 读 capture.json 并做版本迁移（唯一读入口）。
+ *
+ * ## 为什么必须有这个函数，而不是各处裸 `JSON.parse(...) as CaptureResult`
+ *
+ * `irVersion` 是 schema 里的**字面量/枚举校验**。0.1 → 0.2 之后，jobs/ 下的历史
+ * 快照与回归基线全是 0.1，裸 parse + as 会绕过校验（TypeScript 的 as 不做运行时检查），
+ * 一旦某处代码读了 flow 字段就会在旧数据上 silently 拿到 undefined。
+ *
+ * 所以收敛到一个入口：
+ * 1. 读文件 → JSON.parse
+ * 2. 看 irVersion：
+ *    - "0.2" → 直接按当前 schema 校验
+ *    - "0.1" → 迁移（当前是纯透传：flow 全缺 = 不是 flow 容器，语义等价）→ 校验
+ *    - 其他 → 明确报错（不猜）
+ * 3. 用 zod 校验，出错时把第一个问题说清楚（而不是抛一堆路径）
+ *
+ * 迁移是纯函数式的「读侧宽容」：**不改写磁盘上的旧文件**，历史留痕不动。
+ */
+export function loadCapture(rawJson: string, sourceLabel = "capture.json"): CaptureResult {
+  let data: unknown;
+  try {
+    data = JSON.parse(rawJson);
+  } catch (e) {
+    throw new Error(`${sourceLabel} 不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  const ver = (data as { irVersion?: unknown })?.irVersion;
+  if (typeof ver !== "string") {
+    throw new Error(`${sourceLabel} 缺少 irVersion 字段，无法判断版本`);
+  }
+  if (!(KAGE_IR_READABLE_VERSIONS as readonly string[]).includes(ver)) {
+    throw new Error(
+      `${sourceLabel} 的 irVersion=${ver} 不在可读集合 [${KAGE_IR_READABLE_VERSIONS.join(", ")}] 内。` +
+        `若这是更新版本产出的快照，请升级代码；若是更旧版本，请补迁移。`,
+    );
+  }
+
+  // 0.1 → 0.2：flow 字段全缺，语义等价于「都不是 flow 容器」。无需改写任何数据。
+  // 将来若 0.1 有需要转换的字段，在此处加。保留 if 分支是为了让迁移点显式可见。
+  if (ver === "0.1") {
+    // no-op（纯透传），仅作迁移锚点
+  }
+
+  const parsed = CaptureResultSchema.safeParse(data);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    const where = first?.path?.join(".") ?? "?";
+    throw new Error(`${sourceLabel} 不符合 IR ${ver} schema：${where} — ${first?.message ?? "未知问题"}`);
+  }
+  return parsed.data;
+}

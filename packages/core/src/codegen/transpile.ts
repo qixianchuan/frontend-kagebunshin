@@ -1,6 +1,6 @@
 import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { CaptureResult, KageNode } from "../ir/schema";
+import { loadCapture, type KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 import { realBorder } from "../util/border";
 import { classifyAll, readableName, TEMPLATE_CLASS_PREFIX, type TemplateMatch } from "./templates";
@@ -182,7 +182,9 @@ export async function transpile(
   const selfContained = options.selfContained ?? true;
 
   const capturePath = path.join(jobDir, options.snapshot ?? "capture.json");
-  const raw = JSON.parse(await readFile(capturePath, "utf8")) as CaptureResult;
+  // 唯一读入口：走 loadCapture 做版本迁移（0.1 旧快照纯透传），并做运行时 schema 校验。
+  // 裸 JSON.parse + as 会绕过校验，旧数据读 flow 字段会 silently 得 undefined（docs/23 §3.4）。
+  const raw = loadCapture(await readFile(capturePath, "utf8"), capturePath);
   const outDir = path.join(jobDir, outDirName);
   await mkdir(outDir, { recursive: true });
   if (cssMode === "file") await mkdir(path.join(outDir, cssDir), { recursive: true });

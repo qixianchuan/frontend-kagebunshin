@@ -161,3 +161,77 @@ describe("EXTRACT_SCRIPT · SVG 长路径不该被截断（实测 element-plus 2
     expect((p!.d as string).length).toBe(8000);
   });
 });
+
+describe("EXTRACT_SCRIPT · flow 流式容器识别（R19 / docs/23 §3.5 T1）", () => {
+  /** 从采集结果里找指定 tag 的节点，看有没有 flow */
+  const findFlow = (nodes: Array<Record<string, unknown>>, tag: string) =>
+    nodes.find((n) => n.tag === tag);
+
+  it("纯文本段 + 行内元素混排 → 识别为 flow 容器", async () => {
+    const nodes = await extract(
+      `<body><p style="width:400px">前面的文字<a href="/x">链接</a>后面的文字</p></body>`,
+    );
+    const p = findFlow(nodes, "p");
+    expect(p).toBeDefined();
+    expect(p!.flow).toBeDefined();
+    const flow = p!.flow as { runs: Array<{ k: string }>; lines?: unknown[] };
+    // runs 应该是 t/n/t 三段
+    expect(flow.runs.map((r) => r.k)).toEqual(["t", "n", "t"]);
+  });
+
+  it("含 absolute 子元素的容器 → 不是 flow（打断流）", async () => {
+    const nodes = await extract(
+      `<body><div style="width:400px;position:relative">文字<span style="position:absolute;left:0">绝对定位</span></div></body>`,
+    );
+    const div = nodes.find((n) => n.tag === "div" && (n.flow as unknown));
+    expect(div).toBeUndefined();
+  });
+
+  it("overflow:hidden 的容器 → 不是 flow（会裁掉重排溢出）", async () => {
+    const nodes = await extract(
+      `<body><div style="width:400px;overflow:hidden">文字<a href="/x">链接</a>文字</div></body>`,
+    );
+    const div = nodes.find((n) => n.tag === "div" && (n.flow as unknown));
+    expect(div).toBeUndefined();
+  });
+
+  it("display:flex 的容器 → 不是 flow（有自己的排版模型）", async () => {
+    const nodes = await extract(
+      `<body><div style="width:400px;display:flex">文字<a href="/x">链接</a></div></body>`,
+    );
+    const div = nodes.find((n) => n.tag === "div" && (n.flow as unknown));
+    expect(div).toBeUndefined();
+  });
+
+  it("行内子元素被引用为 k:'n' 且 id 指向真实节点", async () => {
+    const nodes = await extract(
+      `<body><p style="width:400px">文字<a href="/x">链接</a></p></body>`,
+    );
+    const p = findFlow(nodes, "p")!;
+    const flow = p.flow as { runs: Array<{ k: string; id?: string }> };
+    const nRun = flow.runs.find((r) => r.k === "n");
+    expect(nRun?.id).toBeDefined();
+    // 该 id 必须在 nodes 里存在
+    expect(nodes.some((n) => n.id === nRun!.id)).toBe(true);
+  });
+
+  it("lines 下标语义 = 「第几个 k:t 段」（不是 runs 下标）——回归", async () => {
+    // 这条钉住实测踩过的 bug：t/n/t 三个 runs，lines 只有 2 项（对应两个 t 段）。
+    // 若有人误用 runs 下标取 lines，会越界并把后续段全判成无行盒。
+    const nodes = await extract(
+      `<body><p style="width:600px">第一段文字<a href="/x">链接</a>第三段文字</p></body>`,
+    );
+    const p = findFlow(nodes, "p")!;
+    const flow = p.flow as { runs: Array<{ k: string }>; lines?: number[][][] };
+    const tCount = flow.runs.filter((r) => r.k === "t").length;
+    expect(flow.lines).toBeDefined();
+    expect(flow.lines!.length).toBe(tCount);
+  });
+
+  it("单段纯文本（无行内元素）→ 不建 flow（走原 text 路径）", async () => {
+    const nodes = await extract(`<body><p>只有一段纯文字</p></body>`);
+    const p = findFlow(nodes, "p")!;
+    expect(p.flow).toBeUndefined();
+    expect(p.text).toBe("只有一段纯文字");
+  });
+});
