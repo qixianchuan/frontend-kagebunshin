@@ -19,6 +19,22 @@ import JSZip from "jszip";
 export async function zipDir(dir: string): Promise<Buffer> {
   const zip = new JSZip();
 
+  // 找真正的入口 HTML 文件名 —— 产物按路由命名（quick-start.html / about.html …），
+  // 不一定是 index.html。说明文件必须写真实文件名，否则用户照着「双击 index.html」找不到文件。
+  // 实测 bug：说明写死 index.html，实际是 quick-start.html，用户会卡在第一步。
+  let entryHtml = "index.html";
+  try {
+    const manifest = JSON.parse(await readFile(path.join(dir, "kage.manifest.json"), "utf8")) as { file?: string };
+    if (manifest.file) entryHtml = manifest.file;
+  } catch {
+    /* 无清单：往下扫第一个 .html */
+  }
+  if (entryHtml === "index.html") {
+    const top = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const html = top.find((e) => e.isFile() && e.name.endsWith(".html"));
+    if (html) entryHtml = html.name;
+  }
+
   async function walk(cur: string, prefix: string): Promise<void> {
     const entries = await readdir(cur, { withFileTypes: true });
     for (const e of entries) {
@@ -42,8 +58,8 @@ export async function zipDir(dir: string): Promise<Buffer> {
     [
       "这个压缩包是网页分身产物。",
       "",
-      "1. 解压后双击 index.html 即可在浏览器打开（无需服务器）。",
-      "2. 若图片不显示，请确认 assets/ 与 css/ 目录与 index.html 在同一层。",
+      `1. 解压后双击 ${entryHtml} 即可在浏览器打开（无需服务器）。`,
+      `2. 若图片不显示，请确认 assets/ 与 css/ 目录与 ${entryHtml} 在同一层。`,
       "3. report.json 是还原度报告：总分 / 分区域差异 / 未达标项。",
       "4. diff.png 是与原站的差异热力图（红色为差异处）。",
       "",

@@ -134,7 +134,14 @@ async function runPipeline(job: Job): Promise<void> {
     // ---- S3 直译 ----
     push("S3", { message: "正在生成分身 HTML 与样式…" });
     stepStart("build");
-    const built = await runBuild({ jobDir: cap.dir });
+    // Web 工作台默认启用 flow（混排文字方案 D）。
+    //
+    // 为什么 Web 默认开而 CLI 默认关：CLI 面向「要自己做 A/B 对照」的开发者，
+    // 默认必须保守（与既有基线逐字节可比）；Web 面向「只想拿到能看的分身」的普通用户，
+    // 文字丢失是他们最容易感知的缺陷（docs/22 限制 A）。两者诉求不同，默认不同。
+    // 可用 KAGE_FLOW=0 环境变量关掉（排查/对照用）。
+    const flowOn = process.env.KAGE_FLOW !== "0";
+    const built = await runBuild({ jobDir: cap.dir, flow: flowOn });
     stepEnd(true, `${built.renderedCount} 个元素`);
     push("S3", { message: `生成完成：${built.renderedCount} 个元素，正在比对还原度…` });
 
