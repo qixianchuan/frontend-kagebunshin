@@ -10,6 +10,7 @@ import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
 import { checkCaptureUrl } from "./util/url";
 import { verifyJob } from "./verify/verify";
+import { mobileBuildRequest, runBuild, runCapture, type BuildRequest, type CaptureRequest } from "./pipeline";
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -39,13 +40,6 @@ function parseMs(value: string | undefined, fallback: number, name: string): num
 }
 
 /**
- * 布局模式：`flex`（默认，推断不通的容器自动回落绝对定位）| `absolute`（D3 旧行为，回退开关）。
- *
- * 非法值必须报错而不是静默回落：D4 的放行结论建立在 A/B 对照上，
- * 用户手滑写成 `--layout abs` 却静默拿到 flex 产物，会得到一份「以为在对照、
- * 其实两次都是 flex」的假结论。宁可报错让他改对。
- */
-/**
  * `--tokens` 是布尔开关：出现即开启，也可显式 `--tokens false` 关闭。
  * 默认关闭——令牌替换会改变产物文本，若默认开，所有既有 A/B 对照与
  * 逐字节基线都会失效。
@@ -57,12 +51,56 @@ function parseTokens(value: string | undefined): boolean {
   throw new Error(`--tokens 只接受 true 或 false，收到：${value}`);
 }
 
+/**
+ * 把 CLI flags 归一化成构建请求。
+ *
+ * 这里是 **唯一** 一处把 flags 翻译成强类型选项的地方。之前 build /
+ * build-mobile / all 三个命令各写一遍，加 `tokens` 开关时只同步了两处，
+ * 移动端被漏掉——这类漏改在参数块复制时几乎是必然的。
+ */
+function buildRequestFromFlags(flags: Record<string, string | undefined>): Omit<BuildRequest, "jobDir"> {
+  return {
+    css: (flags.css as "inline" | "file" | undefined) ?? "file",
+    ...(flags["css-dir"] === undefined ? {} : { cssDir: flags["css-dir"] }),
+    ...(flags.name === undefined ? {} : { fileName: flags.name }),
+    layout: parseLayout(flags.layout),
+    tokens: parseTokens(flags.tokens),
+  };
+}
+
+/**
+ * 把 CLI flags 归一化成采集请求。
+ *
+ * 不含 `onProgress`：回调是展示层的事，`capture` 与 `all` 两个命令对进度
+ * 的呈现方式可能不同，由各自在调用处补。
+ */
+function captureRequestFromFlags(url: string, flags: Record<string, string | undefined>): CaptureRequest {
+  return {
+    url,
+    ...(flags.out === undefined ? {} : { outRoot: flags.out }),
+    ...(flags.channel === undefined ? {} : { channel: flags.channel }),
+    viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),
+    mobileViewport: parseViewport(flags.mobile, { width: 375, height: 812 }),
+    settleMs: parseMs(flags.settle, 700, "settle"),
+  };
+}
+
 function formatTokensLine(t: { enabled: boolean; replaced: number; vars: number; byDomain: Record<string, number> }): string {
   if (!t.enabled) return "  off（字面值）";
   const dom = Object.entries(t.byDomain).map(([k, v]) => `${k} ${v}`).join(" / ");
   return `  on（替换 ${t.replaced} 处 / 变量 ${t.vars} 个${dom ? " / " + dom : ""}）`;
 }
 
+/**
+ * 布局模式：`flex`（默认，推断不通的容器自动回落绝对定位）| `absolute`（平铺对照臂）。
+ *
+ * 非法值必须报错而不是静默回落：D4 的放行结论建立在 A/B 对照上，
+ * 用户手滑写成 `--layout abs` 却静默拿到 flex 产物，会得到一份「以为在对照、
+ * 其实两次都是 flex」的假结论。宁可报错让他改对。
+ *
+ * 注意 `absolute` **不是回到 D3 的安全网**：T01 改了剪枝判据，
+ * 它只能退回「D4 内部的平铺形态」，回不到 D3 的产物。
+ */
 function parseLayout(value: string | undefined): "flex" | "absolute" {
   if (value === undefined) return "flex";
   if (value === "true") {
@@ -213,15 +251,7 @@ async function main(): Promise<void> {
 
   if (cmd === "capture") {
     const url = requireUrl(rest[0], "kage capture <url>");
-    const out = await capture({
-      url,
-      outRoot: flags.out,
-      channel: flags.channel,
-      viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),
-      mobileViewport: parseViewport(flags.mobile, { width: 375, height: 812 }),
-      settleMs: parseMs(flags.settle, 700, "settle"),
-      onProgress: (msg) => console.log(`  · ${msg}`),
-    });
+    const out = await runCapture(captureRequestFromFlags(url, flags));
     await summarizeCapture(out.dir);
     printAlerts(out.alerts);
     return;
@@ -229,15 +259,8 @@ async function main(): Promise<void> {
 
   if (cmd === "build-mobile") {
     const dir = await resolveJob(rest[0], flags.out, "capture-mobile.json");
-    const res = await transpile(dir, {
-      css: (flags.css as "inline" | "file") ?? "file",
-      cssDir: flags["css-dir"],
-      fileName: flags.name,
-      snapshot: "capture-mobile.json",
-      outSuffix: "-mobile",
-      layout: parseLayout(flags.layout),
-      tokens: parseTokens(flags.tokens),
-    });
+    // 移动端与桌面的差异只在这里声明（snapshot + outSuffix），不再复制整块参数
+    const res = await runBuild(mobileBuildRequest(dir, buildRequestFromFlags(flags)));
     const size = (await stat(res.htmlPath)).size;
     console.log(`
 ✔ 移动端直译  ${res.htmlPath}
@@ -274,13 +297,7 @@ async function main(): Promise<void> {
 
   if (cmd === "build") {
     const dir = await resolveJob(rest[0], flags.out, "capture.json");
-    const res = await transpile(dir, {
-      css: (flags.css as "inline" | "file") ?? "file",
-      cssDir: flags["css-dir"],
-      fileName: flags.name,
-      layout: parseLayout(flags.layout),
-      tokens: parseTokens(flags.tokens),
-    });
+    const res = await runBuild({ ...buildRequestFromFlags(flags), jobDir: dir });
     const size = (await stat(res.htmlPath)).size;
     console.log(`
 ✔ 直译完成  ${res.htmlPath}
@@ -297,24 +314,14 @@ async function main(): Promise<void> {
 
   if (cmd === "all") {
     const url = requireUrl(rest[0], "kage all <url>");
+    // 采集参数走同一个归一化函数，不再与 capture 命令各写一遍
     const out = await capture({
-      url,
-      outRoot: flags.out,
-      channel: flags.channel,
-      viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),
-      mobileViewport: parseViewport(flags.mobile, { width: 375, height: 812 }),
-      settleMs: parseMs(flags.settle, 700, "settle"),
+      ...captureRequestFromFlags(url, flags),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     await summarizeCapture(out.dir);
 
-    const res = await transpile(out.dir, {
-      css: (flags.css as "inline" | "file") ?? "file",
-      cssDir: flags["css-dir"],
-      fileName: flags.name,
-      layout: parseLayout(flags.layout),
-      tokens: parseTokens(flags.tokens),
-    });
+    const res = await runBuild({ ...buildRequestFromFlags(flags), jobDir: out.dir });
     console.log(
       `\n✔ 直译 ${res.route} → ${res.fileName}（${res.renderedCount} 个元素，本地素材 ${res.localAssetRefs}）`,
     );

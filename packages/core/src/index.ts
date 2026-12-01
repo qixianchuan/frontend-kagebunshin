@@ -22,3 +22,16 @@ export { makeJobId, shortHash, sha1 } from "./util/hash";
 
 export { extractDesignSystem, type DesignSystem, type ExtractOptions } from "./distill/tokens";
 export { parseColor, rgbToOklch, deltaE, generateScale } from "./distill/color";
+
+export {
+  runBuild,
+  runCapture,
+  runAll,
+  toTranspileOptions,
+  mobileBuildRequest,
+  type BuildRequest,
+  type CaptureRequest,
+  type FullRunResult,
+} from "./pipeline";
+export { checkAssetUrl } from "./util/urlguard";
+export { isSafeCssDecl, sanitizeDecls } from "./util/cssguard";

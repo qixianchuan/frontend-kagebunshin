@@ -1,0 +1,141 @@
+import path from "node:path";
+import { capture, type CaptureOutput } from "../capture/capture";
+import { transpile, type TranspileOptions, type TranspileResult } from "../codegen/transpile";
+import { verifyJob, type VerifyResult } from "../verify/verify";
+import type { Alert } from "../util/alerts";
+
+/**
+ * 流水线编排层。
+ *
+ * ## 为什么需要它
+ *
+ * 抽这层之前，`cli.ts` 里 `capture({...})` 的参数块复制了 2 份、
+ * `transpile({...})` 复制了 3 份。这不只是「代码不好看」：
+ *
+ * 1. **改一处分项就会漏改另一处**。实测已经发生过——`tokens` 开关加进
+ *    `transpile` 时，三处调用点里只有两处同步了，`build-mobile` 那条被漏掉，
+ *    于是「移动端产物不能令牌化」成了隐性限制。
+ * 2. **接 Web/API 时要重写编排**。CLI 是第一个消费者，不是最后一个；
+ *    把「采集→直译→比对」的步骤顺序和参数归一化钉在 CLI 里，
+ *    下一个消费者就得抄一遍再各自漂移。
+ *
+ * ## 这层做什么 / 不做什么
+ *
+ * **做**：参数归一化（CLI flags → 强类型选项）、步骤串联、结果聚合。
+ * **不做**：日志输出、进度展示、错误文案。那些属于展示层，
+ * 库层决定输出到哪会让 Web 与 CLI 互相牵制（`alerts` 通道就是这个原则的产物）。
+ */
+
+/** 一次构建（直译）的输入。与 CLI flags 的区别：这里全是强类型、无 undefined 歧义 */
+export interface BuildRequest {
+  /** 任务目录，如 `jobs/<id>` */
+  jobDir: string;
+  /** 样式形态，默认 file */
+  css?: "inline" | "file";
+  cssDir?: string;
+  fileName?: string;
+  /** 布局模式，默认 flex */
+  layout?: "flex" | "absolute";
+  /** 是否令牌化，默认 false */
+  tokens?: boolean;
+  /** 读哪个快照，默认 capture.json */
+  snapshot?: string;
+  /** 产物目录后缀 */
+  outSuffix?: string;
+}
+
+/** 一次采集的输入 */
+export interface CaptureRequest {
+  url: string;
+  outRoot?: string;
+  channel?: string;
+  viewport?: { width: number; height: number };
+  mobileViewport?: { width: number; height: number };
+  settleMs?: number;
+  navTimeoutMs?: number;
+}
+
+/**
+ * 把构建请求归一化成 `transpile` 的选项。
+ *
+ * 单独抽出来的价值：三处调用点（build / build-mobile / all）的差异**全部**
+ * 收敛到这个函数里的 2 个字段（snapshot / outSuffix），
+ * 其余参数只有一份默认值来源。
+ */
+export function toTranspileOptions(req: BuildRequest): TranspileOptions {
+  return {
+    css: req.css ?? "file",
+    ...(req.cssDir === undefined ? {} : { cssDir: req.cssDir }),
+    ...(req.fileName === undefined ? {} : { fileName: req.fileName }),
+    ...(req.snapshot === undefined ? {} : { snapshot: req.snapshot }),
+    ...(req.outSuffix === undefined ? {} : { outSuffix: req.outSuffix }),
+    layout: req.layout ?? "flex",
+    tokens: req.tokens ?? false,
+  };
+}
+
+/** 执行一次直译。薄封装，保留类型与告警透传 */
+export async function runBuild(req: BuildRequest): Promise<TranspileResult> {
+  return transpile(req.jobDir, toTranspileOptions(req));
+}
+
+/** 执行一次采集 */
+export async function runCapture(req: CaptureRequest): Promise<CaptureOutput> {
+  return capture({
+    url: req.url,
+    ...(req.outRoot === undefined ? {} : { outRoot: req.outRoot }),
+    ...(req.channel === undefined ? {} : { channel: req.channel }),
+    ...(req.viewport === undefined ? {} : { viewport: req.viewport }),
+    ...(req.mobileViewport === undefined ? {} : { mobileViewport: req.mobileViewport }),
+    ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
+    ...(req.navTimeoutMs === undefined ? {} : { navTimeoutMs: req.navTimeoutMs }),
+  });
+}
+
+export interface FullRunResult {
+  captured: CaptureOutput;
+  built: TranspileResult;
+  verified: VerifyResult;
+  /** 两步的告警合并，调用方只需看一份 */
+  alerts: readonly Alert[];
+}
+
+/**
+ * 一条龙：采集 → 直译 → 像素比对。
+ *
+ * 步骤顺序有硬约束：**必须先采集再直译**（直译读 capture.json），
+ * **必须直译完再比对**（compare 读产物）。这三步在 CLI 里原本是散在
+ * `all` 命令的分支里的，抽到这里后顺序只有一处定义。
+ */
+export async function runAll(
+  req: CaptureRequest & Omit<BuildRequest, "jobDir">,
+  compareOptions: { channel?: string; outDirName?: string } = {},
+): Promise<FullRunResult> {
+  const captured = await runCapture(req);
+  const built = await runBuild({ ...req, jobDir: captured.dir });
+  const verified = await verifyJob(captured.dir, {
+    ...(compareOptions.channel === undefined ? {} : { channel: compareOptions.channel }),
+    ...(compareOptions.outDirName === undefined ? {} : { outDirName: compareOptions.outDirName }),
+  });
+  return {
+    captured,
+    built,
+    verified,
+    alerts: [...captured.alerts, ...built.alerts],
+  };
+}
+
+/** 解析任务目录并返回绝对路径，供需要直接读文件的命令（tokens）复用 */
+export function jobCapturePath(jobDir: string, snapshot = "capture.json"): string {
+  return path.join(jobDir, snapshot);
+}
+
+/**
+ * 移动端的构建请求：与桌面只差 snapshot + outSuffix。
+ *
+ * 显式列出这两个差异（而不是让调用方各写一遍完整参数块），
+ * 是为了让「移动端到底和桌面有什么不同」这个问题有唯一答案。
+ */
+export function mobileBuildRequest(jobDir: string, base: Omit<BuildRequest, "jobDir" | "snapshot" | "outSuffix"> = {}): BuildRequest {
+  return { ...base, jobDir, snapshot: "capture-mobile.json", outSuffix: "-mobile" };
+}
