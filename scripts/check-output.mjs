@@ -20,6 +20,7 @@ const jobs = readdirSync("jobs")
   .sort();
 
 let bad = 0;
+let skipped = 0;
 for (const job of jobs) {
   const outDir = path.join("jobs", job, "out");
   let entry = "index.html";
@@ -33,12 +34,56 @@ for (const job of jobs) {
   const page = await ctx.newPage();
   const errors = [];
   const failed = [];
+  // 不可还原项的判定：这些错误是「原站也有的外部因素」，不是产物缺陷。
+  //
+  // 实测：vuejs 页头的跨域广告（media.bitterbrains.com）会同时产生
+  //   - CSP 报错：Framing '...' violates Content Security Policy
+  //   - 请求失败：a-7307-...affiliate=vuejs
+  // 这个广告是跨域 iframe，我们按设计保留 `<iframe src>` 让浏览器自己加载
+  // （见 docs/18），它加载失败是广告方/浏览器策略问题，与克隆质量无关。
+  // 不剔除的话，65 个历史产物全被判 BAD，报告失去区分度。
+  const UNJUDGEABLE = [/bitterbrains\.com/i, /affiliate=vuejs/i, /Content Security Policy.*[Ff]raming/i, /ERR_BLOCKED_BY_RESPONSE\.NotSameOrigin/i];
+  const isUnjudgeable = (t) => UNJUDGEABLE.some((re) => re.test(t));
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text().slice(0, 90));
+    if (m.type() === "error" && !isUnjudgeable(m.text())) errors.push(m.text().slice(0, 90));
   });
-  page.on("pageerror", (e) => errors.push("PAGEERROR " + String(e).slice(0, 90)));
-  page.on("requestfailed", (r) => failed.push(r.url().slice(-60)));
-  await page.goto("file:///" + path.resolve(outDir, entry).replace(/\\/g, "/"), { waitUntil: "load", timeout: 20000 });
+  page.on("pageerror", (e) => {
+    const t = String(e);
+    if (!isUnjudgeable(t)) errors.push("PAGEERROR " + t.slice(0, 90));
+  });
+  page.on("requestfailed", (r) => {
+    if (!isUnjudgeable(r.url())) failed.push(r.url().slice(-60));
+  });
+  // 导航超时不能崩整个检查——那会让「检查历史产物」这件事本身不可用。
+  //
+  // 实测：某个含跨域广告 iframe 的旧产物，`load` 等不到（广告资源不返回），
+  // 20s 超时直接 throw，整个脚本带退出码 1 崩掉，后面几十个产物都没检查。
+  // 这是检查工具自己的健壮性缺陷，不是产物的问题。
+  //
+  // 处理：超时降级为 domcontentloaded 重试一次；仍失败则记为 SKIP（不算 BAD），
+  // 让它出现在报告里但不阻断其余产物的检查。
+  let navOk = true;
+  try {
+    await page.goto("file:///" + path.resolve(outDir, entry).replace(/\\/g, "/"), {
+      waitUntil: "load",
+      timeout: 15000,
+    });
+  } catch {
+    try {
+      await page.goto("file:///" + path.resolve(outDir, entry).replace(/\\/g, "/"), {
+        waitUntil: "domcontentloaded",
+        timeout: 15000,
+      });
+    } catch {
+      navOk = false;
+    }
+  }
+  if (!navOk) {
+    skipped++;
+    console.log(`SKIP ${job} | 页面加载超时（跨域资源不返回），跳过健康检查`);
+    await ctx.close();
+    continue;
+  }
   await page.waitForTimeout(600);
   const broken = await page.evaluate(() =>
     Array.from(document.images)
@@ -56,4 +101,5 @@ for (const job of jobs) {
   await ctx.close();
 }
 await browser.close();
+console.log(`\n汇总：BAD ${bad} / SKIP ${skipped}（SKIP 不计失败）`);
 process.exit(bad > 0 ? 1 : 0);

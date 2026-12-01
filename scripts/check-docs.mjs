@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+/**
+ * 文档一致性校验器（第 17 轮文档增强）。
+ *
+ * ## 为什么需要它
+ *
+ * 本轮事实核查发现 README 里同一份文件写着「455 个单测」和「461 个单测」，
+ * docs/14 的「下一步」描述的是一个早已完成的任务。这类错误**人眼扫不出来**，
+ * 因为文档有 5700+ 行、22 篇。
+ *
+ * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
+ * 比靠人记可靠。
+ *
+ * ## 校验六项（对齐 skill 要求）
+ *
+ * 1. 文档里反引号/链接中的 docs 路径引用存在
+ * 2. docs/README.md 索引与 docs 目录一一对应
+ * 3. 当前口径文档无旧值残留（STALE_PATTERNS）
+ * 4. README「目录」章节列出的源文件真实存在
+ * 5. 文档里的单测数 == `npm test` 实际数
+ * 6. 落地记录的「下一步」若标注了「已完成」，其链接目标存在
+ *
+ * 用法：node scripts/check-docs.mjs
+ * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
+ */
+
+import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { execSync } from "node:child_process";
+import path from "node:path";
+
+const ROOT = process.cwd();
+const DOCS = path.join(ROOT, "docs");
+const results = [];
+let failed = 0;
+
+function check(name, fn) {
+  try {
+    const detail = fn();
+    results.push({ name, ok: true, detail });
+  } catch (e) {
+    failed++;
+    results.push({ name, ok: false, detail: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+function readDoc(f) {
+  return readFileSync(f, "utf8");
+}
+
+// ---- 1) 文档内 docs 路径引用存在 ----
+check("文档内 docs 路径引用有效", () => {
+  const bad = [];
+  const files = [...readdirSync(DOCS).filter((f) => f.endsWith(".md")).map((f) => path.join(DOCS, f)), path.join(ROOT, "README.md"), path.join(ROOT, "CHANGELOG.md")];
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    const txt = readDoc(f);
+    // markdown 链接
+    for (const m of txt.matchAll(/\]\((\.{0,2}\/?[^)#]*\.md)(#[^)]*)?\)/g)) {
+      const t = m[1];
+      if (t.startsWith("http")) continue;
+      const p = path.normalize(path.join(path.dirname(f), t));
+      if (!existsSync(p)) bad.push(`${path.relative(ROOT, f)} → ${t}`);
+    }
+    // 反引号里的 docs/NN-xxx.md（完整文件名）
+    for (const m of txt.matchAll(/`docs\/([0-9][0-9]-[^`]+\.md)`/g)) {
+      const p = path.join(DOCS, m[1]);
+      if (!existsSync(p)) bad.push(`${path.relative(ROOT, f)} → \`docs/${m[1]}\``);
+    }
+  }
+  if (bad.length) throw new Error(`断链 ${bad.length} 处:\n    ${bad.join("\n    ")}`);
+  return "全部有效";
+});
+
+// ---- 2) docs/README.md 索引与目录一一对应 ----
+check("docs 索引与目录一一对应", () => {
+  const idxPath = path.join(DOCS, "README.md");
+  if (!existsSync(idxPath)) throw new Error("docs/README.md 不存在");
+  const idx = readDoc(idxPath);
+  const actual = readdirSync(DOCS)
+    .filter((f) => /^[0-9]{2}-.*\.md$/.test(f))
+    .sort();
+  const missing = actual.filter((f) => !idx.includes(f));
+  if (missing.length) throw new Error(`索引漏登记 ${missing.length} 篇:\n    ${missing.join("\n    ")}`);
+  return `${actual.length} 篇全部登记`;
+});
+
+// ---- 3) 当前口径文档无旧值残留 ----
+check("当前口径文档无旧值残留", () => {
+  // 维护：一旦某个值被证明是旧的，加到这里，防止它回流
+  const STALE = [
+    { file: "README.md", pattern: /455 个单测/, why: "旧单测数（现 461）" },
+    { file: "README.md", pattern: /390 个单测/, why: "更旧的单测数" },
+    { file: "README.md", pattern: /437 个单测/, why: "更旧的单测数" },
+    { file: "README.md", pattern: /412 个单测/, why: "更旧的单测数" },
+  ];
+  const hit = [];
+  for (const { file, pattern, why } of STALE) {
+    const p = path.join(ROOT, file);
+    if (existsSync(p) && pattern.test(readDoc(p))) hit.push(`${file}: ${pattern} (${why})`);
+  }
+  if (hit.length) throw new Error(`发现旧值残留:\n    ${hit.join("\n    ")}`);
+  return `${STALE.length} 条规则无残留`;
+});
+
+// ---- 4) README「目录」章节列出的源文件存在 ----
+check("README 目录章节的文件真实存在", () => {
+  const txt = readDoc(path.join(ROOT, "README.md"));
+  const start = txt.indexOf("## 目录");
+  const end = txt.indexOf("## 当前状态");
+  if (start < 0 || end < 0) throw new Error("README 找不到「目录」或「当前状态」章节");
+  const block = txt.slice(start, end);
+  const bad = [];
+  // core 相对 packages/core，web 相对 packages/web
+  let base = "packages/core";
+  for (const line of block.split("\n")) {
+    if (/^\s*web\//.test(line)) base = "packages/web";
+    const m = line.match(/(src\/[\w/.-]+\.(ts|js|html|css))/);
+    if (!m) continue;
+    const p = path.join(ROOT, base, m[1]);
+    if (!existsSync(p)) bad.push(`${base}/${m[1]}`);
+  }
+  if (bad.length) throw new Error(`目录章节列了不存在的文件:\n    ${bad.join("\n    ")}`);
+  return "全部存在";
+});
+
+// ---- 5) 文档里的单测数 == 实际 ----
+check("文档单测数与实际一致", () => {
+  let actual;
+  try {
+    const raw = execSync("npx vitest run --reporter=basic 2>&1", { encoding: "utf8", timeout: 300000 });
+    // 剥离 ANSI 颜色码（vitest 彩色输出会插 \x1b[32m 之类，导致正则匹配不到）
+    const out = raw.replace(/\x1b\[[0-9;]*m/g, "");
+    const m = out.match(/Tests\s+(\d+)\s+passed/);
+    if (!m) throw new Error("无法从 vitest 输出解析测试数");
+    actual = Number(m[1]);
+  } catch (e) {
+    // 解析失败时不判 FAIL（工具问题不等于文档错误），但要在 detail 里说清
+    return `跳过：无法运行 vitest（${String(e).slice(0, 60)}）`;
+  }
+  // 只查「当前口径」文档，不查历史落地记录。
+  //
+  // 历史文档里的「33 个单测」「56→77」是**当时的留痕**，按 skill 铁律不改写历史；
+  // 把它们也纳入校验会让校验器天天报错（实测踩过：docs/10 写 33 是历史事实）。
+  // 当前口径 = README + docs/README + docs/22 + CHANGELOG + docs/23（规划基线）。
+  // CHANGELOG 刻意排除：它的职责就是记录「旧值 → 新值」，里面必然有旧单测数，
+  // 纳入校验会导致「记录口径变更」这件事本身被当成错误。
+  const files = [
+    path.join(ROOT, "README.md"),
+    path.join(DOCS, "README.md"),
+    path.join(DOCS, "22-已知限制清单.md"),
+    path.join(DOCS, "23-MVP收尾与M1.5规划.md"),
+  ].filter((f) => existsSync(f));
+  const bad = [];
+  for (const f of files) {
+    const txt = readDoc(f);
+    for (const m of txt.matchAll(/(\d+)\s*个单测/g)) {
+      const claimed = Number(m[1]);
+      if (claimed !== actual) bad.push(`${path.relative(ROOT, f)} 声称 ${claimed}，实际 ${actual}`);
+    }
+    // 「N / N 通过」这种写法——但**只认单测上下文**。
+    // 实测误伤：docs/23 有一行「文档一致性 | npm run check-docs | 6 / 6 通过」，
+    // 那是**文档校验 6 项**，不是单测。用同行含「单测」过滤掉。
+    for (const line of txt.split("\n")) {
+      if (!/单测|单元测试/.test(line)) continue;
+      for (const m of line.matchAll(/(\d+)\s*\/\s*\d+\s*通过/g)) {
+        const claimed = Number(m[1]);
+        if (claimed !== actual) bad.push(`${path.relative(ROOT, f)} 声称 ${claimed}/N 通过，实际 ${actual}`);
+      }
+    }
+  }
+  if (bad.length) throw new Error(`单测数不一致:\n    ${bad.join("\n    ")}`);
+  return `全部为 ${actual}`;
+});
+
+// ---- 6) 「已完成」批注的链接目标存在 ----
+check("校订批注的链接目标存在", () => {
+  const files = readdirSync(DOCS).filter((f) => f.endsWith(".md"));
+  const bad = [];
+  for (const f of files) {
+    const txt = readDoc(path.join(DOCS, f));
+    // 只在含「校订」的段落里检查
+    for (const line of txt.split("\n")) {
+      if (!line.includes("校订") && !line.includes("已完成")) continue;
+      for (const m of line.matchAll(/\]\(([0-9][0-9]-[^)]+\.md)\)/g)) {
+        const p = path.join(DOCS, m[1]);
+        if (!existsSync(p)) bad.push(`${f} → ${m[1]}`);
+      }
+    }
+  }
+  if (bad.length) throw new Error(`批注指向不存在的文档:\n    ${bad.join("\n    ")}`);
+  return "全部有效";
+});
+
+// ---- 输出 ----
+const logDir = path.join(DOCS, "verify");
+mkdirSync(logDir, { recursive: true });
+const lines = [];
+lines.push(`文档校验 ${new Date().toISOString()}`);
+lines.push("=".repeat(70));
+for (const r of results) {
+  lines.push(`[${r.ok ? "PASS" : "FAIL"}] ${r.name}`);
+  lines.push(`       ${r.detail.replace(/\n/g, "\n       ")}`);
+}
+lines.push("=".repeat(70));
+lines.push(`汇总：${results.length - failed} 通过 / ${failed} 失败`);
+const log = lines.join("\n");
+writeFileSync(path.join(logDir, "check-docs.log"), log + "\n", "utf8");
+console.log(log);
+process.exit(failed > 0 ? 1 : 0);

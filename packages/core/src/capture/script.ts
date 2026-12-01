@@ -240,7 +240,16 @@ export const EXTRACT_SCRIPT = `(() => {
       // 但对 **SVG 元素返回小写**（实测 path/svg/g 都是小写）。
       // 只写 'PATH' 会导致这条分支永远不执行——这个 bug 我第一次就踩了。
       var d = el.getAttribute('d');
-      if (d) node.d = d.length <= 2000 ? d : d.slice(0, 2000);
+      // 上限从 2000 提到 8000。
+      //
+      // 实测：element-plus 有一个 path 的 d 长 2974 字符（复杂图标合并路径），
+      // 2000 截断后产出的 d 语法不完整（末尾停在 C90.921），浏览器报
+      // 报 Unexpected end of attribute，图标画不出来。截断 d 等于得到一个坏路径，
+      // 比不放这个 path 更糟（坏路径会渲染成意外的形状或报错）。
+      //
+      // 8000 的依据：实测全站最长 2974，留 2.7 倍余量；再长的是极罕见的手绘
+      // 地图级路径，那种即便截断也只是少一个装饰图形。
+      if (d) node.d = d.length <= 8000 ? d : d.slice(0, 8000);
       // 记录 fill/stroke：SVG path 的可见性完全取决于这两个属性。
       // 实心图标靠 fill，描边图标靠 stroke + fill:none，两者渲染结果天差地别。
       // 用 computedStyle 取（会把继承/样式表的最终值算准，比 getAttribute 可靠）。

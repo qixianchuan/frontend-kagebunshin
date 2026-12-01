@@ -38,7 +38,9 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 先看这个**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（22 篇怎么读）| v1 |
+| **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
+| **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
 | [docs/02-参考拆解-仿站小工具V11.1.md](docs/02-参考拆解-仿站小工具V11.1.md) | 参考产品的实物勘验、5 个可吸收设计、4 个必须绕开的坑、结构层逆向笔记 | v1 |
 | [docs/03-交互规范-从仿站小工具学什么.md](docs/03-交互规范-从仿站小工具学什么.md) | 交互基因 7 条、坏交互 5 条、界面状态机、控件细则、错误文案规范 | v1 |
@@ -48,9 +50,9 @@
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 33 单测 + 6 站 E2E 回归 + 移动端验证，命名/404 两个 bug | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 461**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
-| [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77 | v1 |
+| [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
 | [docs/14-D2-令牌提取.md](docs/14-D2-令牌提取.md) | D2 令牌提取：OKLCH 颜色聚类、间距栅格判据、字阶规范化 | v1 |
 | [docs/15-D10-移动端回归集.md](docs/15-D10-移动端回归集.md) | 移动端并入 e2e 回归、双表基线、宽度口径修复 | v1 |
@@ -104,13 +106,15 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 455 个单测（28 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端口径）
+npm test                    # 463 个单测（28 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端口径）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（粘 URL → 采集 → 生成 → 评分 → 下载 zip）http://127.0.0.1:5173
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
+npm run check-docs          # 文档一致性校验（断链/索引/旧值残留/单测数）
+npm run check               # 一条命令跑全部：typecheck + 单测 + 文档校验
 ```
 
 **回归基线（2026-12-01）**
@@ -118,12 +122,15 @@ npm run check-output        # 真实浏览器打开每个产物，查 console �
 | 站点 | 桌面 1440 | 移动端 375 |
 | --- | --- | --- |
 | example | 99.6 | 98.9 |
-| vuejs-doc | 97.4 | 98.4 |
+| vuejs-doc | 98.9 | 98.3 |
 | vuejs-inner | 98.4 | 95.7 |
-| apple | 98.9 | 97.0 |
-| people | 95.9 | 95.9 |
-| element-plus | 98.0 | 98.3 |
-| **平均** | **98.0** | **97.4** |
+| apple | 98.9 | 97.1 |
+| people | 95.9 | 95.8 |
+| element-plus | 98.2 | 98.9 |
+| **平均** | **98.3** | **97.5** |
+
+> 若某站显示 `SKIP`，说明**外部站点当时不可达**（超时/DNS），不是产物问题。
+> 实测 element-plus.org 连续 3 次采集是「超时/超时/13.9s 成功」——这类站点要重跑。
 
 > people 的移动端截图实际宽 1320px（页面 `min-width` 撑开），比对按截图实际宽度进行。
 
@@ -176,6 +183,10 @@ packages/
     src/codegen/templates.ts  五类模板识别 + 可读类名（btn-docsearch 之类）
     src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
+    src/codegen/tokenvars.ts  令牌接入：padding-top:16px → var(--space-4)（R4）
+    src/util/hash.ts          内容哈希（素材文件名、jobId 后缀）
+    src/util/route.ts         从 URL 路径推断产物文件名（/about → about.html）
+    src/index.ts              库入口（供 Web/脚本直接 import，绕过 CLI）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
     src/util/args.ts          命令行参数解析（布尔开关不吞位置参数）
     src/util/url.ts           协议白名单（拒绝 file:// 等非 http(s) 协议）
@@ -185,6 +196,13 @@ packages/
     src/util/cssguard.ts      CSS 值校验：拦截可闭合规则的注入字符
     src/pipeline/index.ts     编排层：采集→直译→比对，参数归一化唯一入口
     src/cli.ts              命令行入口（capture / build / build-mobile / tokens / all）
+  web/                      D10~D12 Web 工作台（无构建步骤，裸 http）
+    src/server.ts           6 条路由 + SSE + 静态服务 + zip 下载
+    src/job-state.ts        S0~S4 状态机（纯函数，转移白名单）
+    src/zip.ts              产物打包（jszip，保留目录结构）
+    public/index.html       5 屏前端（原生 JS，无框架）
+    public/app.js           前端逻辑（SSE 驱动，状态只从后端来）
+    public/style.css        样式
 jobs/                       运行时产物（gitignore）
 fixtures/                   测试站点快照 + 基线分（D9）
 docs/                       规划与落地记录
@@ -228,7 +246,7 @@ element-plus   98.2
 
 ### 质量保障
 
-- **461 个单测**（28 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/模板/状态机
+- **463 个单测**（28 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/模板/状态机
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）

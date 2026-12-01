@@ -45,7 +45,7 @@ interface Row {
   mobileDelta: number | null;
   mobileStatus: "PASS" | "WARN" | "ERROR";
   mobileNote: string;
-  status: "PASS" | "WARN" | "FAIL" | "ERROR";
+  status: "PASS" | "WARN" | "FAIL" | "ERROR" | "SKIP";
   note: string;
 }
 
@@ -159,9 +159,18 @@ for (const site of sites) {
     }
     row.ms = Date.now() - t0;
   } catch (err) {
-    row.note = (err instanceof Error ? err.message : String(err)).slice(0, 160);
+    const msg = err instanceof Error ? err.message : String(err);
+    row.note = msg.slice(0, 160);
     row.ms = Date.now() - t0;
-    row.status = "ERROR";
+    // 区分「外部站点不可达」与「我们的代码有缺陷」——这两件事的处置完全不同：
+    //   - 站点超时/证书错误 → 外部因素，判 SKIP，重跑通常就好，不该让 CI 红
+    //   - 编译/校验/断言错误 → 我们的问题，判 ERROR，必须修
+    //
+    // 实测：element-plus.org 连续 3 次采集是「超时 45s / 超时 45s / 13.9s 成功」，
+    // 站点本身极不稳定。把它判 ERROR 会让「6 站全绿」这个信号失去意义。
+    const isSiteUnreachable = /Timeout \d+ms exceeded|net::ERR_|ECONNREFUSED|ECONNRESET|ENOTFOUND|getaddrinfo|Target crashed/i.test(msg);
+    row.status = isSiteUnreachable ? "SKIP" : "ERROR";
+    if (isSiteUnreachable) row.note = `外部站点不可达，跳过（${msg.split("\n")[0]!.slice(0, 60)}）`;
   }
 
   rows.push(row);
@@ -220,6 +229,7 @@ const summary = {
   warn: rows.filter((r) => r.status === "WARN").length,
   fail: rows.filter((r) => r.status === "FAIL").length,
   error: rows.filter((r) => r.status === "ERROR").length,
+  skip: rows.filter((r) => r.status === "SKIP").length,
   avgScore:
     Math.round(
       (rows.filter((r) => r.score !== null).reduce((a, r) => a + (r.score ?? 0), 0) /
@@ -234,7 +244,7 @@ const summary = {
 };
 
 console.log(
-  `\n汇总：${summary.total} 站 · PASS ${summary.pass} / WARN ${summary.warn} / FAIL ${summary.fail} / ERROR ${summary.error}`,
+  `\n汇总：${summary.total} 站 · PASS ${summary.pass} / WARN ${summary.warn} / FAIL ${summary.fail} / ERROR ${summary.error} / SKIP ${summary.skip}（SKIP=外部站点不可达）`,
 );
 console.log(
   `      桌面平均 ${summary.avgScore} · 移动端平均 ${summary.avgMobileScore}（覆盖 ${summary.mobileTested}/${summary.total} 站）`,

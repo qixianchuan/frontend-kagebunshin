@@ -138,3 +138,26 @@ describe("EXTRACT_SCRIPT · SVG 路径", () => {
     expect(p!.svgStroke).toBeUndefined();
   });
 });
+
+describe("EXTRACT_SCRIPT · SVG 长路径不该被截断（实测 element-plus 2974 字符）", () => {
+  it("长度 2900 的 d 完整保留（旧上限 2000 会切断 → 浏览器报 Unexpected end of attribute）", async () => {
+    // 造一个 2900 字符的合法 d
+    const seg = "M0,0L1,1";
+    const d = seg.repeat(Math.ceil(2900 / seg.length)).slice(0, 2900);
+    const nodes = await extract(
+      `<body><svg width="100" height="100"><path d="${d}"/></svg></body>`,
+    );
+    const p = nodes.find((n) => n.tag === "path");
+    expect(p).toBeDefined();
+    expect((p!.d as string).length).toBe(2900);
+  });
+
+  it("极端超长（10000 字符）截到 8000，但保留明确上限而非静默切断", async () => {
+    const d = "M0,0L1,1".repeat(1100).slice(0, 10000);
+    const nodes = await extract(
+      `<body><svg width="100" height="100"><path d="${d}"/></svg></body>`,
+    );
+    const p = nodes.find((n) => n.tag === "path");
+    expect((p!.d as string).length).toBe(8000);
+  });
+});
