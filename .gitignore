@@ -37,3 +37,6 @@ Thumbs.db
 
 # 采集产物
 jobs/
+
+# 回归跑批结果（可重现，不入库）
+fixtures/results/

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "回归集：覆盖不同渲染难点的站点。baseline 为 D4 布局推断后的实测值（flex 模式，2026-11-30）。",
+  "note": "回归集：覆盖不同渲染难点的站点。baseline 为 D4 布局推断后的实测值（flex 模式，桌面 1440）；mobileBaseline 为 out-mobile 产物在 375 视口（people 被 min-width 撑到 1320）的实测值，2026-12-01。",
   "sites": [
     {
       "id": "example",
@@ -8,7 +8,8 @@
       "type": "静态极简",
       "expect": "index.html",
       "baseline": 99.6,
-      "tolerance": 5
+      "tolerance": 5,
+      "mobileBaseline": 98.9
     },
     {
       "id": "vuejs-doc",
@@ -16,7 +17,8 @@
       "type": "文档站（Vue，Tailwind 类）",
       "expect": "index.html",
       "baseline": 97.4,
-      "tolerance": 5
+      "tolerance": 5,
+      "mobileBaseline": 98.4
     },
     {
       "id": "vuejs-inner",
@@ -24,7 +26,8 @@
       "type": "文档内页（路由命名）",
       "expect": "quick-start.html",
       "baseline": 98.4,
-      "tolerance": 5
+      "tolerance": 5,
+      "mobileBaseline": 95.7
     },
     {
       "id": "apple",
@@ -32,7 +35,8 @@
       "type": "营销站（重图/渐变）",
       "expect": "index.html",
       "baseline": 98.9,
-      "tolerance": 5
+      "tolerance": 5,
+      "mobileBaseline": 97.0
     },
     {
       "id": "people",
@@ -40,7 +44,8 @@
       "type": "门户（9318px 长页）",
       "expect": "index.html",
       "baseline": 95.9,
-      "tolerance": 5
+      "tolerance": 5,
+      "mobileBaseline": 95.9
     },
     {
       "id": "element-plus",
@@ -48,7 +53,8 @@
       "type": "SPA 文档",
       "expect": "zh-CN/index.html",
       "baseline": 98.0,
-      "tolerance": 5
+      "tolerance": 5,
+      "mobileBaseline": 98.3
     }
   ]
 }

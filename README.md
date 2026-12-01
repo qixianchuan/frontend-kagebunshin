@@ -28,6 +28,7 @@
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77 | v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
 | [docs/14-D2-令牌提取.md](docs/14-D2-令牌提取.md) | D2 令牌提取：OKLCH 颜色聚类、间距栅格判据、字阶规范化 | v1 |
+| [docs/15-D10-移动端回归集.md](docs/15-D10-移动端回归集.md) | 移动端并入 e2e 回归、双表基线、宽度口径修复 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -63,15 +64,26 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 188 个单测（路由/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/引用校验/参数解析）
-npm run e2e                 # 6 站全链路回归，出对照表（基线 ±5 容差）
+npm test                    # 188 个单测（路由/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/引用校验/参数解析/移动端口径）
+npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
-node scripts/verify-mobile.mjs   # 375 视口产物比对
 ```
 
-**回归基线（2026-11-30，D4 后）**：example 99.6 / vuejs 97.4 / vuejs 内页 98.4 / apple 98.9 / people 95.9 / element-plus 98.0，平均 **98.0**。
+**回归基线（2026-12-01）**
+
+| 站点 | 桌面 1440 | 移动端 375 |
+| --- | --- | --- |
+| example | 99.6 | 98.9 |
+| vuejs-doc | 97.4 | 98.4 |
+| vuejs-inner | 98.4 | 95.7 |
+| apple | 98.9 | 97.0 |
+| people | 95.9 | 95.9 |
+| element-plus | 98.0 | 98.3 |
+| **平均** | **98.0** | **97.4** |
+
+> people 的移动端截图实际宽 1320px（页面 `min-width` 撑开），比对按截图实际宽度进行。
 
 > 基线是**当前代码**的实测值，不是历史最好分。改代码后若某站回落，先跑 `npm run e2e -- <站>` 单独复跑确认是退化还是外部站点波动，再动基线。
 

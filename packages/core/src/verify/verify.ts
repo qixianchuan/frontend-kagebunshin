@@ -106,7 +106,11 @@ export async function verifyJob(
   const renderPath = path.join(outDir, "render.png");
   const diffPath = path.join(outDir, "diff.png");
 
-  const width = raw.meta.viewport.width;
+  // 渲染宽度必须以**原站截图的实际宽度**为准，不能直接用 meta.viewport.width。
+  // 有站点会强制 min-width 把 375 视口撑到 1320px（people.com.cn 就是这样），
+  // 这时按 375 渲染再跟 1320 宽的图比，等于拿两个不同布局页面互相对账，分数没意义。
+  const originalPng = PNG.sync.read(await readFile(originalPath));
+  const width = originalPng.width;
 
   // 与采集侧同一套回退顺序：优先本机 chrome / msedge，最后才试 Playwright 自带内核。
   // 之前只传 channel 时，CLI 不带 --channel 就直接去启动自带内核，
@@ -134,7 +138,7 @@ export async function verifyJob(
     await browser.close().catch(() => {});
   }
 
-  const original = PNG.sync.read(await readFile(originalPath));
+  const original = originalPng;
   const rendered = PNG.sync.read(await readFile(renderPath));
 
   const w = Math.min(original.width, rendered.width);
