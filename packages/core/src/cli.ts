@@ -2,6 +2,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { capture } from "./capture/capture";
+import { archive } from "./capture/archive";
 import { transpile, type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture, type CaptureResult } from "./ir/schema";
@@ -214,6 +215,7 @@ kage — 前端影分身之术 CLI
 
 用法：
   kage capture <url> [选项]     采集页面 → jobs/<id>/capture.json + 截图 + 素材
+  kage archive <url> [选项]     扒源码：渲染后 outerHTML + 全部资源原样存档（引用路径重写为本地）
   kage build [jobs/<id>|latest] 直译成 out/index.html（默认 flex 布局）
   kage build-mobile [jobs/<id>|latest]  移动端直译成 out-mobile/
   kage tokens [jobs/<id>|latest]   提取设计令牌 → design-system.json
@@ -295,6 +297,31 @@ async function main(): Promise<void> {
     const out = await runCapture(captureRequestFromFlags(url, flags));
     await summarizeCapture(out.dir);
     printAlerts(out.alerts);
+    return;
+  }
+
+  if (cmd === "archive") {
+    // 扒源码：把渲染后的 outerHTML + 全部资源原样存下来，引用路径重写为本地。
+    // 与 capture（几何反推重建）是两条互补路线，见 docs/26。
+    const url = requireUrl(rest[0], "kage archive <url>");
+    const out = await archive({
+      url,
+      ...(flags.out === undefined ? {} : { outRoot: flags.out }),
+      ...(flags.channel === undefined ? {} : { channel: flags.channel }),
+      ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
+      onProgress: (msg) => console.log(`  · ${msg}`),
+    });
+    console.log(`\n✔ 源稿归档 → ${out.htmlPath}`);
+    console.log(`  标题 ${out.meta.title}   HTTP ${out.meta.httpStatus ?? "-"}   HTML ${(out.meta.htmlBytes / 1024).toFixed(0)}KB`);
+    const okA = out.assets.filter((a) => a.status === "ok").length;
+    const failA = out.assets.filter((a) => a.status === "fail").length;
+    console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);
+    console.log(`  引用重写 本地化 ${out.rewrite.htmlRewritten} 处 / 保留远程 ${out.rewrite.htmlKeptRemote} 处 / CSS 文件 ${out.rewrite.cssFilesRewritten}`);
+    console.log(`  打开方式：双击 ${path.basename(out.htmlPath)}（无需服务器）`);
+    if (out.warnings.length) {
+      console.log(`\n⚠ 提示 ${out.warnings.length} 条：`);
+      for (const w of out.warnings.slice(0, 5)) console.log(`  · ${w}`);
+    }
     return;
   }
 
