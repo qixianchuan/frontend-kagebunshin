@@ -67,10 +67,40 @@ export interface LayoutStats {
   rejected: Record<string, number>;
 }
 
+/**
+ * flow 容器计划（docs/23 §3.3 方案 D）。
+ *
+ * 与 FlexPlan 的区别：flex 是「把兄弟节点收拢成一行/列」；
+ * flow 是「把这个容器内部交还给浏览器文档流」——容器自身仍是绝对定位的盒子，
+ * 但里面的文字与行内子元素按原 DOM 顺序内联输出，断行由浏览器算。
+ */
+export interface FlowPlan {
+  parentIdx: number;
+  /** 该容器里 k:'t' 文本段的字数合计（用于 stats 与净增核算） */
+  chars: number;
+}
+
+export interface FlowReject {
+  parentIdx: number;
+  reason: string;
+  detail: string;
+}
+
+export interface FlowStats {
+  flowContainers: number;
+  flowRuns: number;
+  flowChars: number;
+  rejected: Record<string, number>;
+}
+
 export interface LayoutPlan {
   flex: Map<number, FlexPlan>;
   rejects: FlexReject[];
   stats: LayoutStats;
+  /** flow 容器计划（R20 T2）。默认空 Map，未启用时不影响既有行为 */
+  flow: Map<number, FlowPlan>;
+  flowRejects: FlowReject[];
+  flowStats: FlowStats;
 }
 
 export interface LayoutOptions {
@@ -433,6 +463,37 @@ export function planLayout(
     netDeclDelta += cost - plan.savedDecls;
   }
 
+  // ---- flow 计划（R20 T2）----
+  // 互斥规则（docs/23 §3.5 T2）：
+  //  - 已被 flex 选中的容器不再做 flow（避免两套排版模型打架）
+  //  - flow 容器的子节点不进 flex items 判定（flow 是叶子形态，内部交给浏览器）
+  const flow = new Map<number, FlowPlan>();
+  const flowRejects: FlowReject[] = [];
+  for (let idx = 0; idx < nodes.length; idx++) {
+    if (!kept.has(idx)) continue;
+    const node = nodes[idx] as KageNode;
+    if (!node.flow) continue; // 采集端没标 flow 的，不猜
+    if (flex.has(idx)) {
+      flowRejects.push({ parentIdx: idx, reason: "flex-wins", detail: "该容器已被 flex 收拢" });
+      continue;
+    }
+    // 采集端已判定过白名单（display/overflow/子孙 inline 等），这里只做互斥与核算。
+    // 判定逻辑的权威在采集端（同一套规则的字符串版），生成端不重复判定——
+    // 若重复实现两份判定，必然漂移（docs/23 §3.5 T2 明说）。
+    const tRuns = node.flow.runs.filter((r) => r.k === "t");
+    const chars = tRuns.reduce((a, r) => a + (r.k === "t" ? r.s.length : 0), 0);
+    flow.set(idx, { parentIdx: idx, chars });
+  }
+  const flowRejectedCount: Record<string, number> = {};
+  for (const r of flowRejects) flowRejectedCount[r.reason] = (flowRejectedCount[r.reason] ?? 0) + 1;
+  let flowRuns = 0;
+  let flowChars = 0;
+  for (const plan of flow.values()) {
+    const node = nodes[plan.parentIdx] as KageNode;
+    flowRuns += node.flow?.runs.length ?? 0;
+    flowChars += plan.chars;
+  }
+
   return {
     flex,
     rejects,
@@ -443,6 +504,14 @@ export function planLayout(
       netDeclDelta,
       lossyContainers,
       rejected,
+    },
+    flow,
+    flowRejects,
+    flowStats: {
+      flowContainers: flow.size,
+      flowRuns,
+      flowChars,
+      rejected: flowRejectedCount,
     },
   };
 }

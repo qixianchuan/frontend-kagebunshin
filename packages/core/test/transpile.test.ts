@@ -992,3 +992,111 @@ describe("transpile · SVG path 的 fill/stroke 还原", () => {
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · flow 流式渲染（R20 T3）", () => {
+  /** 造一个仅含 flow 容器的迷你快照 */
+  const mkFlowJob = async (): Promise<string> => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-flow-"));
+    const fixture = makeFixture();
+    fixture.nodes = [
+      {
+        id: "n0",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 800, 200],
+        style: { "background-color": "rgb(255,255,255)" },
+      },
+      {
+        id: "n1",
+        parent: 0,
+        depth: 1,
+        tag: "p",
+        rect: [10, 10, 600, 40],
+        style: { "font-size": "16px", "line-height": "24px", color: "rgb(0,0,0)" },
+        flow: {
+          runs: [
+            { k: "t", s: "前面的文字 " },
+            { k: "n", id: "n2" },
+            { k: "t", s: " 后面的文字" },
+          ],
+          lines: [[[10, 10, 300, 24]], [[10, 34, 200, 24]]],
+        },
+      },
+      {
+        id: "n2",
+        parent: 1,
+        depth: 2,
+        tag: "code",
+        rect: [310, 10, 60, 24],
+        style: { "font-family": "monospace", color: "rgb(200,0,0)", width: "60px", height: "24px" },
+        text: "代码",
+      },
+    ] as never;
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    return job;
+  };
+
+  it("flow 关：不产出 data-flow，且文字不内联（保守基线）", async () => {
+    const job = await mkFlowJob();
+    const r = await transpile(job, { outDir: "off", flow: false });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).not.toContain("data-flow=");
+    expect(r.flow.enabled).toBe(false);
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("flow 开：容器带 data-flow，文字与行内元素内联输出", async () => {
+    const job = await mkFlowJob();
+    const r = await transpile(job, { outDir: "on", flow: true });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain('data-flow="n1"');
+    // 文字与 <code> 在同一容器内联
+    expect(html).toMatch(/前面的文字[\s\S]*<code[\s\S]*代码[\s\S]*<\/code>[\s\S]*后面的文字/);
+    expect(r.flow.flowContainers).toBe(1);
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("flow 容器不发 height（高度由内容流决定，写死会裁掉换行）", async () => {
+    const job = await mkFlowJob();
+    const r = await transpile(job, { outDir: "on", flow: true });
+    const css = await readFile(r.cssPath!, "utf8");
+    // 找 data-flow 容器的类名，它的规则里不应有 height
+    const html = await readFile(r.htmlPath, "utf8");
+    const m = html.match(/class="([^"]+)"[^>]*data-flow="n1"|data-flow="n1"[^>]*class="([^"]+)"/);
+    const cls = m ? (m[1] ?? m[2]) : null;
+    expect(cls).toBeTruthy();
+    const rule = css.match(new RegExp(`\\.${cls}\\{[^}]*\\}`));
+    expect(rule).toBeTruthy();
+    expect(rule![0]).not.toMatch(/(^|[;{])height:/);
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("行内子元素不带 position/left/top/width（由文字流决定位置）", async () => {
+    const job = await mkFlowJob();
+    const r = await transpile(job, { outDir: "on", flow: true });
+    const css = await readFile(r.cssPath!, "utf8");
+    const html = await readFile(r.htmlPath, "utf8");
+    // 找 <code 的类名
+    const m = html.match(/<code class="([^"]+)"/);
+    expect(m).toBeTruthy();
+    const rule = css.match(new RegExp(`\\.${m![1]}\\{[^}]*\\}`));
+    expect(rule).toBeTruthy();
+    // 断言四条：行内元素不能带定位与尺寸（否则会被从流里拉出来变成绝对定位）
+    expect(rule![0]).not.toMatch(/(^|[;{])position:/);
+    expect(rule![0]).not.toMatch(/(^|[;{])left:/);
+    expect(rule![0]).not.toMatch(/(^|[;{])width:/);
+    expect(rule![0]).not.toMatch(/(^|[;{])height:/);
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("flow 行内子元素不被重复渲染（关键：否则文字出现两遍）", async () => {
+    const job = await mkFlowJob();
+    const r = await transpile(job, { outDir: "on", flow: true });
+    const html = await readFile(r.htmlPath, "utf8");
+    // 「代码」二字应只在 flow 容器内出现一次，不应有第二个独立的 code 块
+    const codeCount = (html.match(/<code/g) || []).length;
+    expect(codeCount).toBe(1);
+    await rm(job, { recursive: true, force: true });
+  });
+});

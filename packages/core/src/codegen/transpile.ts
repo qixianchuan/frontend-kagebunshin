@@ -9,7 +9,7 @@ import { buildTokenVars, pruneUnusedVars, replaceDecl, renderRootVars, type Toke
 import { extractDesignSystem } from "../distill/tokens";
 import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
-import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan } from "./layout";
+import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan, type FlowStats } from "./layout";
 import { prunePaintless } from "./prune";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
@@ -129,6 +129,14 @@ export interface TranspileOptions {
    */
   tokens?: boolean;
   /**
+   * 是否启用 flow 流式渲染（混排文字方案 D，docs/23 §3.3）。
+   *
+   * 默认 **false** —— 沿用 tokens 的上线纪律：先 A/B + e2e 双验证，再翻默认值。
+   * 开启后：被采集端标为 flow 的容器，其内部文字与行内子元素回归文档流排布，
+   * 断行交给浏览器（而非用固定矩形硬拼）。
+   */
+  flow?: boolean;
+  /**
    * 替换哪些域。默认只换间距——这是 R4 第一阶段的范围。
    *
    * 字号/圆角/阴影暂默认不换的理由：
@@ -158,6 +166,8 @@ export interface TranspileResult {
   alerts: readonly Alert[];
   /** 令牌接入统计（tokens=false 时全为 0） */
   tokens: { enabled: boolean; replaced: number; vars: number; byDomain: Record<string, number> };
+  /** flow 统计（flow=false 时全为 0） */
+  flow: { enabled: boolean } & FlowStats;
 }
 
 /**
@@ -609,6 +619,11 @@ export async function transpile(
   // D6：模板识别（需要 kept 的兄弟关系）。只影响类名与注释，不影响样式与几何。
   templateMap = classifyAll(kept);
 
+  // flow 行内子元素引用是 node.id（如 "n515"），渲染时需要反查回数组下标
+  const nodeIndexById = new Map<string, number>();
+  for (let ni = 0; ni < raw.nodes.length; ni++) nodeIndexById.set((raw.nodes[ni] as KageNode).id, ni);
+
+
   /**
    * 生成可读类名：`<模板>-<原站短名>`，重名时加序号。
    * 例：`btn-docsearch`、`card-vt-menu`、`navbar-vpnav-nav-bar`、`list-menu-item`。
@@ -642,8 +657,27 @@ export async function transpile(
             lossyContainers: 0,
             rejected: {},
           },
+          // absolute 模式（renderFlat）不做 flow：F5 承诺与 D3 逐字节一致
+          flow: new Map(),
+          flowRejects: [],
+          flowStats: { flowContainers: 0, flowRuns: 0, flowChars: 0, rejected: {} },
         }
       : planLayout(raw.nodes, keptSet);
+
+  // 被 flow 容器内联引用的子节点：由 renderFlowNode 内联输出，
+  // **绝不能**再被顶层循环或父级递归单独渲染一遍（否则文字/元素重复出现）。
+  const flowInlineChildIdx = new Set<number>();
+  if (options.flow) {
+    for (const [, plan] of layoutPlan.flow) {
+      const pnode = raw.nodes[plan.parentIdx] as KageNode;
+      for (const run of pnode.flow?.runs ?? []) {
+        if (run.k === "n") {
+          const ci = nodeIndexById.get(run.id);
+          if (ci !== undefined) flowInlineChildIdx.add(ci);
+        }
+      }
+    }
+  }
 
   // 完整树的直子索引。注意木格式是「原始下标」，不做重映射：
   // 剪掉的父节点不会把它保留的子节点提升上来 —— 那些子节点按 nested 判定
@@ -705,9 +739,116 @@ export async function transpile(
    *               否则嵌套一层就偏一次父的偏移量。
    * @param inFlow 该节点是否作为 flex item 进流（位置由父容器决定，不写 left/top）
    */
+  /**
+   * 行内元素样式（flow 容器内部的行内子元素用）。
+   *
+   * 与 emitStyle 的区别：这里是**行内流**里的元素，不能有 position/left/top/width/height
+   * ——它的位置与宽度由浏览器按文字流算，硬写死会把流排版again变成绝对定位（等于白做）。
+   * 只发「影响文字外观」的声明（字体/颜色/背景/边框/圆角等）。
+   */
+  const emitInlineStyle = (node: KageNode, cls: string): void => {
+    const declsForInline: string[] = [];
+    // 复用 declsOf 但关掉一切布局相关的派生：不补 overflow、不丢 margin（行内 margin 有意义）、
+    // 丢掉 position/top/left/width/height/display（这些由流决定）
+    const rawDecls = declsOf(node, {
+      injectOverflow: false,
+      dropMargin: false,
+      dropFlowProps: false,
+      dropContainerFlowProps: false,
+    });
+    for (const d of rawDecls) {
+      const prop = d.slice(0, d.indexOf(":"));
+      // 行内元素：位置/尺寸/定位一律不发（由文字流决定）
+      if (["position", "top", "right", "bottom", "left", "width", "height", "display", "float"].includes(prop)) continue;
+      declsForInline.push(d);
+    }
+    // 语义标签默认样式归零（如 <a> 的 underline、<code> 的等宽底色）
+    const reset = resetDeclsFor(node);
+    if (reset.length > 0) declsForInline.unshift(...reset);
+    rules.push(`.${cls}{${declsForInline.join(";")}}`);
+  };
+
+  /**
+   * 渲染 flow 容器（混排文字的方案 D 落地）。
+   *
+   * 结构：
+   *   <div class="..." data-flow="nX" style="position:absolute;left;top;width">
+   *     文本段1<a class="...">行内子元素</a>文本段2...
+   *   </div>
+   *
+   * 关键点（每条都对应 docs/23 §3.2 的一条代码事实）：
+   * - **height 不发**（F3）：高度由内容流决定，写死会裁掉换行后的行
+   * - **width 发**（F3）：宽度是断行的依据，必须精确
+   * - typography 全发（F2）：字号/行高/字重/字距/对齐/white-space 决定断行
+   * - runs 里 k:'n' 的行内子元素**不进 DOM 子树**（它们是行内输出，不是嵌套）
+   */
+  const renderFlowNode = (i: number, origin: readonly [number, number], inFlow: boolean): string => {
+    const node = raw.nodes[i] as KageNode;
+    const flow = node.flow!;
+    const [x, y, w, h] = node.rect;
+    void h;
+
+    // 容器的样式：绝对定位 + 宽度 + typography。**不发 height**。
+    const containerDecls = declsOf(node, {
+      injectOverflow: false, // flow 容器不能 overflow:hidden（会裁掉重排溢出，F3）
+      dropMargin: true,      // margin 已在 rect 里（同 renderNode 的理由）
+      dropFlowProps: inFlow,
+      dropContainerFlowProps: false,
+    });
+    // 删掉 height（declsOf 不直接给 height，但原站 style 里可能有，保险起见过滤）
+    const filtered = containerDecls.filter((d) => !d.startsWith("height:") && !d.startsWith("overflow"));
+    const reset = resetDeclsFor(node);
+    if (reset.length > 0) filtered.unshift(...reset);
+
+    const cls = makeClassName(node);
+    const tpl = templateMap.get(node.id);
+    const comment = tpl && tpl.kind !== "box" ? `/* ${node.tag} · ${tpl.kind} · flow · ${tpl.reason} */\n` : "";
+    const baseStyle: string[] = [];
+    if (inFlow) {
+      baseStyle.push("position:relative", `width:${w}px`);
+    } else {
+      baseStyle.push("position:absolute", `left:${Math.round((x - origin[0]) * 10) / 10}px`, `top:${Math.round((y - origin[1]) * 10) / 10}px`, `width:${w}px`);
+    }
+    // 换行交给浏览器：white-space 用 normal（除非原站明确 nowrap）
+    const ws = node.style["white-space"];
+    if (!ws || ws === "normal") baseStyle.push("white-space:normal");
+    baseStyle.push(...filtered);
+    rules.push(`${comment}.${cls}{${baseStyle.join(";")}}`);
+
+    // 渲染 runs：文本段原样输出，行内子元素渲染为无定位的行内元素
+    const innerParts: string[] = [];
+    for (const run of flow.runs) {
+      if (run.k === "t") {
+        innerParts.push(esc(run.s));
+      } else {
+        // 行内子元素：它在 nodes 里的下标由 id 反查
+        const childIdx = nodeIndexById.get(run.id);
+        if (childIdx === undefined) continue; // 引用悬空（已被剪），跳过不渲染
+        const child = raw.nodes[childIdx] as KageNode;
+        const childCls = makeClassName(child);
+        emitInlineStyle(child, childCls);
+        const childTag = renderTagOf(child);
+        const childExtra = renderExtraAttrs(child);
+        const childMeta = (child.cls ? ` data-cls="${esc(child.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(child.tag)}"`;
+        innerParts.push(`<${childTag} class="${childCls}"${childMeta}${childExtra}>${esc(child.text ?? "")}</${childTag}>`);
+      }
+    }
+    const meta = (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"` + ` data-flow="${esc(node.id)}"`;
+    const tag = renderTagOf(node);
+    return `<${tag}${meta} class="${cls}">${innerParts.join("")}</${tag}>`;
+  };
+
   const renderNode = (i: number, origin: readonly [number, number], inFlow: boolean): string => {
     const node = raw.nodes[i] as KageNode;
     const plan = layoutPlan.flex.get(i);
+
+    // ---- flow 分支（R20 T3，docs/23 §3.5）----
+    // 只在 flex 模式 + options.flow 开启 + 该节点被 planFlow 选中时走。
+    // 容器自身仍是绝对定位的盒子（几何精确），但内部回归文档流，断行交给浏览器。
+    if (options.flow && layoutPlan.flow.has(i) && node.flow) {
+      return renderFlowNode(i, origin, inFlow);
+    }
+
     const kids = keptKidsOf(i);
     // hasInner 判的是「产物里这个节点 DOM 内还有没有东西」，所以必须数**会被嵌套**的
     // 子项，而不是 kept 子项：未收拢的子项都成了 #kage-root 的兄弟，不在本节点内部，
@@ -836,6 +977,7 @@ export async function transpile(
     // 只有会被嵌套的节点（父是转换容器且它是 items，或祖先已经嵌套）才放进 DOM 子树。
     // 其余节点稍后由顶层循环作为 #kage-root 的兄弟输出（= D3 基线形态）。
     if (!isNested(k)) continue;
+    if (flowInlineChildIdx.has(k)) continue; // 已由 flow 容器内联渲染，跳过
     children.push(renderNode(k, innerOrigin, plan ? plan.items.includes(k) : false));
   }
   // 伪元素：没有独立 rect，恒作绝对定位子节点挂在父节点内部；
@@ -927,6 +1069,7 @@ export async function transpile(
     // 它的 items 已经在它的 DOM 子树里，不会在这里重复出现。
     for (const i of keptIndex) {
       if (isNested(i)) continue;
+      if (flowInlineChildIdx.has(i)) continue; // 已由 flow 容器内联渲染，跳过
       body.push(renderNode(i, [0, 0], false));
     }
   }
@@ -1027,6 +1170,10 @@ ${body.join("\n")}
       replaced: tokenVars?.stats.replaced ?? 0,
       vars: rootVars ? usedVars.size : 0,
       byDomain: tokenVars?.stats.byDomain ?? {},
+    },
+    flow: {
+      enabled: !!options.flow,
+      ...layoutPlan.flowStats,
     },
   };
 }

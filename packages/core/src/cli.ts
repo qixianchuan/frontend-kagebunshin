@@ -52,6 +52,14 @@ function parseTokens(value: string | undefined): boolean {
   throw new Error(`--tokens 只接受 true 或 false，收到：${value}`);
 }
 
+/** `--flow` 同样是布尔开关，语义与 --tokens 一致（默认关，先 A/B 验证再翻默认） */
+function parseFlow(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (value === "true" || value === "") return true;
+  if (value === "false") return false;
+  throw new Error(`--flow 只接受 true 或 false，收到：${value}`);
+}
+
 /**
  * 把 CLI flags 归一化成构建请求。
  *
@@ -66,6 +74,7 @@ function buildRequestFromFlags(flags: Record<string, string | undefined>): Omit<
     ...(flags.name === undefined ? {} : { fileName: flags.name }),
     layout: parseLayout(flags.layout),
     tokens: parseTokens(flags.tokens),
+    flow: parseFlow(flags.flow),
   };
 }
 

@@ -38,6 +38,8 @@ export interface BuildRequest {
   layout?: "flex" | "absolute";
   /** 是否令牌化，默认 false */
   tokens?: boolean;
+  /** 是否启用 flow 流式渲染（混排文字方案 D），默认 false */
+  flow?: boolean;
   /** 读哪个快照，默认 capture.json */
   snapshot?: string;
   /** 产物目录后缀 */
@@ -71,6 +73,7 @@ export function toTranspileOptions(req: BuildRequest): TranspileOptions {
     ...(req.outSuffix === undefined ? {} : { outSuffix: req.outSuffix }),
     layout: req.layout ?? "flex",
     tokens: req.tokens ?? false,
+    flow: req.flow ?? false,
   };
 }
 

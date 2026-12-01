@@ -37,6 +37,7 @@ describe("toTranspileOptions", () => {
       fileName: "a.html",
       layout: "absolute",
       tokens: true,
+      flow: true,
       snapshot: "capture-mobile.json",
       outSuffix: "-mobile",
     });
@@ -46,6 +47,7 @@ describe("toTranspileOptions", () => {
       fileName: "a.html",
       layout: "absolute",
       tokens: true,
+      flow: true,
       snapshot: "capture-mobile.json",
       outSuffix: "-mobile",
     });
