@@ -201,6 +201,11 @@ export function computeFidelity(
   tooMuch("文字", target.textChars, source.textChars);
   tooMuch("SVG", target.tags.svg, source.tags.svg);
   tooMuch("图片", target.tags.img, source.tags.img);
+  tooMuch(
+    "交互",
+    target.tags.a + target.tags.button + target.tags.input,
+    source.tags.a + source.tags.button + source.tags.input,
+  );
 
   return {
     text,

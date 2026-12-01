@@ -187,3 +187,13 @@ describe("computeFidelity · 产物显著多于原站时报警（测量失真）
     expect(f.suspicious.join(" ")).not.toContain("SVG");
   });
 });
+
+describe("computeFidelity · 交互也纳入可疑检测", () => {
+  it("产物交互元素显著多于原站时报警（实测 vuejs-inner 209 vs 125）", () => {
+    const f = computeFidelity(
+      stats({ tags: { img: 0, svg: 0, path: 0, a: 115, button: 10, input: 0, iframe: 0 } }),
+      stats({ tags: { img: 0, svg: 0, path: 0, a: 189, button: 20, input: 0, iframe: 0 } }),
+    );
+    expect(f.suspicious.join(" ")).toContain("交互");
+  });
+});

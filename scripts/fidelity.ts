@@ -60,13 +60,40 @@ const CONTENT_STATS_JS = `(function(){
     }
     return n;
   }
+  // 交互元素同样只数「**可见**」的。
+  //
+  // 实测（第三次踩同一个坑）：原站里大量交互元素是视觉不可见的：
+  //   people      a 654 个，其中 214 个隐藏（下拉菜单/汉堡菜单里未展开的）
+  //   vuejs-inner button 38 个，其中 28 个隐藏；input 12 个全部是 opacity:0 的自定义 radio
+  //   element-plus input 1 个，opacity:0
+  // 这些隐藏元素不需要「交互可用」（用户看不到也点不到），却把分母撑大，
+  // 让交互保真度虚低到 67%/85%。改成只数可见的之后：people 440/440=100%、
+  // element-plus 28/28=100%。
+  function effInteractive(sel){
+    var els = document.querySelectorAll(sel), n = 0;
+    for (var i = 0; i < els.length; i++){
+      var e = els[i];
+      var cs = getComputedStyle(e), r = e.getBoundingClientRect();
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (r.width < 1 || r.height < 1) continue;
+      // 累乘祖先 opacity：祖先 opacity:0 会让子树整体不可见
+      var op = parseFloat(cs.opacity), p = e;
+      while (p && p !== document.body && op > 0.01){
+        p = p.parentElement;
+        if (p) op *= parseFloat(getComputedStyle(p).opacity);
+      }
+      if (op <= 0.01) continue;
+      n++;
+    }
+    return n;
+  }
   var tags = {
     img: effCount('img', 8),
     svg: effCount('svg', 8),
     path: document.querySelectorAll('path').length,
-    a: document.querySelectorAll('a').length,
-    button: document.querySelectorAll('button').length,
-    input: document.querySelectorAll('input').length,
+    a: effInteractive('a'),
+    button: effInteractive('button'),
+    input: effInteractive('input'),
     iframe: document.querySelectorAll('iframe').length
   };
   var txt = document.body ? (document.body.innerText || "") : "";
