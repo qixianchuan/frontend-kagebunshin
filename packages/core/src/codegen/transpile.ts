@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 import { realBorder } from "../util/border";
+import { classifyAll, readableName, TEMPLATE_CLASS_PREFIX, type TemplateMatch } from "./templates";
 import { isSafeCssDecl } from "../util/cssguard";
 import { buildTokenVars, pruneUnusedVars, replaceDecl, renderRootVars, type TokenVars } from "./tokenvars";
 import { extractDesignSystem } from "../distill/tokens";
@@ -251,6 +252,8 @@ export async function transpile(
   let localRefs = 0;
   let remoteRefs = 0;
   let classSeq = 0;
+
+  // D6 的 templateMap / makeClassName 定义在剪枝之后（需要 kept），见下方。
   const rules: string[] = [];
 
   /**
@@ -519,11 +522,17 @@ export async function transpile(
     return "";
   };
 
+  // D6：模板识别与可读类名。声明放前面（emitStyle 要用），
+  // 实际内容在剪枝之后填充（classifyAll 需要 kept）。
+  let templateMap: Map<string, TemplateMatch> = new Map();
+
   const emitStyle = (
     parts: { mode: "absolute"; left: number; top: number } | { mode: "inFlow" },
     size: { w: number; h: number },
     decls: string[],
     tail: string[] = [],
+    /** D6：该节点的可读类名与模板信息。不传则回落到 k1..kN（兼容既有调用） */
+    naming?: { cls: string; node: KageNode },
   ): string => {
     /**
      * 合并声明并对同名属性去重：**后者（派生值）胜出**，但保留在前者的位置。
@@ -568,9 +577,17 @@ export async function transpile(
             ...tail,
           ]);
     if (cssMode === "inline") return ` style="${esc(base.join(";"))}"`;
-    const cls = `k${++classSeq}`;
-    rules.push(`.${cls}{${base.join(";")}}`);
-    return ` class="${cls}"`;
+    if (!naming) {
+      // 没传命名信息 → 保持旧行为（k1..kN），供不关心可读性的调用方使用
+      const k = `k${++classSeq}`;
+      rules.push(`.${k}{${base.join(";")}}`);
+      return ` class="${k}"`;
+    }
+    const tpl = templateMap.get(naming.node.id);
+    // 规则前加一行注释，说明这个类是什么、为什么这么判 —— 这才是「可读可改」
+    const comment = tpl && tpl.kind !== "box" ? `/* ${naming.node.tag} · ${tpl.kind} · ${tpl.reason} */\n` : "";
+    rules.push(`${comment}.${naming.cls}{${base.join(";")}}`);
+    return ` class="${naming.cls}"`;
   };
 
   const body: string[] = [];
@@ -586,6 +603,27 @@ export async function transpile(
     // 结构容器存活，靠默认值兜着太脆（改一次默认值就静默毁掉整个推断）。
     : prunePaintless(raw.nodes, { keepContainers: true });
   const keptSet = new Set(keptIndex);
+
+  // D6：模板识别（需要 kept 的兄弟关系）。只影响类名与注释，不影响样式与几何。
+  templateMap = classifyAll(kept);
+
+  /**
+   * 生成可读类名：`<模板>-<原站短名>`，重名时加序号。
+   * 例：`btn-docsearch`、`card-vt-menu`、`navbar-vpnav-nav-bar`、`list-menu-item`。
+   * 原站类名取不到时退化为纯模板名 + 序号（如 `box`、`box-2`）。
+   */
+  const usedClassNames = new Set<string>();
+  const makeClassName = (node: KageNode): string => {
+    const tpl = templateMap.get(node.id);
+    const prefix = tpl ? TEMPLATE_CLASS_PREFIX[tpl.kind] : "box";
+    const short = readableName(node.cls);
+    const base = short ? `${prefix}-${short}` : prefix;
+    let name = base;
+    let i = 1;
+    while (usedClassNames.has(name)) name = `${base}-${++i}`;
+    usedClassNames.add(name);
+    return name;
+  };
 
   // P2 推断：必须跑在**完整树**上。交叉轴齐平要看得见全部直子项，
   // 用 keptSet 过滤「是否会渲染」——被剪掉的子项不进 items，否则流里会留空洞。
@@ -772,6 +810,7 @@ export async function transpile(
 
   // 样式必须在递归之前发：class 编号 k1..kN 的顺序决定 rules 里的输出顺序，
   // 先发子节点会让编号与文档顺序错位，file 模式产物随之变动（曾踩到）。
+  const naming = { cls: makeClassName(node), node };
   const style = inFlow
     ? emitStyle({ mode: "inFlow" }, { w, h }, decls, [
         // flex item 的基线形态：尺寸显式、不许收缩、不放大。
@@ -781,12 +820,13 @@ export async function transpile(
         "min-width:0",
         "min-height:0",
         ...containerDecls,
-      ])
+      ], naming)
     : emitStyle(
         { mode: "absolute", left: x - origin[0], top: y - origin[1] },
         { w, h },
         decls,
         containerDecls,
+        naming,
       );
 
   const children: string[] = [];
@@ -849,6 +889,8 @@ export async function transpile(
           { mode: "absolute", left: node.rect[0], top: node.rect[1] },
           { w: node.rect[2], h: node.rect[3] },
           flatDecls,
+          [],
+          { cls: makeClassName(node), node },
         );
         const tag = renderTagOf(node);
         const extra = renderExtraAttrs(node);
