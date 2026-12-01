@@ -32,7 +32,7 @@
 | [docs/16-CodeReview与分期整改.md](docs/16-CodeReview与分期整改.md) | Code Review 体检 + R1~R4 分期整改（转义/协议白名单/静默吞错/pipeline/令牌接入） | v1 |
 | [docs/17-D5-评分升级.md](docs/17-D5-评分升级.md) | D5 分区域评分、结构相似度（几何口径）、report.json | v1 |
 | [docs/18-iframe采集与不可还原区剔除.md](docs/18-iframe采集与不可还原区剔除.md) | iframe src 采集、不可还原区从评分剔除（修 2 处错误归因） | v1 |
-| [docs/18-iframe采集与不可还原区剔除.md](docs/18-iframe采集与不可还原区剔除.md) | iframe src 采集、不可还原区从评分剔除（修 2 处错误归因） | v1 |
+| [docs/19-内容保真度审计.md](docs/19-内容保真度审计.md) | 保真度审计：交互全丢/SVG 不可逆丢失等 5 个像素分掩盖的缺陷 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -68,8 +68,9 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 361 个单测（24 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/引用校验/参数解析/移动端口径）
+npm test                    # 390 个单测（25 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/引用校验/参数解析/移动端口径）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
+npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图
@@ -134,6 +135,7 @@ packages/
     src/verify/score.ts       分项加权评分（权重重新归一化）
     src/verify/structure.ts   结构相似度（节点保留率 + 结构组织度）
     src/verify/report.ts      report.json：区域明细 / 差异热点 / 未达标项
+    src/verify/fidelity.ts    内容保真度（文字/SVG/图片/交互），补像素分的盲区
     src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）

@@ -151,3 +151,21 @@ describe("prunePaintless · 保留结构容器（D4）", () => {
     expect(prunePaintless(nodes).kept.map((n) => n.id)).toEqual(["a", "b", "d", "e"]);
   });
 });
+
+describe("isPaintless · SVG 路径（剪枝遗漏的典型）", () => {
+  const base = (patch: Record<string, unknown>) =>
+    ({ id: "x", parent: null, depth: 0, tag: "path", rect: [0, 0, 10, 10], style: {}, ...patch }) as never;
+
+  it("带 d 的 path 不能被剪（实测 103 个 path 全丢的根因）", () => {
+    // 关键：path 没有 background/text，若不认 d 就会被判为「不产生像素」
+    expect(isPaintless(base({ d: "M0,0 L10,10 Z" }))).toBe(false);
+  });
+
+  it("没有 d 的 path 仍可剪（空 path 确实不画东西）", () => {
+    expect(isPaintless(base({}))).toBe(true);
+  });
+
+  it("有 d 但也有 risk 时同样保留", () => {
+    expect(isPaintless(base({ d: "M0,0 L1,1", risk: "svg-inline" }))).toBe(false);
+  });
+});

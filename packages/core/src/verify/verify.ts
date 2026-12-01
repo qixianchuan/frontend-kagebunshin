@@ -142,7 +142,30 @@ export async function verifyJob(
       colorScheme: "light",
     });
     const page = await context.newPage();
-    await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "load", timeout: 30_000 });
+    // 导航用 domcontentloaded 而不是 load，且超时后**降级继续**而不是抛错。
+    //
+    // 实测问题：大型站点产物（vuejs 首页 588 节点、vitejs 420 节点）在 `load`
+    // 上偶发逼近 30s —— 产物里有跨域资源（图片/字体/iframe）迟迟不返回，
+    // 而 `load` 要等**所有**子资源。单跑通常 1~2s，但在 e2e 里并发 6 站时
+    // 会因机器负载抖动到超时，导致整条比对 ERROR（实测 vuejs-doc 中了）。
+    //
+    // 而我们真正需要的是「DOM 结构与样式就绪」，`domcontentloaded` 足够；
+    // 图片由后面的 decode() 等待兜底。所以：
+    //   1. 先试 domcontentloaded（快一个数量级：实测 14ms vs 1275ms）
+    //   2. 失败也不抛错，降级继续 —— 截图质量差一点，好过整个评分链路 ERROR
+    let navOk = true;
+    try {
+      await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "domcontentloaded", timeout: 20_000 });
+    } catch (err) {
+      navOk = false;
+      // 库层不建 alerts 通道（verify 是只读比对），用 stderr 提示即可；
+      // 真要看结构化信号由调用方读 report.json 里的 score 判断。
+      console.warn(
+        `[verify] 产物导航超时，截图可能不完整：${err instanceof Error ? err.message.split("\n")[0]!.slice(0, 120) : String(err).slice(0, 120)}`,
+      );
+    }
+    // 降级时给一点时间让已发出的子资源尽量到位
+    if (!navOk) await page.waitForTimeout(2000);
     // 等图片解码完，否则会截到半张图
     await page
       .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))

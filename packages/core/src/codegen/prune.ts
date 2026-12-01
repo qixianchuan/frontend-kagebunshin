@@ -24,6 +24,10 @@ const PAINT_PROPS = [
 export function isPaintless(node: KageNode): boolean {
   if (node.text && node.text.trim()) return false;
   if (node.src) return false;
+  // SVG 路径：`d` 是矢量形状的唯一来源，它自己就画像素。
+  // 漏这一条会导致**全部 path 被剪掉**（实测 103 个全丢、产物 0 个 path）。
+  // 这是「新增了数据类型但忘了同步剪枝判据」的典型遗漏。
+  if (node.d) return false;
   if (node.pse && (node.pse.before || node.pse.after)) return false;
   // iframe / canvas / video 不产生像素，但它们是「不可还原项」的信号，保留以便下游识别
   if (node.risk) return false;

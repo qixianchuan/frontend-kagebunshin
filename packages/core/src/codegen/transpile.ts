@@ -399,6 +399,117 @@ export async function transpile(
    * 顺序在这里统一保证，调用方不用做字符串拼接 —— 曾经用「取最后一条规则再追加」
    * 的写法，file 模式下会改写错规则（并发两次 emitStyle 时索引就飘了）。
    */
+  /**
+   * 决定一个节点该用哪个 HTML 标签渲染。
+   *
+   * ## 为什么必须保留语义标签
+   *
+   * 实测（保真度审计，scripts/fidelity.ts）：产物里所有节点都是 `<div>`，
+   * 6 站交互元素保留率**全部 0%**。具体后果：
+   * - 189 个 `<a href>` 全变成 `<div>` → **所有链接不可点击**
+   * - 20 个 `<button>`、input 全变 div → 表单不可用
+   *
+   * 而采集侧的 IR **是有 `href` 的**（189 个 a 节点全部记录了 href），
+   * 只是直译器从来没用它。
+   *
+   * ## 为什么这不影响像素
+   *
+   * 产物里每个节点都是 `position:absolute` + 显式 width/height + 显式
+   * font/color/line-height，几何与样式完全由 CSS 钉死。在这个前提下
+   * `<a>`/`<button>`/`<span>` 与 `<div>` 的渲染结果逐像素相同
+   * （实测验证：同 class 下 a 与 div 都是 100×40、display:block）。
+   *
+   * ## 必须显式重置浏览器默认样式（实测踩到）
+   *
+   * 语义标签不是「白改名」，浏览器给它们带了默认样式，而采集侧的
+   * `PROPS_K` 白名单**没有采集**这些属性：
+   * - `<a>`：默认 `text-decoration: underline`。实测 189 个 a 全部被加下划线，
+   *   采集里 188/189 个节点根本没有 `text-decoration-line` 字段 → 无法靠 CSS 覆盖
+   * - `<button>`：默认 `appearance:auto` + `2px outset` 边框 + `rgb(240,240,240)` 背景
+   *
+   * 实测后果：改用语义标签后 vuejs 内页差异像素 175072 → 179515（+4443），
+   * 全是这些默认样式染上的。所以渲染时必须显式归零：
+   * `text-decoration:none` / `appearance:none` / `border:0` /
+   * `background:transparent` / `padding:0` / `font:inherit`。
+   *
+   * ## 保守白名单
+   *
+   * 只放**几何与 div 完全一致**的标签。刻意不含：
+   * - `table/tr/td`：有独立的表格布局算法，改标签会重排
+   * - `ul/ol/li`：默认 `list-style` 与 padding，产物样式未必覆盖全
+   * - `h1~h6`：默认 font-size/weight/margin 差异大（虽然产物写了 font，
+   *   但 `margin` 被 `dropMargin` 丢了，改成 h2 会多出默认下边距）
+   * - `p`：默认 margin 同理
+   *
+   * 这些都是「像素风险 > 语义收益」，先不放。要放得先逐个验证。
+   */
+  const SAFE_SEMANTIC_TAGS = new Set(["a", "button", "span", "label", "strong", "em", "code", "small", "b", "i"]);
+
+  const renderTagOf = (node: KageNode): string => {
+    const t = node.tag.toLowerCase();
+    // a 必须有 href 才有意义（无 href 的 a 是锚点占位，保持 div 更安全）
+    if (t === "a") return node.href ? "a" : "div";
+    // svg / path：只有拿到了形状数据才值得输出真标签，否则空 svg 反而多一层
+    if (t === "svg") return "svg";
+    if (t === "path") return node.d ? "path" : "div";
+    if (SAFE_SEMANTIC_TAGS.has(t)) return t;
+    return "div";
+  };
+
+  /**
+   * 语义标签的默认样式归零声明。
+   *
+   * 不能靠采集的 computed style 覆盖——PROPS_K 白名单里没有这些属性
+   * （实测 188/189 个 a 节点无 text-decoration-line）。
+   * 所以按标签注入归零声明，位置在 decls **之前**，让采集到的真实声明覆盖它
+   * （若原站真有下划线，采集会带 underline，会覆盖这里的 none）。
+   */
+  const resetDeclsFor = (node: KageNode): string[] => {
+    const t = node.tag.toLowerCase();
+    if (t === "a") {
+      // 只有「采集里确实没有 decoration 字段」时才需要归零；
+      // 若有，采集的真实值会覆盖这个 none，所以无条件加也安全。
+      return ["text-decoration:none"];
+    }
+    if (t === "svg") {
+      // SVG 默认 display:inline，会产生 line-height 基线空隙（多出几像素）。
+      // 产物本来就是绝对定位，显式 block 更稳。
+      return ["display:block", "overflow:visible"];
+    }
+    if (t === "button") {
+      return [
+        "appearance:none",
+        "-webkit-appearance:none",
+        "border:0",
+        "background:transparent",
+        "padding:0",
+        "font:inherit",
+        "color:inherit",
+      ];
+    }
+    return [];
+  };
+
+  /** 生成标签额外属性（目前只有 a 的 href）。href 是外部链接，加 rel 防反向 tabnabbing */
+  const renderExtraAttrs = (node: KageNode): string => {
+    const t = node.tag.toLowerCase();
+    if (t === "a" && node.href) {
+      return ` href="${esc(node.href)}" rel="noopener noreferrer"`;
+    }
+    // SVG：viewBox 决定坐标系，d 决定形状。两者都从采集的 IR 来。
+    // 注意 <path> 必须放在 <svg> 内部才有意义——采集时 path 的 parent 就是 svg，
+    // 所以渲染树形时会自然嵌套（前提是该 svg 被认作 flex 容器或顶层兄弟）。
+    if (t === "svg" && node.viewBox) {
+      return ` viewBox="${esc(node.viewBox)}" xmlns="http://www.w3.org/2000/svg"`;
+    }
+    if (t === "path" && node.d) {
+      // fill 从采集的 color 或 background 推断；SVG 默认 fill=black，原站若用 currentColor
+      // 则跟随 CSS color（我们已经把 color 写进 style 了）
+      return ` d="${esc(node.d)}" fill="currentColor"`;
+    }
+    return "";
+  };
+
   const emitStyle = (
     parts: { mode: "absolute"; left: number; top: number } | { mode: "inFlow" },
     size: { w: number; h: number },
@@ -576,6 +687,10 @@ export async function transpile(
       dropContainerFlowProps: plan !== undefined,
     });
 
+    // 语义标签的默认样式归零，必须排在采集声明**之前**（真实声明才能覆盖它）
+    const resetDecls = resetDeclsFor(node);
+    if (resetDecls.length > 0) decls.unshift(...resetDecls);
+
     const meta =
       (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;
 
@@ -687,7 +802,9 @@ export async function transpile(
   }
 
   const innerHtml = (node.text ? esc(node.text) : "") + children.join("");
-  return `<div${meta}${style}>${innerHtml}</div>`;
+  const tag = renderTagOf(node);
+  const extra = renderExtraAttrs(node);
+  return `<${tag}${meta}${extra}${style}>${innerHtml}</${tag}>`;
 };
 
   /**
@@ -716,12 +833,17 @@ export async function transpile(
           `<img src="${esc(src)}" alt="${esc(node.alt ?? "")}"${meta}${emitStyle({ mode: "absolute", left: node.rect[0], top: node.rect[1] }, { w: node.rect[2], h: node.rect[3] }, decls)}>`,
         );
       } else {
+        const flatDecls = declsOf(node, FLAT_DECLS);
+        const resetDecls = resetDeclsFor(node);
+        if (resetDecls.length > 0) flatDecls.unshift(...resetDecls);
         const style = emitStyle(
           { mode: "absolute", left: node.rect[0], top: node.rect[1] },
           { w: node.rect[2], h: node.rect[3] },
-          declsOf(node, FLAT_DECLS),
+          flatDecls,
         );
-        out.push(`<div${meta}${style}>${node.text ? esc(node.text) : ""}</div>`);
+        const tag = renderTagOf(node);
+        const extra = renderExtraAttrs(node);
+        out.push(`<${tag}${meta}${extra}${style}>${node.text ? esc(node.text) : ""}</${tag}>`);
       }
 
       // 伪元素：同样拍平成兄弟节点，位置取父节点边界

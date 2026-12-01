@@ -190,6 +190,18 @@ export const EXTRACT_SCRIPT = `(() => {
       else if (el.getAttribute('src') && el.getAttribute('src').indexOf('data:') === 0) inlineAssets++;
     } else if (tag === 'A' && el.getAttribute('href')) {
       node.href = abs(el.getAttribute('href')).slice(0, 500);
+    } else if (tag === 'PATH' || tag === 'path') {
+      // d 属性是矢量形状的唯一来源，不记就永远无法还原。
+      // 实测 vuejs 内页 103 个 path 因缺 d 全部丢失，logo 与图标归零。
+      //
+      // ⚠️ 必须同时匹配 'PATH' 与 'path'：element.tagName 对 HTML 元素返回大写，
+      // 但对 **SVG 元素返回小写**（实测 path/svg/g 都是小写）。
+      // 只写 'PATH' 会导致这条分支永远不执行——这个 bug 我第一次就踩了。
+      var d = el.getAttribute('d');
+      if (d) node.d = d.length <= 2000 ? d : d.slice(0, 2000);
+    } else if (tag === 'SVG' || tag === 'svg') {
+      var vb = el.getAttribute('viewBox');
+      if (vb) node.viewBox = vb.slice(0, 100);
     } else if (tag === 'IFRAME') {
       // iframe 必须记录 src —— 否则产物里只能放个空盒子。
       // 实测 vuejs 页头有一条跨域广告横幅（media.bitterbrains.com），

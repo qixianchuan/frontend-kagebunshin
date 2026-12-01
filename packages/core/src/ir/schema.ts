@@ -57,6 +57,16 @@ export const NodeSchema = z.object({
     .optional(),
   /** 背景图 URL 列表（已解析 url()，绝对地址） */
   bg: z.array(z.string()).optional(),
+  /**
+   * SVG 的 `d` 路径数据（仅 <path> 节点）。
+   *
+   * 为什么必须有：此前只采 computed style，`d` 从未记录 —— 而 `d` 是矢量形状的
+   * 唯一来源，没有它 SVG 永远无法还原。实测 vuejs 内页 103 个 path 全部丢失，
+   * 产物里 69 个 SVG / 121 个 path 变成 **0**，logo 与全部图标消失。
+   */
+  d: z.string().optional(),
+  /** SVG 容器的 viewBox（仅 <svg> 节点），用于让 path 坐标系可复原 */
+  viewBox: z.string().optional(),
   risk: RiskKindSchema.optional(),
 });
 export type KageNode = z.infer<typeof NodeSchema>;

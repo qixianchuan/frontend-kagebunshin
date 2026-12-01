@@ -859,3 +859,82 @@ describe("transpile · iframe 渲染（页头横幅丢失那个缺陷）", () =>
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · 语义标签保留（交互可用性）", () => {
+  const mk = async (nodes: unknown[]) => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-sem-"));
+    const fixture = makeFixture();
+    fixture.nodes = nodes as never;
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    return job;
+  };
+
+  it("有 href 的 a 渲染成真 <a> 并保留 href（实测 189 个链接全不可点的缺陷）", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 100], style: {} },
+      { id: "l", parent: 0, depth: 1, tag: "a", rect: [10, 10, 80, 20], style: {}, href: "https://x.test/a", text: "Learn more" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain("<a ");
+    expect(html).toContain('href="https://x.test/a"');
+    // 外部链接必须带 rel 防 tabnabbing
+    expect(html).toContain('rel="noopener noreferrer"');
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("无 href 的 a 保持 div（锚点占位，改成 a 会被误认为可点）", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 100], style: {} },
+      { id: "a", parent: 0, depth: 1, tag: "a", rect: [10, 10, 80, 20], style: {}, text: "x" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).not.toContain('data-tag="a" class="k2" href=');
+    expect(html).toContain('data-tag="a"');
+  });
+
+  it("button 渲染成真 <button> 且默认样式被归零", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 100], style: {} },
+      { id: "b", parent: 0, depth: 1, tag: "button", rect: [10, 10, 80, 30], style: {}, text: "OK" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    const css = await readFile(r.cssPath!, "utf8");
+    expect(html).toContain("<button");
+    // 归零声明必须在产物里，否则浏览器默认 outset 边框会污染像素
+    expect(css).toContain("appearance:none");
+    expect(css).toContain("border:0");
+    expect(css).toContain("background:transparent");
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("a 必须带 text-decoration:none（采集不存该属性，只能渲染时归零）", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 200, 100], style: {} },
+      { id: "l", parent: 0, depth: 1, tag: "a", rect: [10, 10, 80, 20], style: {}, href: "https://x.test/", text: "x" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const css = await readFile(r.cssPath!, "utf8");
+    expect(css).toContain("text-decoration:none");
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("table / ul / h1 等有布局副作用的标签仍保持 div（白名单保守）", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 300, 200], style: {} },
+      // 必须带背景色，否则会被判为「无可见像素」剪掉（prune 的逻辑）
+      { id: "t", parent: 0, depth: 1, tag: "table", rect: [0, 0, 100, 50], style: { "background-color": "rgb(1,1,1)" } },
+      { id: "u", parent: 0, depth: 1, tag: "ul", rect: [0, 50, 100, 50], style: { "background-color": "rgb(2,2,2)" } },
+      { id: "h", parent: 0, depth: 1, tag: "h1", rect: [0, 100, 200, 50], style: { "background-color": "rgb(3,3,3)" } },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    for (const t of ["table", "ul", "h1"]) {
+      expect(html).not.toContain(`<${t} `);
+      expect(html).toContain(`data-tag="${t}"`);
+    }
+    await rm(job, { recursive: true, force: true });
+  });
+});
