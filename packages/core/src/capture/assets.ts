@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AssetKind, CaptureAsset } from "../ir/schema";
 import { shortHash } from "../util/hash";
+import { checkAssetUrl } from "../util/urlguard";
 
 const CT_EXT: Record<string, string> = {
   "image/png": ".png",
@@ -90,6 +91,22 @@ export async function downloadAssets(
 
       if (i >= opts.limit) {
         results[i] = { id, url: task.url, kind: task.kind as AssetKind, status: "skipped", error: "超过单页素材上限" };
+        continue;
+      }
+
+      // SSRF 防护：页面里的资源引用是不受信的（恶意页面可以写
+      // <img src="http://169.254.169.254/..."> 把云元数据拉下来）。
+      // 必须在 fetch 之前拦，而不是靠「请求失败」兜底 —— 实测
+      // http://192.168.1.1/x 会真的返回 403，说明请求确实发出去了。
+      const guard = checkAssetUrl(task.url);
+      if (!guard.ok) {
+        results[i] = {
+          id,
+          url: task.url,
+          kind: task.kind as AssetKind,
+          status: "skipped",
+          error: guard.reason ?? "目标地址被拒绝",
+        };
         continue;
       }
 

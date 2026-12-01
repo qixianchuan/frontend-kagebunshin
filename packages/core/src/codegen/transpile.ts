@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 import { realBorder } from "../util/border";
+import { isSafeCssDecl } from "../util/cssguard";
 import { buildTokenVars, pruneUnusedVars, replaceDecl, renderRootVars, type TokenVars } from "./tokenvars";
 import { extractDesignSystem } from "../distill/tokens";
 import { AlertCollector, type Alert } from "../util/alerts";
@@ -331,6 +332,8 @@ export async function transpile(
   };
   /** 实际被 var() 引用到的变量名，用于裁剪 :root */
   const usedVars = new Set<string>();
+  /** 因含非法字符被丢弃的声明，收尾时汇入 alerts */
+  const droppedDecls: string[] = [];
 
   /** 返回该节点的 CSS 声明列表（不含 position/left... 这些由调用方补） */
   const declsOf = (node: KageNode, opts: DeclsOpts): string[] => {
@@ -340,8 +343,21 @@ export async function transpile(
       if (opts.dropMargin && k.startsWith("margin")) continue;
       if (opts.dropFlowProps && FLOW_PROPS.has(k)) continue;
       if (opts.dropContainerFlowProps && CONTAINER_FLOW_PROPS.has(k)) continue;
+      // CSS 值安全校验：`style` 是 z.record(z.string())，值不受约束，
+      // 而这里是直接拼进 CSS 的。值里一个 `}` 就能闭合规则并注入任意 CSS
+      // （实测 `16px}body{display:none}` 能让整页黑屏）。
+      // 非法值直接丢弃并计入 alerts —— 合法的 CSS 值不会含 {};<>@ 这些字符，
+      // 所以丢弃不会损失真实还原度。
+      const pushSafe = (prop: string, value: string): void => {
+        if (isSafeCssDecl(prop, value)) {
+          decls.push(`${prop}:${value}`);
+        } else {
+          droppedDecls.push(`${prop}:${value.slice(0, 80)}`);
+        }
+      };
+
       if (k === "background-image") {
-        decls.push(`${k}:${rewriteUrls(v, assetMapForStyles)}`);
+        pushSafe(k, rewriteUrls(v, assetMapForStyles));
         continue;
       }
       // 令牌替换：只换按属性域命中令牌的值，未命中一律保留字面值
@@ -350,11 +366,11 @@ export async function transpile(
         if (replaced) {
           const varName = /^var\((--[^)]+)\)$/.exec(replaced)?.[1];
           if (varName) usedVars.add(varName);
-          decls.push(`${k}:${replaced}`);
+          pushSafe(k, replaced);
           continue;
         }
       }
-      decls.push(`${k}:${v}`);
+      pushSafe(k, v);
     }
     if (!node.style["box-sizing"]) decls.push("box-sizing:border-box");
     // §7 不变式：基线产物里任意两节点可见像素互不裁切，所以「子树收进父盒 +
@@ -779,6 +795,14 @@ ${body.join("\n")}
     ),
     "utf8",
   );
+
+  if (droppedDecls.length > 0) {
+    alertBox.warn(
+      "css-decl-dropped",
+      `${droppedDecls.length} 条样式声明含非法字符被丢弃（可能被注入或 IR 损坏）`,
+      droppedDecls.slice(0, 5).join(" | "),
+    );
+  }
 
   return {
     htmlPath,

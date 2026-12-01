@@ -9,6 +9,7 @@ import {
 import { makeJobId } from "../util/hash";
 import { AlertCollector, type Alert } from "../util/alerts";
 import { checkCaptureUrl } from "../util/url";
+import { checkAssetUrl } from "../util/urlguard";
 import { downloadAssets } from "./assets";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
@@ -154,6 +155,24 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       }
     }
     if (lastGotoErr) throw lastGotoErr;
+
+    // 跳转后的二次校验。
+    //
+    // 入口 URL 校验（checkCaptureUrl）只看用户输入的那个地址，但 `page.goto`
+    // 会跟随服务端 302。一个公网域名可以把人导到 http://169.254.169.254/，
+    // 于是「入口是合法公网地址」而「真正打开的是内网端点」。
+    //
+    // 这一步用 checkAssetUrl 而不是 checkCaptureUrl：前者会拒绝私有网段，
+    // 而后者只管协议。落地页指向内网时必须当场拒绝——
+    // 此时 page 已经加载过内容，所以只跳过采集、抛出明确原因，不静默继续。
+    const landed = page.url();
+    const landedGuard = checkAssetUrl(landed);
+    if (!landedGuard.ok) {
+      throw new Error(
+        `页面跳转到了被拒绝的地址：${landed}（${landedGuard.reason ?? "目标地址不被允许"}）。` +
+          `入口是 ${options.url}，可能是重定向到内网的尝试。`,
+      );
+    }
     // 可忽略：networkidle 只是「尽量等」，等不到说明有长轮询/心跳，
     // 后续还有字体等待与稳定等待兜底。这里吞掉是刻意的，不是遗漏。
     await page.waitForLoadState("networkidle", { timeout: options.idleTimeoutMs ?? 12_000 }).catch(() => {});
