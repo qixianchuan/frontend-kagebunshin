@@ -7,6 +7,7 @@ import {
   type KageNode,
 } from "../ir/schema";
 import { makeJobId } from "../util/hash";
+import { checkCaptureUrl } from "../util/url";
 import { downloadAssets } from "./assets";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
@@ -83,9 +84,16 @@ async function autoScroll(page: Page): Promise<void> {
 }
 
 export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
+  // 准入校验放在最前：不仅 CLI 会调，库也可能被直接调用，
+  // 只在 CLI 拦等于没拦（file:// 能读本机文件，实测可完整采走正文）。
+  const checked = checkCaptureUrl(options.url);
+  if (!checked.ok) {
+    throw new Error(checked.reason ?? "URL 校验失败");
+  }
+
   const started = Date.now();
   const timings: Record<string, number> = {};
-  const jobId = makeJobId(options.url);
+  const jobId = makeJobId(checked.href);
   const dir = path.join(options.outRoot ?? "jobs", jobId);
   const shotsDir = path.join(dir, "shots");
   const assetsDir = path.join(dir, "assets");

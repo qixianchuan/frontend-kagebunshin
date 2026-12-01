@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isExternalUrl, iterCssUrls } from "../util/cssurl";
 
 export interface RefCheckResult {
   missing: string[];
@@ -36,7 +37,7 @@ export function checkRefs(
   const htmlBaseDir = path.dirname(entryPath);
   for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
     const ref = m[1]!;
-    if (/^(https?:|data:|#|mailto:|javascript:)/.test(ref)) continue;
+    if (isExternalUrl(ref)) continue;
     if (!existsSync(path.join(htmlBaseDir, ref))) missing.push(`html:${ref}`);
   }
 
@@ -51,9 +52,11 @@ export function checkRefs(
   checked.css++;
   const css = readFileSync(cssPath, "utf8");
   const cssBaseDir = path.dirname(cssPath);
-  for (const m of css.matchAll(/url\("([^"]+)"\)/g)) {
-    const ref = m[1]!;
-    if (/^(https?:|data:)/.test(ref)) continue;
+  // 用统一的 url() 解析，不要在这里另写正则。
+  // 旧实现是 /url\("([^"]+)"\)/，只认双引号：产物里若出现 url('x') 或 url(x)，
+  // 会被静默跳过 —— missing 为空，但文件可能根本不存在（假绿）。
+  for (const ref of iterCssUrls(css)) {
+    if (isExternalUrl(ref)) continue;
     if (!existsSync(path.join(cssBaseDir, ref))) missing.push(`css:${ref}`);
   }
 

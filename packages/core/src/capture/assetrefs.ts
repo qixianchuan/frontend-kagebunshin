@@ -1,4 +1,5 @@
 import type { KageNode } from "../ir/schema";
+import { iterCssUrls } from "../util/cssurl";
 
 export interface AssetRef {
   url: string;
@@ -28,7 +29,8 @@ export function collectNodeAssetRefs(nodes: KageNode[]): AssetRef[] {
     for (const which of ["before", "after"] as const) {
       const bgImage = node.pse?.[which]?.style["background-image"];
       if (!bgImage) continue;
-      for (const m of bgImage.matchAll(/url\((['"]?)(.*?)\1\)/g)) push(m[2], "background");
+      // 统一走 util/cssurl，不要再在这里维护第四份 url() 正则
+      for (const url of iterCssUrls(bgImage)) push(url, "background");
     }
   }
   return refs;

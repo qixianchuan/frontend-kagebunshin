@@ -145,6 +145,43 @@ describe("transpile", () => {
     expect(html).not.toContain('href="css/style.css"');
   });
 
+  it("inline 模式：style 里的双引号必须转义（否则属性截断、后续声明全丢）", async () => {
+    // 真实回归：apple 的 font-family 是 "SF Pro SC", "PingFang SC", …
+    // 未转义时 style="…font-family:" 直接闭合属性，width/height/position 全部丢失，
+    // 实测 100 处 style 被截断，产物版式全崩。
+    const fixture = makeFixture();
+    fixture.meta.url = "https://demo.com/quote";
+    fixture.meta.finalUrl = "https://demo.com/quote";
+    fixture.nodes = [
+      { id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 800, 200], style: {} },
+      {
+        id: "n1",
+        parent: 0,
+        depth: 1,
+        tag: "div",
+        rect: [0, 0, 800, 200],
+        style: { "font-family": '"SF Pro SC", "PingFang SC", sans-serif', "font-size": "16px" },
+        text: "引号测试",
+      },
+    ];
+    await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(dir, { css: "inline", fileName: "quote.html" });
+    const html = await readFile(r.htmlPath, "utf8");
+
+    // 1) 引号以实体形式存在
+    expect(html).toContain("&quot;SF Pro SC&quot;");
+    // 2) 属性内不得出现裸引号把 style 截断
+    expect(html).not.toMatch(/style="[^"]*"SF Pro/);
+    // 3) 关键：转义后同一属性里的后续声明必须还在
+    expect(html).toContain("font-size:16px");
+    // 4) 结构自检：每个开标签的 style 值都不含裸双引号（用宽松解析数一遍引号奇偶）
+    const styleValues = [...html.matchAll(/style="([^"]*)"/g)].map((m) => m[1] ?? "");
+    expect(styleValues.length).toBeGreaterThan(0);
+    for (const v of styleValues) {
+      expect(v).not.toContain('"');
+    }
+  });
+
   it("文本做 HTML 转义（防 XSS）", async () => {
     const fixture = makeFixture();
     fixture.nodes[2]!.text = '<script>alert(1)</script>';
@@ -222,8 +259,11 @@ describe("transpile · 素材路径前缀（三套基准目录）", () => {
   it("inline 模式：样式落在 html（out/ 根），引用必须是 assets/ 而不是 ../assets", async () => {
     const r = await transpile(job, { css: "inline", outDir: "p2" });
     const html = await readFile(r.htmlPath, "utf8");
-    expect(html).toContain('url("assets/bg2.png")');
-    expect(html).not.toContain('url("../assets/bg2.png")');
+    // inline 的样式在 style 属性里，引号必须转义成 &quot;（否则属性被截断）
+    expect(html).toContain("url(&quot;assets/bg2.png&quot;)");
+    expect(html).not.toContain("url(&quot;../assets/bg2.png&quot;)");
+    // 同时确认没有漏出未转义的形态
+    expect(html).not.toContain('style="position:absolute;left:0px;top:0px;width:1440px;height:200px;background-image:url("assets');
   });
 
   it("cssDir 多级（a/b）：引用 ../ 的数量跟着目录深度走", async () => {

@@ -7,6 +7,7 @@ import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, type CaptureResult } from "./ir/schema";
 import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
+import { checkCaptureUrl } from "./util/url";
 import { verifyJob } from "./verify/verify";
 
 function formatBytes(n: number): string {
@@ -72,6 +73,19 @@ function formatLayoutLine(layout: TranspileResult["layout"]): string {
   );
 }
 
+
+/**
+ * 校验 URL 并返回归一化 href。
+ *
+ * 与 capture() 内部的校验是同一份实现（util/url），这里只是提前拦一次，
+ * 好让用户看到 CLI 的友好提示而不是一层层抛上来的异常栈。
+ */
+function requireUrl(raw: string | undefined, usage: string): string {
+  if (!raw) throw new Error(`缺少 URL。用法：${usage}`);
+  const checked = checkCaptureUrl(raw);
+  if (!checked.ok) throw new Error(checked.reason ?? "URL 校验失败");
+  return checked.href;
+}
 
 /** 支持 `--job latest` 或直接给 jobs/xxx 路径；移动端构建要求 capture-mobile.json 存在 */
 async function resolveJob(input: string | undefined, outRoot: string | undefined, snapshot: string) {
@@ -157,10 +171,9 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "capture") {
-    const url = rest[0];
-    if (!url) throw new Error("缺少 URL。用法：kage capture <url>");
+    const url = requireUrl(rest[0], "kage capture <url>");
     const out = await capture({
-      url: new URL(url).href,
+      url,
       outRoot: flags.out,
       channel: flags.channel,
       viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),
@@ -236,10 +249,9 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "all") {
-    const url = rest[0];
-    if (!url) throw new Error("缺少 URL。用法：kage all <url>");
+    const url = requireUrl(rest[0], "kage all <url>");
     const out = await capture({
-      url: new URL(url).href,
+      url,
       outRoot: flags.out,
       channel: flags.channel,
       viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }),

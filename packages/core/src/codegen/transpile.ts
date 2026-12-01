@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 import { realBorder } from "../util/border";
+import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan } from "./layout";
 import { prunePaintless } from "./prune";
 
@@ -214,17 +215,12 @@ export async function transpile(
    */
   const assetMapForStyles = cssMode === "inline" ? htmlAssetMap : cssAssetMap;
 
-  const rewriteUrls = (value: string, map: Map<string, string>): string =>
-    value.replace(/url\((['"]?)(.*?)\1\)/g, (_m, _q, url: string) => {
-      const hit = map.get(url);
-      if (hit) {
-        localRefs++;
-        return `url("${hit}")`;
-      }
-      if (url.startsWith("data:")) return `url("${url}")`;
-      remoteRefs++;
-      return `url("${url}")`;
-    });
+  const rewriteUrls = (value: string, map: Map<string, string>): string => {
+    const r = rewriteCssUrls(value, (url) => map.get(url) ?? null);
+    localRefs += r.rewritten;
+    remoteRefs += r.kept;
+    return r.value;
+  };
 
   /** declsOf 的行为开关：不同渲染位置对「原站声明」的取舍不同 */
   interface DeclsOpts {
@@ -295,7 +291,7 @@ export async function transpile(
             ...decls,
             ...tail,
           ];
-    if (cssMode === "inline") return ` style="${base.join(";")}"`;
+    if (cssMode === "inline") return ` style="${esc(base.join(";"))}"`;
     const cls = `k${++classSeq}`;
     rules.push(`.${cls}{${base.join(";")}}`);
     return ` class="${cls}"`;
