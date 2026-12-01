@@ -1,10 +1,23 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { chromium, type Browser } from "playwright-core";
 import type { CaptureResult } from "../ir/schema";
+import { checkRefs } from "./refs";
+import { nodesInRegion, planRegions, type Region } from "./regions";
+import { computeScore, gradeOf, weightedVisualSimilarity, type ScoreBreakdown } from "./score";
+import { compareToIR, statsFromNodes, statsFromTags } from "./structure";
+import {
+  countUnrecoverable,
+  findHotspots,
+  type Hotspot,
+  type IssueCounts,
+  type RegionReport,
+  type VerifyReport,
+} from "./report";
 
 export interface VerifyResult {
   width: number;
@@ -19,6 +32,8 @@ export interface VerifyResult {
   diffPath: string;
   originalSize: { width: number; height: number };
   renderSize: { width: number; height: number };
+  /** 验收报告（分区域 / 热块 / issues）。落盘为 out/report.json */
+  report: VerifyReport;
 }
 
 const VERIFY_ARGS = [
@@ -115,6 +130,7 @@ export async function verifyJob(
   // 与采集侧同一套回退顺序：优先本机 chrome / msedge，最后才试 Playwright 自带内核。
   // 之前只传 channel 时，CLI 不带 --channel 就直接去启动自带内核，
   // 机器上没装 chromium 的会整条评分链路失败——而采集明明跑通了，很容易误判成采集问题。
+  let actualStructure: Array<{ tag: string; depth: number }> = [];
   const browser = await launchForVerify(channel);
 
   try {
@@ -133,6 +149,29 @@ export async function verifyJob(
       .catch(() => {});
     await page.waitForTimeout(400);
     await page.screenshot({ path: renderPath, fullPage: true, timeout: 60_000 });
+
+    // 顺手采集产物 DOM 的 tag/深度分布，用于结构相似度。
+    // 放在截图之后：避免 evaluate 影响渲染稳定。只读 tagName 与深度，很轻。
+    //
+    // **必须用字符串形式的 evaluate，不能传函数**。
+    // 原因：CLI 跑在 tsx 上，tsx 的 keepNames 会给**具名函数**（含具名箭头赋值）
+    // 注入 `__name` 包装。这个包装在 Node 侧存在，但函数序列化进浏览器后就没了，
+    // 于是 evaluate 抛 `ReferenceError: __name is not defined`。
+    // 实测：带 inner function 的 evaluate 100% 报错；无具名声明的不报。
+    // 字符串形式不经过这一步转换，稳定可用。
+    actualStructure = (await page
+      .evaluate(`(function(){
+        var out = [];
+        var root = document.querySelector('#kage-root') || document.body;
+        function walk(el, depth) {
+          out.push({ tag: el.tagName.toLowerCase(), depth: depth });
+          var k = el.children;
+          for (var i = 0; i < k.length; i++) walk(k[i], depth + 1);
+        }
+        walk(root, 0);
+        return out;
+      })()`)
+      .catch(() => [])) as Array<{ tag: string; depth: number }>;
     await context.close();
   } finally {
     await browser.close().catch(() => {});
@@ -153,16 +192,121 @@ export async function verifyJob(
   const totalPixels = w * h;
   const ratio = totalPixels === 0 ? 0 : diffPixels / totalPixels;
 
+  // ---- 分区域统计 ----
+  // 差异标记用与 pixelmatch 同一阈值（0.1），保证「哪些像素算差异」口径一致；
+  // 否则会出现「总分说 1.59% 差异，但区域加起来是 3%」的自相矛盾。
+  const mark = new Uint8Array(w * h);
+  {
+    // pixelmatch 的 threshold 是 YIQ 空间的距离，这里用等价的简化判据：
+    // 逐通道差的最大值超过 25.5（即 0.1×255）视为差异。比逐像素调 pixelmatch 快得多。
+    const TH = 0.1 * 255;
+    for (let i = 0; i < w * h; i++) {
+      const p = i * 4;
+      const dr = Math.abs(a.data[p]! - b.data[p]!);
+      const dg = Math.abs(a.data[p + 1]! - b.data[p + 1]!);
+      const db = Math.abs(a.data[p + 2]! - b.data[p + 2]!);
+      if (dr > TH || dg > TH || db > TH) mark[i] = 1;
+    }
+  }
+
+  const regionDefs: Region[] = planRegions(
+    raw.nodes,
+    w,
+    h,
+    raw.meta.viewport?.height ?? 900,
+  );
+
+  const regionReports: RegionReport[] = regionDefs.map((r) => {
+    let diff = 0;
+    let total = 0;
+    const x1 = Math.min(w, r.rect.x + r.rect.w);
+    const y1 = Math.min(h, r.rect.y + r.rect.h);
+    for (let y = Math.max(0, r.rect.y); y < y1; y++) {
+      const rowOff = y * w;
+      for (let x = Math.max(0, r.rect.x); x < x1; x++) {
+        total++;
+        if (mark[rowOff + x]) diff++;
+      }
+    }
+    const rRatio = total === 0 ? 0 : diff / total;
+    return {
+      ...r,
+      diffPixels: diff,
+      totalPixels: total,
+      ratio: rRatio,
+      score: Math.round((1 - rRatio) * 1000) / 10,
+      nodeCount: nodesInRegion(raw.nodes, r).length,
+    };
+  });
+  regionReports.sort((x, y) => y.ratio - x.ratio);
+
+  // ---- 视觉相似度（分区域加权）与总分 ----
+  const visual = weightedVisualSimilarity(regionReports.map((r) => ({ ratio: r.ratio, weight: r.weight, rect: r.rect })));
+
+  // 结构相似度：拿 IR 的期望结构 vs 产物实际结构
+  const structBreakdown =
+    actualStructure.length > 0
+      ? compareToIR(statsFromNodes(raw.nodes), statsFromTags(actualStructure))
+      : null;
+
+  const breakdown: ScoreBreakdown = {
+    visual,
+    structure: structBreakdown?.total ?? null,
+    interaction: null,
+    codeQuality: null,
+  };
+  const total = computeScore(breakdown);
+
+  // ---- 未达标项：本轮只做 asset / unrecoverable 两类真计数 ----
+  let assetMissing = 0;
+  {
+    const cssRel = (() => {
+      try {
+        const m = JSON.parse(readFileSync(path.join(outDir, "kage.manifest.json"), "utf8")) as { css?: string | null };
+        return m.css ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    const refResult = checkRefs(outDir, path.basename(htmlPath), cssRel);
+    assetMissing = refResult.missing.length;
+  }
+  const issues: IssueCounts = {
+    asset: assetMissing,
+    unrecoverable: countUnrecoverable(raw.nodes, raw.risks),
+    // style / structure 需要把差异区域反查到具体 IR 节点再判断类型，
+    // 属下一轮。这里明确 null 而不是填一个猜的数字。
+    style: null,
+    structure: null,
+  };
+
+  const score = Math.round((1 - ratio) * 1000) / 10;
+  const report: VerifyReport = {
+    jobId: path.basename(path.resolve(jobDir)),
+    scoredAt: new Date().toISOString(),
+    score,
+    grade: gradeOf(total),
+    breakdown,
+    total,
+    structureDetail: structBreakdown,
+    regions: regionReports,
+    hotspots: findHotspots(mark, w, h),
+    issues,
+    size: { width: w, height: h, originalH: original.height, renderH: rendered.height },
+  };
+  await writeFile(path.join(outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
+
   return {
     width: w,
     height: h,
     diffPixels,
     totalPixels,
     ratio,
-    score: Math.round((1 - ratio) * 1000) / 10,
+    score,
     renderPath,
     diffPath,
     originalSize: { width: original.width, height: original.height },
     renderSize: { width: rendered.width, height: rendered.height },
+    report,
   };
 }

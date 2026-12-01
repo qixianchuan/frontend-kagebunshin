@@ -35,3 +35,8 @@ export {
 } from "./pipeline";
 export { checkAssetUrl } from "./util/urlguard";
 export { isSafeCssDecl, sanitizeDecls } from "./util/cssguard";
+
+export { planRegions, nodesInRegion, REGION_WEIGHTS, type Region, type RegionKind } from "./verify/regions";
+export { computeScore, gradeOf, weightedVisualSimilarity, SCORE_WEIGHTS, type ScoreBreakdown, type ScoreGrade } from "./verify/score";
+export { compareToIR, organizationScore, statsFromNodes, statsFromTags, type StructureStats, type StructureBreakdown } from "./verify/structure";
+export { findHotspots, countUnrecoverable, type VerifyReport, type RegionReport, type Hotspot, type IssueCounts } from "./verify/report";

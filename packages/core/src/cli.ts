@@ -10,6 +10,7 @@ import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
 import { checkCaptureUrl } from "./util/url";
 import { verifyJob } from "./verify/verify";
+import type { VerifyReport } from "./verify/report";
 import { mobileBuildRequest, runBuild, runCapture, type BuildRequest, type CaptureRequest } from "./pipeline";
 
 function formatBytes(n: number): string {
@@ -137,6 +138,29 @@ function formatLayoutLine(layout: TranspileResult["layout"]): string {
  * 按 code 聚合而不是逐条刷屏：反爬站可能产生几百条同类告警，
  * 逐条打印会淹没真正要看的信息。聚合后「哪类几条 + 一个样本」足够定位。
  */
+/**
+ * 打印验收报告的分区域明细与未达标项。
+ *
+ * 打印顺序有讲究：**按差异率降序**——第一条就是「最该去看的地方」。
+ * 报告的价值不是给个总分，而是回答「哪里坏了」。
+ */
+function printReport(r: VerifyReport): void {
+  const sd = r.structureDetail;
+  console.log(`
+  综合评分  ${r.total}（${r.grade}）  视觉 ${r.breakdown.visual.toFixed(3)}  结构 ${sd ? sd.total.toFixed(3) : "未算"}
+${sd ? `            （节点保留 ${sd.retention.toFixed(2)} / 结构组织 ${sd.organization.toFixed(2)}）` : ""}
+
+  分区域（按差异率降序，差异越大越该先看）:
+    区域      位置        高度     权重   差异率    均分
+${r.regions.map((g) => `    ${g.label.padEnd(8)}  y=${String(g.rect.y).padStart(5)}  ${String(g.rect.h).padStart(6)}  ${String(g.weight).padStart(4)}  ${(g.ratio * 100).toFixed(2).padStart(6)}%  ${String(g.score).padStart(5)}`).join("\n")}
+
+  差异热点   ${r.hotspots.length} 处（4×4 块连通聚合，可供热力图定位）
+  未达标项   资产缺失 ${r.issues.asset} · 不可还原 ${r.issues.unrecoverable}${
+    r.issues.style === null ? " · 样式/结构偏差：需节点级归因（下一轮）" : ""
+  }
+  完整报告  ${path.join("jobs", r.jobId, "out", "report.json")}`);
+}
+
 function printAlerts(alerts: readonly Alert[]): void {
   if (alerts.length === 0) return;
   const groups = new Map<string, { count: number; level: string; message: string; sample?: string }>();
@@ -340,6 +364,7 @@ ${pass ? "✔" : "✖"} 还原度 ${v.score}   （差异像素 ${v.diffPixels} /
   分身      ${v.renderSize.width}×${v.renderSize.height}
   对比      ${path.join(out.dir, "out", "diff.png")}
   Gate 1    要求 ≥75 —— ${pass ? "通过" : "未通过，按规划应回去补采集，不要往下写生成"}`);
+    printReport(v.report);
     if (!pass) process.exitCode = 3;
     return;
   }
