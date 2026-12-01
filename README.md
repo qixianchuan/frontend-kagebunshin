@@ -64,7 +64,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 248 个单测（16 文件：路由/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/url 白名单/引用校验/参数解析/移动端口径）
+npm test                    # 291 个单测（19 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/引用校验/参数解析/移动端口径）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
@@ -119,6 +119,9 @@ packages/
     src/util/url.ts           协议白名单（拒绝 file:// 等非 http(s) 协议）
     src/util/cssurl.ts        url() 解析统一实现（此前有 3 份不一致的正则）
     src/util/alerts.ts        非致命问题收集器（素材失败/样式注入失败不再静默吞掉）
+    src/util/urlguard.ts      SSRF 防护：拒绝内网/元数据端点/非 http(s) 协议
+    src/util/cssguard.ts      CSS 值校验：拦截可闭合规则的注入字符
+    src/pipeline/index.ts     编排层：采集→直译→比对，参数归一化唯一入口
     src/cli.ts              命令行入口（capture / build / build-mobile / tokens / all）
 jobs/                       运行时产物（gitignore）
 fixtures/                   测试站点快照 + 基线分（D9）
@@ -160,12 +163,12 @@ docs/                       规划与落地记录
 
 ## 下一步（按依赖排序）
 
-1. **R3 抽 pipeline 层**（[docs/16](docs/16-CodeReview与分期整改.md) P2-E）：`capture({...})`
-   在 cli.ts 复制 2 份、`transpile({...})` 复制 3 份，无编排层，接 Web/API 时要重写
-3. **D5 评分升级**：分区域加权 + 结构相似度（现在只有一个总分，看不出哪个区域坏了）
-4. **D6 模板**：5 个模板（按钮/输入/卡片/导航/列表），产物可读性的下一档
+1. **D5 评分升级**（[docs/04](docs/04-MVP规划.md)）：分区域加权 + 结构相似度
+   （现在只有一个总分，看不出哪个区域坏了）
+2. **D6 模板**：5 个模板（按钮/输入/卡片/导航/列表），产物可读性的下一档
+3. **D10~D14**：Web 工作台 5 屏 / 进度 SSE / 交付闭环 / 真实用户试用
 
-详见 [docs/16-CodeReview与分期整改.md](docs/16-CodeReview与分期整改.md) 的分期计划。
+R1~R4 的分期整改已全部收尾，详见 [docs/16-CodeReview与分期整改.md](docs/16-CodeReview与分期整改.md)。
 
 ## 边界
 
