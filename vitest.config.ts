@@ -24,7 +24,7 @@ process.env.TEMP = LOCAL_TMP;
 export default defineConfig({
   cacheDir: path.join(process.cwd(), "node_modules", ".vite"),
   test: {
-    include: ["packages/core/test/**/*.test.ts"],
+    include: ["packages/core/test/**/*.test.ts", "packages/web/test/**/*.test.ts"],
     environment: "node",
     testTimeout: 30_000,
     // 单进程串行。

@@ -1,0 +1,199 @@
+/**
+ * Web 工作台的任务状态机（S0~S4）。
+ *
+ * ## 为什么单独抽成纯模块
+ *
+ * 状态机是「进度展示」与「失败态」的唯一真相来源。如果状态转换散在
+ * SSE handler / 路由 / 前端里，会出现「后端说 S3、前端显示 S2」这种撕裂。
+ * 所以这里只做纯函数：给定当前状态 + 事件，返回新状态。路由与 SSE 都读它。
+ *
+ * ## 状态定义（对应 docs/04 §2 的 5 屏）
+ *
+ * S0 排队 → S1 采集中 → S2 采完（出采集报告）→ S3 生成中 → S4 完成
+ * 任何阶段可进 FAILED。单屏站点自动跳过 S2 的「藏品报告页」，但状态仍经过 S2
+ * （前端按 `singlePage` 标记决定是否展示那一屏）。
+ */
+
+export type JobStatus = "S0" | "S1" | "S2" | "S3" | "S4" | "FAILED";
+
+/** 每一步的耗时与产物，供前端展示「我们干了什么」 */
+export interface StepRecord {
+  step: "capture" | "build" | "verify";
+  startedAt: string;
+  finishedAt?: string;
+  ms?: number;
+  ok?: boolean;
+  detail?: string;
+}
+
+export interface JobState {
+  id: string;
+  url: string;
+  status: JobStatus;
+  /** 单调递增，SSE 用它做断线重连后的增量拉取（Last-Event-ID） */
+  seq: number;
+  createdAt: string;
+  updatedAt: string;
+  /** 给用户看的一句话（不是错误码） */
+  message: string;
+  steps: StepRecord[];
+  /** 采集完成后可判：是否单屏站点（前端据此跳过「藏品报告」屏） */
+  singlePage?: boolean;
+  /** 失败时的可行动信息：两个出路 */
+  failure?: {
+    code: string;
+    /** 人话描述 */
+    reason: string;
+    /** 出路 1：改配置/换 URL 后重试 */
+    actionRetry: string;
+    /** 出路 2：降级/跳过某步 */
+    actionFallback: string;
+  };
+  /** 产物相对路径（相对该 job 目录），完成后填充 */
+  artifacts?: {
+    html?: string;
+    css?: string;
+    report?: string;
+    diffPng?: string;
+    shots?: string[];
+  };
+  /** 评分摘要（S4 后填充） */
+  score?: {
+    total: number;
+    grade: string;
+    pixel: number;
+    visual: number;
+    structure: number | null;
+    fidelity: number | null;
+  };
+}
+
+/** 状态 → 人话标签（前端 tab 用） */
+export const STATUS_LABEL: Record<JobStatus, string> = {
+  S0: "排队中",
+  S1: "采集中",
+  S2: "采集完成",
+  S3: "生成中",
+  S4: "已完成",
+  FAILED: "失败",
+};
+
+/** 状态是否终态（终态后不再接受新事件） */
+export function isTerminal(s: JobStatus): boolean {
+  return s === "S4" || s === "FAILED";
+}
+
+/**
+ * 状态转移表。
+ *
+ * 刻意用**显式白名单**而不是「随便跳」：
+ * 非法转移直接拒绝并返回原因，避免出现「S4 又跳回 S1」这种让前端状态撕裂的情况。
+ */
+const TRANSITIONS: Record<JobStatus, JobStatus[]> = {
+  S0: ["S1", "FAILED"],
+  S1: ["S2", "FAILED"],
+  S2: ["S3", "FAILED"],
+  S3: ["S4", "FAILED"],
+  S4: [],
+  FAILED: [],
+};
+
+export interface TransitionResult {
+  ok: boolean;
+  /** 转移后的完整状态（ok=false 时原样返回） */
+  state: JobState;
+  /** ok=false 时的原因，进日志 */
+  error?: string;
+}
+
+/**
+ * 推进状态。纯函数：不修改入参，返回新对象。
+ *
+ * @param state 当前状态
+ * @param to    目标状态
+ * @param patch 同时要写入的字段（message / steps / score 等）
+ */
+export function transition(
+  state: JobState,
+  to: JobStatus,
+  patch: Partial<Omit<JobState, "id" | "status" | "seq">> = {},
+  now: string = new Date().toISOString(),
+): TransitionResult {
+  if (isTerminal(state.status)) {
+    return { ok: false, state, error: `状态已是终态 ${state.status}，不能再转 ${to}` };
+  }
+  // 允许「同状态更新」：S3 内部从「生成中」刷成「比对中」只是消息变化，
+  // 状态仍为 S3。实测没这条会导致「生成完成」那条消息被吞（报非法转移 S3→S3）。
+  const sameState = to === state.status;
+  if (!sameState && !TRANSITIONS[state.status].includes(to)) {
+    return {
+      ok: false,
+      state,
+      error: `非法转移 ${state.status} → ${to}（允许：${TRANSITIONS[state.status].join(",") || "无"}）`,
+    };
+  }
+  // 运行时防护：Omit 只是编译期约束，patch 若从 JSON/网络来仍可能带 id/status/seq。
+  // 显式剔除，保证「不可被 patch 覆盖」的字段真的受保护。
+  const { id: _i, status: _s, seq: _q, createdAt: _c, ...safePatch } = patch as Partial<JobState>;
+  void _i;
+  void _s;
+  void _q;
+  void _c;
+  return {
+    ok: true,
+    state: {
+      ...state,
+      ...safePatch,
+      status: to,
+      seq: state.seq + 1, // 同状态更新也让 seq 前进，SSE 才能推送新快照
+      updatedAt: now,
+    },
+  };
+}
+
+/** 创建初始任务（S0） */
+export function createJob(id: string, url: string, now: string = new Date().toISOString()): JobState {
+  return {
+    id,
+    url,
+    status: "S0",
+    seq: 0,
+    createdAt: now,
+    updatedAt: now,
+    message: "已加入队列，等待开始",
+    steps: [],
+  };
+}
+
+/**
+ * 失败时的标准出路。
+ *
+ * `docs/03-交互规范` 要求「错误有 2 个出路」。这里按失败阶段给不同的出路，
+ * 而不是笼统「请重试」——笼统的建议等于没建议。
+ */
+export function failureFor(stage: "capture" | "build" | "verify", code: string, reason: string): JobState["failure"] {
+  const retry = "检查 URL 是否可公开访问，确认后重试";
+  switch (stage) {
+    case "capture":
+      return {
+        code,
+        reason,
+        actionRetry: retry,
+        actionFallback: "换一个静态页面试试（当前版本不支持需登录/强交互的页面）",
+      };
+    case "build":
+      return {
+        code,
+        reason,
+        actionRetry: "重新生成一次（采集数据已保留，无需重采）",
+        actionFallback: "下载采集快照（JSON + 截图），手动检查后反馈",
+      };
+    case "verify":
+      return {
+        code,
+        reason,
+        actionRetry: "重新比对（产物已生成，通常重跑即可）",
+        actionFallback: "跳过评分直接下载产物（产物本身可用）",
+      };
+  }
+}

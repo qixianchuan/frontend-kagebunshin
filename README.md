@@ -34,6 +34,7 @@
 | [docs/18-iframe采集与不可还原区剔除.md](docs/18-iframe采集与不可还原区剔除.md) | iframe src 采集、不可还原区从评分剔除（修 2 处错误归因） | v1 |
 | [docs/19-内容保真度审计.md](docs/19-内容保真度审计.md) | 保真度审计：交互全丢/SVG 不可逆丢失等 5 个像素分掩盖的缺陷 | v1 |
 | [docs/20-D6-模板与可读类名.md](docs/20-D6-模板与可读类名.md) | D6 五类模板识别 + 可读类名 + 判定注释（像素零变化） | v1 |
+| [docs/21-D10-D12-Web工作台.md](docs/21-D10-D12-Web工作台.md) | D10~D12 Web 工作台 5 屏 + SSE 断线续传 + 失败两出路 + zip 下载 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -69,9 +70,10 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 437 个单测（27 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端口径）
+npm test                    # 455 个单测（28 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端口径）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
+npm run web                 # Web 工作台（粘 URL → 采集 → 生成 → 评分 → 下载 zip）http://127.0.0.1:5173
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
 npm run check-output        # 真实浏览器打开每个产物，查 console 错误/失败请求/破图

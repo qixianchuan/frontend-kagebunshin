@@ -1,0 +1,71 @@
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import JSZip from "jszip";
+
+/**
+ * 把一个产物目录打成 zip。
+ *
+ * ## 为什么用 jszip 而不是自己写 store 模式
+ *
+ * 自己写 zip 需要手算 CRC32、本地文件头、中央目录——约 150 行且容易在
+ * 中文文件名 / UTF-8 标志位 / 大文件上出错。jszip 是纯 JS、零原生依赖、
+ * 3MB 不到，装它比自研更省事且更可靠。
+ *
+ * ## 保留目录结构
+ *
+ * 产物是 `index.html + css/style.css + assets/*`，**结构必须保留**——
+ * 打平会把相对引用全打断。所以按相对路径写入 zip。
+ */
+export async function zipDir(dir: string): Promise<Buffer> {
+  const zip = new JSZip();
+
+  async function walk(cur: string, prefix: string): Promise<void> {
+    const entries = await readdir(cur, { withFileTypes: true });
+    for (const e of entries) {
+      const full = path.join(cur, e.name);
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        await walk(full, rel);
+      } else if (e.isFile()) {
+        // 跳过 diff.png / render.png 这类比对中间产物以外的？不跳——
+        // 用户可能想看 diff；只跳过体积大的 render.png（与 shots 重复）。
+        if (e.name === "render.png") continue;
+        zip.file(rel, await readFile(full));
+      }
+    }
+  }
+  await walk(dir, "");
+
+  // 附带一份「怎么用」说明，降低用户拿到 zip 后的困惑
+  zip.file(
+    "如何查看.txt",
+    [
+      "这个压缩包是网页分身产物。",
+      "",
+      "1. 解压后双击 index.html 即可在浏览器打开（无需服务器）。",
+      "2. 若图片不显示，请确认 assets/ 与 css/ 目录与 index.html 在同一层。",
+      "3. report.json 是还原度报告：总分 / 分区域差异 / 未达标项。",
+      "4. diff.png 是与原站的差异热力图（红色为差异处）。",
+      "",
+      "注意：产物是「静态像素级克隆」，链接可点、文字可改，",
+      "但表单提交、登录等动态交互不保留。",
+    ].join("\n"),
+  );
+
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+}
+
+/** 统计目录大小（供前端展示「将下载 xx MB」） */
+export async function dirSize(dir: string): Promise<number> {
+  let total = 0;
+  async function walk(cur: string): Promise<void> {
+    for (const e of await readdir(cur, { withFileTypes: true })) {
+      const full = path.join(cur, e.name);
+      if (e.isDirectory()) await walk(full);
+      else if (e.isFile()) total += (await stat(full)).size;
+    }
+  }
+  if (!(await stat(dir).catch(() => null))) return 0;
+  await walk(dir);
+  return total;
+}

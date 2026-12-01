@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分身工作台 · 前端影分身之术</title>
+<!-- 内联 favicon，避免浏览器自动请求 /favicon.ico 产生 404 噪音 -->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2342b883%22/><text x=%2216%22 y=%2222%22 font-size=%2218%22 text-anchor=%22middle%22 fill=%22white%22>分</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">前端影分身之术<span class="tag">工作台</span></div>
+  <div class="hint">粘贴网址 → 采集 → 生成 → 评分 → 下载</div>
+</header>
+
+<nav class="steps" id="steps">
+  <div class="step" data-step="1"><b>①</b> 粘 URL</div>
+  <div class="step" data-step="2"><b>②</b> 采集</div>
+  <div class="step" data-step="3"><b>③</b> 采集报告</div>
+  <div class="step" data-step="4"><b>④</b> 生成 + 评分</div>
+  <div class="step" data-step="5"><b>⑤</b> 下载</div>
+</nav>
+
+<main>
+  <!-- 屏 1：粘 URL -->
+  <section class="screen" id="screen-1">
+    <h1>把这个页面变一个分身</h1>
+    <p class="sub">输入一个公开网页地址，我们会采集它的结构与样式，生成一份可打开、可修改的静态克隆。</p>
+    <form id="url-form" class="url-form">
+      <input id="url-input" type="url" placeholder="https://example.com" autocomplete="off" required>
+      <button type="submit" id="start-btn">开始生成</button>
+    </form>
+    <div class="tips">
+      <div>✓ 支持：静态站、文档站、企业官网</div>
+      <div>✗ 暂不支持：需要登录的页面、强交互应用（表单/购物车）</div>
+    </div>
+    <div class="error-box" id="url-error" hidden></div>
+  </section>
+
+  <!-- 屏 2：进行中（采集 + 生成合并展示进度，单屏站会跳过屏 3） -->
+  <section class="screen" id="screen-2" hidden>
+    <h1 id="progress-title">正在采集…</h1>
+    <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+    <p class="sub" id="progress-msg">—</p>
+    <ul class="step-log" id="step-log"></ul>
+    <div class="failure" id="failure-box" hidden>
+      <h3>这一步没成功</h3>
+      <p id="failure-reason"></p>
+      <div class="failure-actions">
+        <button id="act-retry" class="primary"></button>
+        <button id="act-fallback"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 屏 3：采集报告（单屏站自动跳过） -->
+  <section class="screen" id="screen-3" hidden>
+    <h1>采集完成</h1>
+    <div class="cards" id="capture-cards"></div>
+    <button class="primary" id="to-generate">继续生成分身 →</button>
+  </section>
+
+  <!-- 屏 4：生成 + 评分卡 -->
+  <section class="screen" id="screen-4" hidden>
+    <h1>分身评分</h1>
+    <div class="score-row" id="score-row"></div>
+    <div class="compare">
+      <figure>
+        <figcaption>原站截图</figcaption>
+        <img id="img-orig" alt="原站截图">
+      </figure>
+      <figure>
+        <figcaption>分身截图</figcaption>
+        <img id="img-render" alt="分身截图">
+      </figure>
+      <figure>
+        <figcaption>差异热力图</figcaption>
+        <img id="img-diff" alt="差异图">
+      </figure>
+    </div>
+    <button class="primary" id="to-download">下一步：下载产物 →</button>
+  </section>
+
+  <!-- 屏 5：下载 + 预览 -->
+  <section class="screen" id="screen-5" hidden>
+    <h1>拿到你的分身</h1>
+    <p class="sub">解压后双击 <code>index.html</code> 即可在浏览器打开，无需服务器。</p>
+    <div class="download-row">
+      <a id="download-btn" class="primary" href="#">下载 zip</a>
+      <a id="preview-btn" class="secondary" target="_blank" rel="noopener">在新标签打开预览</a>
+    </div>
+    <div class="artifacts" id="artifacts"></div>
+    <button class="link-btn" id="new-job">← 再做一个</button>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

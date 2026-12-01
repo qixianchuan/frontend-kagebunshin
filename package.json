@@ -14,7 +14,10 @@
     "e2e": "tsx scripts/e2e.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run test"
+    "check": "npm run typecheck && npm run test",
+    "web": "tsx packages/web/src/server.ts",
+    "typecheck:web": "tsc -p packages/web/tsconfig.json --noEmit",
+    "typecheck:all": "npm run typecheck && npm run typecheck:web"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -23,5 +26,8 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "jszip": "^3.10.2"
   }
 }

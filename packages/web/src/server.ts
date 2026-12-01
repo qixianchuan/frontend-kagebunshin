@@ -1,0 +1,407 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import path from "node:path";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { runCapture, runBuild } from "../../core/src/pipeline";
+import { verifyJob } from "../../core/src/verify/verify";
+import type { VerifyReport } from "../../core/src/verify/report";
+import {
+  createJob,
+  failureFor,
+  transition,
+  STATUS_LABEL,
+  isTerminal,
+  type JobState,
+  type StepRecord,
+} from "./job-state.js";
+
+/**
+ * D10 + D11 + D12 的服务器：单进程、内存任务表、SSE 推进度、文件系统存产物。
+ *
+ * ## 刻意的最小架构（对齐 docs/04 §3.1）
+ *
+ * 没有数据库、没有队列、没有对象存储。任务状态就是一个 Map，重启即丢。
+ * MVP 阶段这是**特性不是缺陷**：少三个运维面，就能把精力放在「用户能否自己走通」。
+ *
+ * ## 为什么裸 http 而不引 Express/Fastify
+ *
+ * 路由只有 6 条（见 ROUTES），依赖越少越不容易在评审时被第三方漏洞牵连。
+ * 静态文件服务也就 40 行，没必要为此拉一个框架。
+ */
+
+const PORT = Number(process.env.KAGE_WEB_PORT ?? 5173);
+const HOST = process.env.KAGE_WEB_HOST ?? "127.0.0.1";
+/** 产物根目录。默认 ./jobs，与 CLI 一致 */
+const JOBS_ROOT = path.resolve(process.env.KAGE_JOBS_ROOT ?? "jobs");
+/** 每个 job 的产物根（jobs/<id>/out） */
+const OUT_DIR_NAME = "out";
+
+// ---------------- 内存任务表 ----------------
+
+interface Job extends JobState {
+  /** SSE 事件缓冲，供断线重连补发（seq 之后的） */
+  events: Array<{ seq: number; payload: unknown }>;
+  /** 内部：当前 pipeline 是否正在跑，防止重复触发 */
+  running: boolean;
+  /** 该 job 的磁盘目录（jobs/<id>），采集完成后确定 */
+  jobDir?: string;
+}
+
+const jobs = new Map<string, Job>();
+
+function makeJobId(): string {
+  const d = new Date();
+  const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `${stamp}-${randomBytes(4).toString("hex")}`;
+}
+
+/** 把状态变更推给所有 SSE 订阅者，并记进事件缓冲 */
+function emit(job: Job): void {
+  const payload = snapshot(job);
+  job.events.push({ seq: job.seq, payload });
+  // 缓冲上限：500 条足够覆盖一次完整任务的所有状态变更
+  if (job.events.length > 500) job.events.shift();
+  for (const res of subscribers.get(job.id) ?? []) {
+    writeSse(res, job.seq, payload);
+  }
+}
+
+/** 对外的任务快照（去掉内部字段） */
+function snapshot(job: Job): JobState {
+  const { events: _e, running: _r, ...rest } = job;
+  return rest as JobState;
+}
+
+// ---------------- SSE 订阅 ----------------
+
+const subscribers = new Map<string, Set<ServerResponse>>();
+
+function writeSse(res: ServerResponse, seq: number, payload: unknown): void {
+  res.write(`id: ${seq}\n`);
+  res.write(`event: job\n`);
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+// ---------------- pipeline 执行 ----------------
+
+/**
+ * 跑一条完整流水线：采集 → 直译 → 比对。
+ *
+ * 每一步都：记 StepRecord → 转状态 → emit。任何一步抛错都转 FAILED，
+ * 并带 `failureFor()` 给出的两个出路。
+ */
+async function runPipeline(job: Job): Promise<void> {
+  if (job.running) return;
+  job.running = true;
+
+  const push = (to: JobState["status"], patch: Partial<JobState>): void => {
+    const r = transition(job, to, patch);
+    if (r.ok) Object.assign(job, r.state);
+    else job.message = `[内部] ${r.error}`;
+    emit(job);
+  };
+
+  const stepStart = (step: StepRecord["step"]): void => {
+    job.steps.push({ step, startedAt: new Date().toISOString() });
+  };
+  const stepEnd = (ok: boolean, detail?: string): void => {
+    const s = job.steps[job.steps.length - 1]!;
+    s.finishedAt = new Date().toISOString();
+    s.ms = Date.parse(s.finishedAt) - Date.parse(s.startedAt);
+    s.ok = ok;
+    if (detail) s.detail = detail;
+  };
+
+  try {
+    // ---- S1 采集 ----
+    push("S1", { message: "正在打开页面、采集结构与素材…" });
+    stepStart("capture");
+    const cap = await runCapture({ url: job.url, channel: process.env.KAGE_CHANNEL || "chrome" });
+    stepEnd(true, `${cap.result.nodes.length} 个节点`);
+
+    // 采集完成 → S2。顺带判「是否单屏」：scrollHeight ≤ 1.2 个视口视为单屏。
+    const vh = cap.result.meta.viewport?.height ?? 900;
+    const singlePage = cap.result.meta.scrollHeight <= vh * 1.2;
+    push("S2", {
+      message: `采集完成：${cap.result.nodes.length} 个节点，${cap.result.assets?.length ?? 0} 个素材`,
+      singlePage,
+    });
+    // 停一下让前端有机会展示采集报告屏（单屏站会跳过这屏的展示，但状态仍经过）
+    await new Promise((r) => setTimeout(r, singlePage ? 50 : 400));
+
+    // ---- S3 直译 ----
+    push("S3", { message: "正在生成分身 HTML 与样式…" });
+    stepStart("build");
+    const built = await runBuild({ jobDir: cap.dir });
+    stepEnd(true, `${built.renderedCount} 个元素`);
+    push("S3", { message: `生成完成：${built.renderedCount} 个元素，正在比对还原度…` });
+
+    // ---- 比对（仍在 S3，比对完进 S4）----
+    stepStart("verify");
+    const verify = await verifyJob(cap.dir, { channel: process.env.KAGE_CHANNEL || "chrome" });
+    stepEnd(true, `还原度 ${verify.score}`);
+
+    const report: VerifyReport = verify.report;
+    const fidelity = await readFidelity(cap.dir);
+
+    // 产物相对路径（供前端 ⑤ 下载/预览屏使用）
+    const relHtml = path.relative(cap.dir, verify.renderPath.replace(/render\.png$/, path.basename(built.htmlPath)));
+    const artifacts = {
+      html: `${OUT_DIR_NAME}/${path.basename(built.htmlPath)}`,
+      css: built.cssPath ? `${OUT_DIR_NAME}/${path.relative(path.join(cap.dir, OUT_DIR_NAME), built.cssPath)}` : undefined,
+      report: `${OUT_DIR_NAME}/report.json`,
+      diffPng: `${OUT_DIR_NAME}/diff.png`,
+      shots: [`shots/${cap.result.meta.viewport?.width ?? 1440}.png`],
+    };
+
+    push("S4", {
+      message: "完成",
+      artifacts,
+      score: {
+        total: report.total,
+        grade: report.grade,
+        pixel: verify.score,
+        visual: report.breakdown.visual,
+        structure: report.breakdown.structure,
+        fidelity,
+      },
+    });
+    // 记录 jobDir，下载/预览要用
+    job.jobDir = cap.dir;
+    void relHtml;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // 判断失败阶段：看最后一个 step
+    const last = job.steps[job.steps.length - 1]?.step ?? "capture";
+    const stage = last === "build" ? "build" : last === "verify" ? "verify" : "capture";
+    if (job.steps.length) stepEnd(false, msg.slice(0, 160));
+    const r = transition(job, "FAILED", {
+      message: `失败：${msg.split("\n")[0]!.slice(0, 120)}`,
+      failure: failureFor(stage, `${stage.toUpperCase()}_FAILED`, msg.split("\n")[0]!.slice(0, 200)),
+    });
+    if (r.ok) Object.assign(job, r.state);
+    emit(job);
+  } finally {
+    job.running = false;
+  }
+}
+
+/** 从 report.json 里读保真度（d5 之后才有，可能不存在） */
+async function readFidelity(jobDir: string): Promise<number | null> {
+  try {
+    const raw = JSON.parse(await readFile(path.join(jobDir, OUT_DIR_NAME, "report.json"), "utf8")) as {
+      fidelity?: { total?: number };
+    };
+    return typeof raw.fidelity?.total === "number" ? raw.fidelity.total : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- 路由 ----------------
+
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+
+function sendJson(res: ServerResponse, code: number, body: unknown): void {
+  res.writeHead(code, JSON_HEADERS);
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** 安全检查：只允许访问 jobs 根目录下的文件，防目录穿越 */
+function safeResolve(jobDir: string, rel: string): string | null {
+  const p = path.resolve(jobDir, rel);
+  const root = path.resolve(JOBS_ROOT);
+  if (!p.startsWith(root + path.sep)) return null;
+  return p;
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+};
+
+async function serveFile(res: ServerResponse, filePath: string): Promise<void> {
+  if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("404 Not Found");
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    "content-type": MIME[ext] ?? "application/octet-stream",
+    "cache-control": "no-store",
+  });
+  createReadStream(filePath).pipe(res);
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const u = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  const p = u.pathname;
+
+  // ---- POST /api/jobs 新建任务并启动 ----
+  if (req.method === "POST" && p === "/api/jobs") {
+    const body = JSON.parse((await readBody(req)) || "{}") as { url?: string };
+    const url = (body.url ?? "").trim();
+    if (!url) return sendJson(res, 400, { error: "缺少 url" });
+    // 复用 core 的准入校验（拦 file:// 等）
+    const { checkCaptureUrl } = await import("../../core/src/util/url.js");
+    const checked = checkCaptureUrl(url);
+    if (!checked.ok) return sendJson(res, 400, { error: checked.reason ?? "URL 不可用" });
+
+    const id = makeJobId();
+    const job: Job = { ...createJob(id, checked.href), events: [], running: false };
+    job.jobDir = path.join(JOBS_ROOT, id);
+    jobs.set(id, job);
+    emit(job);
+    // 异步启动，不阻塞响应
+    void runPipeline(job);
+    return sendJson(res, 201, { id, status: job.status });
+  }
+
+  // ---- GET /api/jobs 列表 ----
+  if (req.method === "GET" && p === "/api/jobs") {
+    return sendJson(res, 200, { jobs: [...jobs.values()].map(snapshot) });
+  }
+
+  // ---- GET /api/jobs/:id ----
+  const mJob = /^\/api\/jobs\/([^/]+)$/.exec(p);
+  if (req.method === "GET" && mJob) {
+    const job = jobs.get(mJob[1]!);
+    if (!job) return sendJson(res, 404, { error: "任务不存在" });
+    return sendJson(res, 200, snapshot(job));
+  }
+
+  // ---- GET /api/jobs/:id/events SSE ----
+  const mEv = /^\/api\/jobs\/([^/]+)\/events$/.exec(p);
+  if (req.method === "GET" && mEv) {
+    const job = jobs.get(mEv[1]!);
+    if (!job) return sendJson(res, 404, { error: "任务不存在" });
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      connection: "keep-alive",
+    });
+    // 断线重连：客户端带 Last-Event-ID 时补发之后的增量。
+    // 若 lastId 已经是当前 seq（或更大），说明客户端已是最新，不重复推。
+    // 实测问题：无脑再推一次当前快照会导致同一个 seq 出现两遍。
+    const lastId = Number(req.headers["last-event-id"] ?? "-1");
+    let sentLatest = false;
+    for (const ev of job.events) {
+      if (ev.seq > lastId) {
+        writeSse(res, ev.seq, ev.payload);
+        if (ev.seq === job.seq) sentLatest = true;
+      }
+    }
+    // 只有「补发里没包含当前最新状态」时才补推一次，保证新订阅者立刻有数据
+    if (!sentLatest) writeSse(res, job.seq, snapshot(job));
+
+    let set = subscribers.get(job.id);
+    if (!set) {
+      set = new Set();
+      subscribers.set(job.id, set);
+    }
+    set.add(res);
+    if (isTerminal(job.status)) {
+      // 终态后 1 秒关闭连接，避免客户端挂着不释放
+      setTimeout(() => res.end(), 1000);
+    }
+    req.on("close", () => {
+      set!.delete(res);
+    });
+    return;
+  }
+
+  // ---- GET /files/:id/* 产物文件（预览 + 素材） ----
+  const mFile = /^\/files\/([^/]+)\/(.+)$/.exec(p);
+  if (mFile) {
+    const job = jobs.get(mFile[1]!);
+    if (!job) return sendJson(res, 404, { error: "任务不存在" });
+    const jobDir = job.jobDir ?? path.join(JOBS_ROOT, job.id);
+    const filePath = safeResolve(jobDir, decodeURIComponent(mFile[2]!));
+    if (!filePath) return sendJson(res, 403, { error: "路径不允许" });
+    return serveFile(res, filePath);
+  }
+
+  // ---- GET /api/jobs/:id/download 下载 zip ----
+  const mDl = /^\/api\/jobs\/([^/]+)\/download$/.exec(p);
+  if (req.method === "GET" && mDl) {
+    const job = jobs.get(mDl[1]!);
+    if (!job) return sendJson(res, 404, { error: "任务不存在" });
+    const jobDir = job.jobDir ?? path.join(JOBS_ROOT, job.id);
+    const outDir = path.join(jobDir, OUT_DIR_NAME);
+    if (!existsSync(outDir)) return sendJson(res, 409, { error: "产物尚未生成" });
+    const { zipDir } = await import("./zip.js");
+    const buf = await zipDir(outDir);
+    res.writeHead(200, {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="kage-${job.id}.zip"`,
+      "content-length": String(buf.length),
+    });
+    res.end(buf);
+    return;
+  }
+
+  // ---- 静态前端 ----
+  if (req.method === "GET") {
+    const webRoot = path.resolve(import.meta.dirname ?? ".", "../public");
+    const rel = p === "/" ? "/index.html" : p;
+    const filePath = path.join(webRoot, path.normalize(rel).replace(/^(\.\.[/\\])+/, ""));
+    if (existsSync(filePath) && statSync(filePath).isFile()) {
+      return serveFile(res, filePath);
+    }
+    // SPA 兜底要克制：只对「不像静态资源、也不像 API/文件」的路径兜底到 index.html。
+    //
+    // 实测问题：无差别兜底会把 `/files/../../package.json`（被 URL 规范化成
+    // `/package.json`）、`/api/不存在` 全返回 index.html 200，
+    // **吞掉 404 语义**——调用方与排障都分不清「没这个资源」和「页面正常」。
+    const looksLikeAsset = /\.[a-z0-9]+$/i.test(p);
+    const isApiOrFiles = p.startsWith("/api/") || p.startsWith("/files/");
+    if (!looksLikeAsset && !isApiOrFiles) {
+      const idx = path.join(webRoot, "index.html");
+      if (existsSync(idx)) return serveFile(res, idx);
+    }
+  }
+
+  sendJson(res, 404, { error: "未找到" });
+}
+
+/** 供测试与 CLI 复用：创建 server 但不 listen */
+export function createWebServer() {
+  return createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    });
+  });
+}
+
+/** 供测试读取任务表 */
+export function __getJobs(): Map<string, Job> {
+  return jobs;
+}
+
+// 直接运行时 listen
+const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith("server.ts");
+if (isMain) {
+  await mkdir(JOBS_ROOT, { recursive: true });
+  createWebServer().listen(PORT, HOST, () => {
+    console.log(`kage 工作台已启动：http://${HOST}:${PORT}`);
+    console.log(`产物根目录：${JOBS_ROOT}`);
+  });
+}
+
+export { STATUS_LABEL };
