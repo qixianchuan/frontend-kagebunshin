@@ -3,6 +3,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { capture } from "./capture/capture";
 import { archive } from "./capture/archive";
+import { serve } from "./capture/serve";
 import { transpile, type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture, type CaptureResult } from "./ir/schema";
@@ -317,11 +318,42 @@ async function main(): Promise<void> {
     const failA = out.assets.filter((a) => a.status === "fail").length;
     console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);
     console.log(`  引用重写 本地化 ${out.rewrite.htmlRewritten} 处 / 保留远程 ${out.rewrite.htmlKeptRemote} 处 / CSS 文件 ${out.rewrite.cssFilesRewritten}`);
-    console.log(`  打开方式：双击 ${path.basename(out.htmlPath)}（无需服务器）`);
+    console.log(`  本地预览：npm run kage -- serve ${path.basename(out.dir)}（ES Module 需 HTTP，file:// 会被 CORS 拦）`);
     if (out.warnings.length) {
       console.log(`\n⚠ 提示 ${out.warnings.length} 条：`);
       for (const w of out.warnings.slice(0, 5)) console.log(`  · ${w}`);
     }
+    return;
+  }
+
+  if (cmd === "serve") {
+    // 托管归档产物（ES Module 必须走 HTTP，见 serve.ts 顶部说明）
+    const jobArg = rest[0];
+    if (!jobArg) throw new Error("用法：kage serve <jobDir|latest> [--port 8080]");
+    // 归档产物站点根是 <job>/site；兼容直接传 site 目录
+    let siteDir: string;
+    if (jobArg.endsWith("site") || jobArg.endsWith("site/") || jobArg.endsWith("site\\")) {
+      siteDir = jobArg;
+    } else {
+      const jobDir = await resolveJobDir(jobArg, flags.out ?? "jobs", "archive.meta.json");
+      siteDir = path.join(jobDir, "site");
+    }
+    const port = flags.port ? Number(flags.port) : 8080;
+    const entry = flags.entry ?? "index.html";
+    const h = await serve(siteDir, { port, entry });
+    console.log(`\n✔ 已在本地托管归档产物`);
+    console.log(`  站点根  ${siteDir}`);
+    console.log(`  访问    ${h.url}`);
+    console.log(`  停止    Ctrl+C\n`);
+    // 阻塞：让服务常驻直到用户 Ctrl+C
+    await new Promise<void>((resolve) => {
+      process.on("SIGINT", () => {
+        h.close().then(() => {
+          console.log("\n已停止。");
+          resolve();
+        });
+      });
+    });
     return;
   }
 

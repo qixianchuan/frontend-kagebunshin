@@ -1,11 +1,11 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { checkCaptureUrl } from "../util/url";
 import { checkAssetUrl } from "../util/urlguard";
 import { iterCssUrls } from "../util/cssurl";
 import { shortHash, makeJobId } from "../util/hash";
-import { buildAssetMap, rewriteHtmlRefs, rewriteCssDir } from "./rewrite";
+import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, urlToSitePath } from "./rewrite";
 
 /**
  * 源稿归档（source archive）——「直接扒网站源码」路径。
@@ -62,6 +62,10 @@ export interface ArchiveResult {
   meta: { url: string; finalUrl: string; title: string; httpStatus?: number; htmlBytes: number };
   /** 引用路径重写统计 */
   rewrite: { htmlRewritten: number; htmlKeptRemote: number; cssFilesRewritten: number };
+  /** 站点根目录（产物里镜像原站结构的位置），kage serve 指向它 */
+  siteDir: string;
+  /** HTML 在 siteDir 下的相对路径 */
+  htmlRel: string;
   warnings: string[];
 }
 
@@ -73,6 +77,50 @@ const DEFAULT_ARGS = [
   "--disable-dev-shm-usage",
   "--disable-blink-features=AutomationControlled",
 ];
+
+
+/**
+ * 预热 SPA 路由 chunk：点几个站内导航链接，强制触发路由懒加载。
+ *
+ * 为什么需要：VuePress/VitePress 的页面数据是 `import()` 懒加载的，且运行时会把
+ * `x.md.HASH.js` 改写成 `x.md.HASH.lean.js` —— 这个 URL 在源码里不存在，只有真点进去才请求。
+ * 不预热 → 只拿到首页 chunk，点其它页/展开菜单时 404、交互静默失效（实测踩过）。
+ */
+async function warmRouteChunks(page: Page): Promise<void> {
+  // 找侧边栏/导航里的站内链接（同源、非锚点），点 3~5 个
+  const hrefs = await page.evaluate(() => {
+    const set = new Set<string>();
+    const anchors = Array.from(document.querySelectorAll('a[href]')) as HTMLAnchorElement[];
+    for (const a of anchors) {
+      const h = a.getAttribute("href") || "";
+      if (!h || h.startsWith("#") || /^(mailto|tel|javascript):/i.test(h)) continue;
+      try {
+        const u = new URL(h, location.href);
+        if (u.origin !== location.origin) continue;
+        if (u.pathname === location.pathname) continue;
+        set.add(u.pathname);
+      } catch {
+        /* skip */
+      }
+      if (set.size >= 6) break;
+    }
+    return [...set].slice(0, 5);
+  });
+  for (const path of hrefs) {
+    try {
+      await page.goto(new URL(path, page.url()).href, { waitUntil: "domcontentloaded", timeout: 15000 });
+      await page.waitForTimeout(700);
+    } catch {
+      /* 单页失败不影响其它 */
+    }
+  }
+  // 回到原页面，保证最终 outerHTML 是目标页
+  try {
+    await page.goBack({ waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}
 
 async function launchBrowser(channel?: string): Promise<Browser> {
   const candidates = channel ? [channel] : ["chrome", "msedge", ""];
@@ -231,10 +279,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const log = options.onProgress ?? (() => {});
   const jobId = makeJobId(checked.href);
   const dir = path.join(options.outRoot ?? "jobs", jobId);
-  const assetsDir = path.join(dir, "assets");
-  const cssDir = path.join(dir, "css");
-  await mkdir(assetsDir, { recursive: true });
-  await mkdir(cssDir, { recursive: true });
+  // 产物根下的 site/ 镜像原站路径（见 rewrite.ts 顶部说明：ES Module 相对 import 必须靠真实目录结构）
+  const siteDir = path.join(dir, "site");
+  await mkdir(siteDir, { recursive: true });
 
   const warnings: string[] = [];
   const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -248,6 +295,31 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     log("启动浏览器…");
     browser = await launchBrowser(options.channel);
     context = await browser.newContext({ viewport, userAgent: ua, deviceScaleFactor: 1 });
+
+    // ---- 网络监听：记录浏览器真实请求过的所有资源 ----
+    //
+    // 这是扒源码最可靠的一招。静态扫 HTML/JS/grep 抓不到的东西，这里都能拿到：
+    //   - VuePress 运行时把 index.md.xxx.js 拼成 index.md.xxx.**lean**.js（源码里根本没这个 URL）
+    //   - 懒加载 chunk、运行时拼出来的字体/图片地址
+    // 实测：只扫 HTML → 59 个 JS 可用；加网络监听后 → 82 个资源、0 缺失。
+    const netSeen = new Map<string, string>(); // url -> 猜测的 kind
+    const kindOfUrl = (u: string, ct: string): string => {
+      if (ct.includes("text/css") || /\.css(\?|$)/i.test(u)) return "style";
+      if (ct.includes("javascript") || /\.m?js(\?|$)/i.test(u)) return "script";
+      if (ct.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg|avif|ico)(\?|$)/i.test(u)) return "image";
+      if (ct.startsWith("font/") || /\.(woff2?|ttf|otf|eot)(\?|$)/i.test(u)) return "font";
+      if (ct.includes("html")) return "html";
+      return "other";
+    };
+    context.on("response", (res) => {
+      const u = res.url();
+      if (!u.startsWith("http")) return;
+      // 只收会真正用到的资源类型（HTML 文档本身不收，避免把别的页面拉进来）
+      const ct = (res.headers()["content-type"] || "").toLowerCase();
+      if (ct.includes("text/html")) return;
+      if (!netSeen.has(u)) netSeen.set(u, kindOfUrl(u, ct));
+    });
+
     const page = await context.newPage();
 
     log(`打开 ${checked.href} …`);
@@ -260,9 +332,22 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     await autoScroll(page);
     await page.waitForTimeout(settleMs);
 
-    const finalUrl = page.url();
+    const finalUrl = page.url(); // 稍后预热会改 URL，故先用变量固定（见下）
     const title = await page.title().catch(() => "");
     const httpStatus = resp?.status();
+
+    // 资源在产物里的落盘相对路径：同源按 URL 路径镜像，跨域放 _ext/<host>/ 下防同名冲突
+    const siteOrigin = (() => { try { return new URL(finalUrl).origin; } catch { return ""; } })();
+    const localRelFor = (absUrl: string): string => {
+      try {
+        const u = new URL(absUrl);
+        if (u.origin === siteOrigin) return urlToSitePath(absUrl);
+        const host = u.host.replace(/[^a-z0-9.:-]/gi, "_");
+        return `_ext/${host}/${urlToSitePath(absUrl)}`;
+      } catch {
+        return urlToSitePath(absUrl);
+      }
+    };
 
     log("扒取渲染后 DOM…");
     // 关键：outerHTML（含 doctype 单补齐）就是「浏览器看到的源码」
@@ -274,13 +359,26 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     })()`;
     const outer = (await page.evaluate(OUTER_SCRIPT)) as string;
 
+    // 收集 HTML 引用必须在「预热前」—— 要在目标页的 DOM 上扫，
+    // 预热会导航到别的页（实测：预热后再扫，引用全来自错误页）。
     log("收集资源引用…");
     const { tasks, cssLinks, inlineStyles } = await collectResources(page);
+
+    log("预热路由 chunk（收集懒加载资源）…");
+    // 预热放在取 outer + 收集 HTML 引用**之后**，只为让浏览器把懒加载 chunk 请求出来，
+    // 由网络监听 netSeen 捕获。它不能影响已抓到的 DOM 与 HTML 引用（那才是产物本体）。
+    await warmRouteChunks(page).catch(() => {
+      warnings.push("预热路由 chunk 时部分点击失败（不影响静态内容）");
+    });
+
+    // 并入网络监听到的资源（这是 .lean.js / 懒加载 chunk 的唯一来源）
+    for (const [u, kind] of netSeen) tasks.push({ url: u, kind });
+    log(`  HTML 引用 ${tasks.length - netSeen.size} + 网络捕获 ${netSeen.size}`);
 
     // ---- external CSS 原文 + 其内部资源引用 ----
     const cssRewriteList: string[] = []; // 只记日志用
     const cssExtraRefs: string[] = [];
-    const cssOriginMap: Record<string, string> = {}; // 本地文件名 -> 原站 URL（重写 url() 时要用）
+    const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
     for (const href of cssLinks) {
       const guard = checkAssetUrl(href);
       if (!guard.ok) {
@@ -297,12 +395,17 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           continue;
         }
         const text = await res.text();
+        if (!text) {
+          // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
+          warnings.push(`CSS 空响应，跳过：${href}`);
+          continue;
+        }
         cssRewriteList.push(href);
         cssExtraRefs.push(...cssResourceRefs(text, href));
-        // 存成 css/<hash>.css，并在清单里记下原名
-        const name = `${shortHash(href, 10)}.css`;
-        cssOriginMap[name] = href;
-        await writeFile(path.join(cssDir, name), text, "utf8");
+        const rel = localRelFor(href);
+        cssLocalMap[href] = rel;
+        await mkdir(path.dirname(path.join(siteDir, rel)), { recursive: true });
+        await writeFile(path.join(siteDir, rel), text, "utf8");
       } catch (e) {
         clearTimeout(timer);
         warnings.push(`CSS 抓取异常（${href}）：${e instanceof Error ? e.message.slice(0, 80) : ""}`);
@@ -314,54 +417,98 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       cssExtraRefs.push(...cssResourceRefs(styleText, finalUrl));
     }
 
-    // ---- 资源下载（HTML 引用 + CSS 引用，去重） ----
-    const all = new Map<string, string>(); // url -> kind
-    for (const t of tasks) all.set(t.url, t.kind);
-    for (const u of cssExtraRefs) if (!all.has(u)) all.set(u, "css-ref");
-    const allTasks = [...all.entries()].map(([url, kind]) => ({ url, kind }));
+    // ---- 资源下载：按 import 依赖递归扩展的工作队列 ----
+    //
+    // v2 关键改进：JS 的内部依赖（`import()` 代码分割）HTML 里看不到，
+    // 必须下载后再解析、发现新依赖就继续下，直到闭包稳定。
+    // 实测不做这步：vuejs 缺 4 个 chunk（PartnerJoin/ReplLoading/PartnerCard/config），
+    // 点开对应功能 404、交互静默失效。
+    const seen = new Set<string>();
+    const queue: Array<{ url: string; kind: string }> = [];
+    const enqueue = (url: string, kind: string): void => {
+      if (seen.has(url) || url.startsWith("data:") || url.startsWith("blob:")) return;
+      seen.add(url);
+      queue.push({ url, kind });
+    };
+    for (const t of tasks) enqueue(t.url, t.kind);
+    for (const u of cssExtraRefs) enqueue(u, "css-ref");
 
-    log(`下载资源 ${allTasks.length} 个（上限 ${assetLimit}）…`);
+    log("下载资源（含 JS 依赖递归）…");
     const assets: ArchiveResult["assets"] = [];
-    let done = 0;
-    // 简单并发池
+    let processed = 0;
+    let qi = 0;
     const concurrency = 5;
-    let cursor = 0;
     const worker = async (): Promise<void> => {
       for (;;) {
-        const i = cursor++;
-        if (i >= allTasks.length) return;
-        const t = allTasks[i]!;
-        if (i >= assetLimit) {
+        // 队列是动态增长的：用 qi 游标在「当前」长度内取任务；取不到且无在途任务则退出
+        if (qi >= queue.length) return;
+        const t = queue[qi++]!;
+        if (processed >= assetLimit) {
           assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过资源上限" });
           continue;
         }
+        processed++;
         const r = await fetchOne(t.url, finalUrl, ua);
-        if (r.ok && r.buf) {
-          const ext = extFromUrl(t.url, r.contentType);
-          const name = `${shortHash(t.url, 10)}${ext}`;
-          // 真正写盘 —— 只 fetch 一次、只存一次（第一版曾漏写盘，见 docs/26 §坑）
-          await writeFile(path.join(assetsDir, name), r.buf);
-          assets.push({ url: t.url, kind: t.kind, status: "ok", localPath: `assets/${name}`, bytes: r.buf.length });
+        if (r.ok && r.buf && r.buf.length > 0) {
+          const rel = localRelFor(t.url);
+          const abs = path.join(siteDir, rel);
+          await mkdir(path.dirname(abs), { recursive: true });
+          await writeFile(abs, r.buf);
+          assets.push({ url: t.url, kind: t.kind, status: "ok", localPath: rel, bytes: r.buf.length });
+          // JS：解析内部 import，发现的依赖入队（用该 JS 的 URL 作 base 解析相对路径）
+          if (/\.m?js$/i.test(new URL(t.url).pathname) && r.buf.length < 5_000_000) {
+            const jsText = r.buf.toString("utf8");
+            for (const ref of extractJsImportRefs(jsText)) {
+              try {
+                const abs2 = new URL(ref, t.url).href;
+                enqueue(abs2, "js-dep");
+              } catch {
+                /* 非法引用跳过 */
+              }
+            }
+          }
         } else {
-          assets.push({ url: t.url, kind: t.kind, status: "fail", error: r.error });
+          assets.push({ url: t.url, kind: t.kind, status: "fail", error: r.error ?? "空响应" });
         }
-        done++;
-        if (done % 20 === 0) log(`  已处理 ${done}/${allTasks.length}`);
+        if (processed % 25 === 0) log(`  已处理 ${processed}（队列 ${queue.length}）`);
       }
     };
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    // 并发 worker 会各自因 queue 暂时为空而退出；用轮询把新增任务消化完
+    for (let round = 0; round < 50; round++) {
+      const before = qi;
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      if (qi >= queue.length) break; // 队列已耗尽
+      if (qi === before) break; // 没有进展，防死循环
+    }
 
-    log("重写引用路径（原站绝对路径 → 本地相对路径）…");
+    log("重写引用路径（镜像路径 + 相对化）…");
     const assetMap = buildAssetMap(assets);
-    const rw = rewriteHtmlRefs(outer, finalUrl, assetMap);
-    const cssRw = await rewriteCssDir(cssDir, cssOriginMap, assetMap);
+    // HTML 的落盘位置 = 原站路径（同源镜像），如 /guide/quick-start → site/guide/quick-start.html
+    const htmlRel = (() => {
+      const p = localRelFor(finalUrl);
+      return p.endsWith(".html") || p.endsWith(".htm") ? p : p.replace(/\/$/, "") + ".html";
+    })();
+    const rw = rewriteHtmlRefs(outer, finalUrl, htmlRel, assetMap);
+
+    // 逐个重写 external CSS 里的 url()（base = 该 CSS 原站 URL，相对化基准 = 它的本地路径）
+    let cssFilesRewritten = 0;
+    for (const [cssUrl, cssRel] of Object.entries(cssLocalMap)) {
+      const full = path.join(siteDir, cssRel);
+      const text = await readFile(full, "utf8").catch(() => "");
+      if (!text) continue;
+      const cr = rewriteCssText(text, cssUrl, cssRel, assetMap);
+      for (const u of cr.unresolved) rw.unresolved.add(u);
+      await writeFile(full, cr.text, "utf8");
+      cssFilesRewritten++;
+    }
     if (rw.unresolved.size > 0) {
       warnings.push(`${rw.unresolved.size} 个资源未本地化（保留远程 URL，联网时可加载）`);
     }
 
     log("写出产物…");
-    const htmlPath = path.join(dir, "source.html");
-    await writeFile(htmlPath, rw.html, "utf8");
+    const htmlPath = path.join(siteDir, htmlRel);
+    await mkdir(path.dirname(htmlPath), { recursive: true });
+    await writeFile(htmlPath, rw.text, "utf8");
     // 附加信息（下一步做路径重写时要用）
     await writeFile(
       path.join(dir, "archive.meta.json"),
@@ -375,10 +522,12 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           htmlBytes: Buffer.byteLength(outer, "utf8"),
           cssLinks,
           inlineStyleCount: inlineStyles.length,
+          htmlRel,
+          siteRoot: "site",
           assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
           warnings,
-          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten: cssRw.files },
-          note: "outerHTML（渲染后）+ 资源本地化 + 引用路径重写",
+          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten },
+          note: "outerHTML（渲染后）+ 资源按原站目录结构镜像到 site/ + 引用相对化",
         },
         null,
         2,
@@ -396,13 +545,50 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       inlineStyleCount: inlineStyles.length,
       assets,
       meta: { url: checked.href, finalUrl, title, httpStatus, htmlBytes: Buffer.byteLength(outer, "utf8") },
-      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten: cssRw.files },
+      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten },
+      siteDir,
+      htmlRel,
       warnings,
     };
   } finally {
     await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
   }
+}
+
+
+/**
+ * 从一段 JS 源码里提取「相对 import / 动态 import / export from」的目标（原样字符串）。
+ *
+ * 为什么需要：JS 的内部依赖（尤其 `import()` 代码分割）不会出现在 HTML 里，
+ * 只靠「扫 HTML 资源属性」永远抓不到 —— 实测 vuejs 缺 4 个 chunk（PartnerJoin 等），
+ * 它们只被别的 JS 动态 import，结果点开对应功能就 404、交互静默失效。
+ *
+ * 覆盖三类：
+ *   import ... from "./chunks/x.js"
+ *   import "./chunks/x.js"
+ *   import("./chunks/x.js")            ← 动态（Vue Router 懒加载全走这个）
+ *   export ... from "./chunks/x.js"
+ *
+ * 只取「相对路径」与「http(s) 绝对」两种；不含 bare import（node_modules 名，运行时无意义）。
+ */
+export function extractJsImportRefs(js: string): string[] {
+  const out: string[] = [];
+  // from "..." / import("...") / import "..."
+  const patterns = [
+    /\bfrom\s*["']([^"']+)["']/g,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /\bimport\s+["']([^"']+)["']/g,
+  ];
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(js))) {
+      const spec = m[1]!.trim();
+      if (spec.startsWith("./") || spec.startsWith("../") || /^https?:/i.test(spec)) out.push(spec);
+    }
+  }
+  return out;
 }
 
 function extFromUrl(url: string, contentType?: string): string {

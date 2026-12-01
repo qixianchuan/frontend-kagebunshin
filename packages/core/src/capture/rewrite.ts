@@ -1,189 +1,202 @@
-import { readFile, writeFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { rewriteCssUrls } from "../util/cssurl";
 
 /**
- * 把源稿归档里的「原站绝对/相对引用」重写成「本地相对路径」。
+ * 「扒源码」的引用重写核心（v2：镜像原站目录结构）。
  *
- * ## 为什么这一步是扒源码路线的生死线
+ * ## 为什么 v1 的「全拍平到 assets/」是错的
  *
- * 扒下来的 outerHTML 里，引用长这样：
- *   <script src="/assets/app.DvdNq53D.js">          （原站绝对路径）
- *   <link href="/assets/style.css">
- *   <img src="https://cdn.example.com/x.png">
- * 原站在 https://cn.vuejs.org 下有这些资源；但产物是 `file:///.../source.html`，
- * 于是 `/assets/app.js` 被解析成 `file:///C:/assets/app.js` —— 全 404。
+ * 实测 vuejs 内页：59 个 JS 全 net::ERR_FAILED，页面交互全废。根因不是 JS 坏了，
+ * 是 ES Module 内部的相对 import：
  *
- * 实测：不重写时，直接打开产物文字只剩 44 字（0.9%）；用 HTTP 根目录托管时 6180 字（完整）。
- * **差别全在引用路径上。**
+ *   assets/app.js  里写着  import "./chunks/runtime-core.js"
  *
- * ## 重写规则
+ * v1 把 /assets/chunks/runtime-core.js 拍平存成 assets/runtime-core.js，
+ * 于是 app.js 去 assets/chunks/runtime-core.js 找 → 404 → 整个模块树崩。
  *
- * 1. 绝对 URL（https://）→ 先看 assets 清单里有没有下到 → 有则换成本地相对路径
- * 2. 站内绝对路径（/assets/x）→ 用原站 origin 拼成绝对 URL → 查清单 → 换本地
- * 3. 相对路径（./x、x）→ 用「该文件所在原站 URL」做 base 拼绝对 → 查清单 → 换本地
- * 4. data: / #锚点 / javascript: → 原样保留
- * 5. 查不到本地副本 → **保留原远程 URL**（联网时还能加载，比换成死链强）
+ * ## v2 的做法：镜像原站路径
+ *
+ * 所有资源按「它在原站的 URL 路径」存到产物根下：
+ *   https://cn.vuejs.org/assets/chunks/runtime-core.js → <job>/site/assets/chunks/runtime-core.js
+ * HTML 存为 <job>/site/<finalUrl 的路径>。
+ *
+ * 这样：**相对引用天然成立**。重写只负责把「绝对路径 / 跨域 URL」统一成「相对当前文件的路径」，
+ * 保证 file:// 或任意 http 根下都能解析。
  */
 
-export interface RewriteResult {
-  htmlRewritten: number;
-  htmlKeptRemote: number;
-  cssFilesRewritten: number;
-  unresolved: string[];
+/** 把绝对 URL 映射成相对站点根的路径（不含前缀，纯 URL pathname） */
+export function urlToSitePath(absUrl: string): string {
+  let p: string;
+  try {
+    const u = new URL(absUrl);
+    p = decodeURIComponent(u.pathname);
+  } catch {
+    p = absUrl.replace(/[?#].*$/, "");
+  }
+  p = p.replace(/^\/+/, "");
+  if (p === "" || p.endsWith("/")) p += "index.html";
+  // 目录穿越防护 + 去掉空段/./..
+  const parts = p.split("/").filter((x) => x && x !== "." && x !== "..");
+  return parts.join("/") || "index.html";
+}
+
+/** 从 fromLocalRel 所在目录出发，指向 toLocalRel 的相对路径（posix） */
+export function relFrom(fromLocalRel: string, toLocalRel: string): string {
+  const fromDir = path.posix.dirname("/" + fromLocalRel.replace(/^\/+/, ""));
+  const rel = path.posix.relative(fromDir, "/" + toLocalRel.replace(/^\/+/, ""));
+  return rel.replace(/^\/+/, "") || path.posix.basename(toLocalRel);
 }
 
 /** 建「原站 URL → 本地相对路径（相对产物根）」的查找表 */
 export function buildAssetMap(assets: Array<{ url: string; localPath?: string; status: string }>): Map<string, string> {
   const m = new Map<string, string>();
   for (const a of assets) {
-    if (a.status === "ok" && a.localPath) m.set(a.url, a.localPath);
+    if (a.status === "ok" && a.localPath) {
+      m.set(a.url, a.localPath);
+      try {
+        const u = new URL(a.url);
+        u.hash = "";
+        if (!m.has(u.href)) m.set(u.href, a.localPath);
+      } catch {
+        /* ignore */
+      }
+    }
   }
   return m;
 }
 
-/** 把一个「可能是相对/绝对」的引用，解析成绝对 URL（resolveBase 是该引用所在文档的 URL） */
-function toAbsolute(ref: string, resolveBase: string): string | null {
+/** 在资产表里查该绝对 URL 的本地路径（容忍 query/hash 差异） */
+function lookup(abs: string, map: Map<string, string>): string | undefined {
+  const hit = map.get(abs);
+  if (hit) return hit;
+  try {
+    const u = new URL(abs);
+    u.hash = "";
+    const a = map.get(u.href);
+    if (a) return a;
+    u.search = "";
+    return map.get(u.href);
+  } catch {
+    return undefined;
+  }
+}
+
+function toAbsolute(ref: string, base: string): string | null {
   const t = ref.trim();
   if (!t) return null;
-  if (/^(data:|blob:|javascript:|mailto:|tel:|#)/i.test(t)) return null; // 不处理
+  if (/^(data:|blob:|javascript:|mailto:|tel:|#)/i.test(t)) return null;
   try {
-    return new URL(t, resolveBase).href;
+    return new URL(t, base).href;
   } catch {
     return null;
   }
 }
 
-/** 去掉 URL 的 hash 与查询串，用于查资产表（资产是按无 hash 的完整 URL 存的） */
-function urlCandidates(abs: string): string[] {
-  const out = [abs];
-  try {
-    const u = new URL(abs);
-    u.hash = "";
-    out.push(u.href);
-    // 有些资源表存的是带 query 的，有些不带；两种都试
-    const noQuery = new URL(abs);
-    noQuery.hash = "";
-    noQuery.search = "";
-    if (!out.includes(noQuery.href)) out.push(noQuery.href);
-  } catch {
-    /* ignore */
-  }
-  return out;
-}
-
-/** 在资产表里找到该绝对 URL 对应的本地路径（容忍 query/hash 差异） */
-function lookup(abs: string, map: Map<string, string>): string | undefined {
-  for (const cand of urlCandidates(abs)) {
-    const hit = map.get(cand);
-    if (hit) return hit;
-  }
-  return undefined;
+export interface RewriteOut {
+  text: string;
+  rewritten: number;
+  keptRemote: number;
+  unresolved: Set<string>;
 }
 
 /**
- * 重写 HTML 里的资源引用属性。
+ * 重写 HTML 里的资源引用。
  *
- * 只改「会被浏览器加载」的属性（src / srcset / poster / href of link），
- * 不动 <a href>（那是导航，改成 file:// 会让外链失效，保持原样更合理）。
+ * @param docUrl      该 HTML 在原站的 URL（解析相对引用）
+ * @param docLocalRel 该 HTML 在产物里的相对路径（算「相对当前文件」的路径）
  */
 export function rewriteHtmlRefs(
   html: string,
   docUrl: string,
+  docLocalRel: string,
   map: Map<string, string>,
-): { html: string; rewritten: number; keptRemote: number; unresolved: Set<string> } {
+): RewriteOut {
   let rewritten = 0;
   let keptRemote = 0;
   const unresolved = new Set<string>();
 
-  const replaceAttr = (full: string, attr: string, raw: string): string => {
+  const make = (raw: string): string | null => {
     const abs = toAbsolute(raw, docUrl);
-    if (!abs) return full; // data:/# 等，原样
-    const local = lookup(abs, map);
-    if (local) {
+    if (!abs) return null;
+    const target = lookup(abs, map);
+    if (target) {
       rewritten++;
-      return `${attr}="${local}"`;
+      return relFrom(docLocalRel, target);
     }
-    // 没本地副本：站内相对/绝对引用（原站根路径）在 file:// 下必死 → 尽量补成绝对远程
     keptRemote++;
     unresolved.add(abs);
-    const remote = /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
-    return `${attr}="${remote}"`;
+    return /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
   };
 
-  // src="..."
-  let out = html.replace(/(\s)(src)="([^"]*)"/gi, (_m, sp, attr, val) => replaceAttr(`${sp}${attr}="${val}"`, attr, val));
-  // poster="..."
-  out = out.replace(/(\s)(poster)="([^"]*)"/gi, (_m, sp, attr, val) => replaceAttr(`${sp}${attr}="${val}"`, attr, val));
-  // <link href="...">（只改 stylesheet / preload / icon 这类资源 link，不改 canonical 等）
-  out = out.replace(/(<link\b[^>]*?)(\s)(href)="([^"]*)"/gi, (full, pre, sp, attr, val) => {
-    if (!/rel\s*=\s*["']?[^"'>]*(stylesheet|preload|icon|apple-touch)/i.test(full)) return full;
-    const replaced = replaceAttr(`${sp}${attr}="${val}"`, attr, val);
-    return `${pre}${replaced}`;
+  let out = html;
+  out = out.replace(/(\s)(src|poster)="([^"]*)"/gi, (full, sp, attr: string, val: string) => {
+    const got = make(val);
+    return got === null ? full : `${sp}${attr}="${got}"`;
   });
-  // srcset="a 1x, b 2x"
-  out = out.replace(/(\s)(srcset)="([^"]*)"/gi, (_m, sp, attr, val: string) => {
+  out = out.replace(/(<link\b[^>]*?)(\s)(href)="([^"]*)"/gi, (full, pre, sp, attr, val: string) => {
+    if (!/rel\s*=\s*["']?[^"'>]*(stylesheet|preload|prefetch|icon|apple-touch|manifest)/i.test(full)) return full;
+    const got = make(val);
+    return got === null ? full : `${pre}${sp}${attr}="${got}"`;
+  });
+  out = out.replace(/(\s)(srcset)="([^"]*)"/gi, (_full, sp, attr, val: string) => {
     const parts = val.split(",").map((p) => {
       const seg = p.trim();
       if (!seg) return seg;
-      const sp2 = seg.split(/\s+/);
-      const abs = toAbsolute(sp2[0] ?? "", docUrl);
-      if (!abs) return seg;
-      const local = lookup(abs, map);
-      if (local) {
-        rewritten++;
-        return [local, ...sp2.slice(1)].join(" ");
-      }
-      keptRemote++;
-      unresolved.add(abs);
-      return seg;
+      const segSp = seg.split(/\s+/);
+      const got = make(segSp[0] ?? "");
+      if (got === null) return seg;
+      return [got, ...segSp.slice(1)].join(" ");
     });
     return `${sp}${attr}="${parts.join(", ")}"`;
   });
+  // inline <style> 里的 url()
+  out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, css: string, close) => {
+    const r = rewriteCssText(css, docUrl, docLocalRel, map);
+    rewritten += r.rewritten;
+    keptRemote += r.keptRemote;
+    for (const u of r.unresolved) unresolved.add(u);
+    return `${open}${r.text}${close}`;
+  });
 
-  return { html: out, rewritten, keptRemote, unresolved };
+  return { text: out, rewritten, keptRemote, unresolved };
 }
 
-/** 重写 css 目录下所有 .css 文件里的 url()（base = 该 CSS 的原站 URL） */
-export async function rewriteCssDir(
-  cssDir: string,
-  cssOriginMap: Record<string, string>, // 本地文件名 -> 原站 URL
+/**
+ * 重写一段 CSS 文本里的 url() 与 @import。
+ *
+ * @param cssUrl      该 CSS 在原站的 URL
+ * @param cssLocalRel 该 CSS 在产物里的相对路径
+ */
+export function rewriteCssText(
+  css: string,
+  cssUrl: string,
+  cssLocalRel: string,
   map: Map<string, string>,
-): Promise<{ files: number; unresolved: Set<string> }> {
-  let files = 0;
+): RewriteOut {
+  let rewritten = 0;
+  let keptRemote = 0;
   const unresolved = new Set<string>();
-  let entries: string[];
-  try {
-    entries = await readdir(cssDir);
-  } catch {
-    return { files: 0, unresolved };
-  }
-  for (const name of entries) {
-    if (!name.endsWith(".css")) continue;
-    const full = path.join(cssDir, name);
-    const origin = cssOriginMap[name];
-    if (!origin) continue; // 不知道原站地址，无法正确解析相对 url()
-    const text = await readFile(full, "utf8");
-    const { value } = rewriteCssUrls(text, (raw) => {
-      const abs = toAbsolute(raw, origin);
-      if (!abs) return null;
-      const local = lookup(abs, map);
-      if (local) return `../${local}`; // CSS 在 css/ 子目录，回退一层到产物根
-      unresolved.add(abs);
-      // 远程绝对 URL 原样保留；站内相对路径补成绝对远程
-      return /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
-    });
-    // @import "x.css" 也补成绝对远程（本地化的 @import 暂不处理，保持可加载）
-    const importFixed = value.replace(/@import\s+(['"])([^'"]+)\1/g, (full2, q, u: string) => {
-      const abs = toAbsolute(u, origin);
-      if (!abs) return full2;
-      const local = lookup(abs, map);
-      return local ? `@import ${q}../${local}${q}` : `@import ${q}${abs}${q}`;
-    });
-    if (importFixed !== text) {
-      await writeFile(full, importFixed, "utf8");
-      files++;
+
+  const make = (raw: string): string | null => {
+    const abs = toAbsolute(raw, cssUrl);
+    if (!abs) return null;
+    const target = lookup(abs, map);
+    if (target) {
+      rewritten++;
+      return relFrom(cssLocalRel, target);
     }
-  }
-  return { files, unresolved };
+    keptRemote++;
+    unresolved.add(abs);
+    return /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
+  };
+
+  const { value } = rewriteCssUrls(css, (raw) => make(raw));
+
+  const out = value.replace(/@import\s+(?:url\(\s*)?(['"]?)([^'")]+)\1\s*\)?/gi, (full, q: string, u: string) => {
+    const got = make(u);
+    if (got === null) return full;
+    return `@import ${q || '"'}${got}${q || '"'}`;
+  });
+
+  return { text: out, rewritten, keptRemote, unresolved };
 }
