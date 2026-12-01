@@ -64,7 +64,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 291 个单测（19 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/引用校验/参数解析/移动端口径）
+npm test                    # 344 个单测（23 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/引用校验/参数解析/移动端口径）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
@@ -112,6 +112,10 @@ packages/
     src/distill/color.ts      颜色科学：sRGB↔OKLCH、ΔE 感知距离、色阶生成
     src/distill/tokens.ts     令牌提取：颜色/字体/间距/圆角/阴影（纯函数）
     src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
+    src/verify/regions.ts     分区域划分（内容块 + 视口权重带）
+    src/verify/score.ts       分项加权评分（权重重新归一化）
+    src/verify/structure.ts   结构相似度（节点保留率 + 结构组织度）
+    src/verify/report.ts      report.json：区域明细 / 差异热点 / 未达标项
     src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
@@ -163,8 +167,8 @@ docs/                       规划与落地记录
 
 ## 下一步（按依赖排序）
 
-1. **D5 评分升级**（[docs/04](docs/04-MVP规划.md)）：分区域加权 + 结构相似度
-   （现在只有一个总分，看不出哪个区域坏了）
+1. **修两个还原缺陷**（D5 一上线就抓到，[docs/17](docs/17-D5-评分升级.md) §6）：
+   `position:fixed` 在直译时丢失（页头 47% 差异的主因）、`iframe` 内容未渲染
 2. **D6 模板**：5 个模板（按钮/输入/卡片/导航/列表），产物可读性的下一档
 3. **D10~D14**：Web 工作台 5 屏 / 进度 SSE / 交付闭环 / 真实用户试用
 
