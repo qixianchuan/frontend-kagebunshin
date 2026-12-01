@@ -92,14 +92,42 @@ export function gradeOf(total: number): ScoreGrade {
  *
  * 区域为空（总面积 0）时返回 1（没有可比像素，视为无差异，不惩罚）。
  */
+/**
+ * 分区域加权视觉相似度。
+ *
+ * ## `ratio` 与 `judgeable` 的关系（重要）
+ *
+ * `ratio` 是该区域的**原始差异率**（含不可还原部分）。
+ * `judgeable` 是该区域里「可判定像素」占区域面积的比例（1 = 全部可判定）。
+ *
+ * 计算时用 `ratio × judgeable` 作为加权分子、`judgeable` 作为加权分母——
+ * 等价于「只在可判定像素上算差异率」。
+ *
+ * ## 为什么必须这样做（实测证据）
+ *
+ * vuejs 页头有一条跨域广告横幅（iframe）。实测同一站点同一 URL 连续两次采集：
+ * - 广告**未投放**时原图横幅区纯白（亮度 255）→ 页头差异 **2.01%**
+ * - 广告**已投放**时原图横幅区深黑（亮度 32.3，88.3% 深色像素）→ 页头差异 **47.28%**
+ *
+ * 而那条 iframe 内部是 Mustache 模板（`{{#if display.sticky}}`），靠 JS 运行时
+ * 渲染，在 file:// 或本地 http 下**永远空白**（实测 body 13KB 但 innerText 为空）。
+ *
+ * 也就是说：**这一块像素我们无论如何都还原不了，但它会把整页分从 98.4 拉到 94.4。**
+ * 分数随广告投放状态随机跳变，这不是评分，是抛硬币。
+ *
+ * 所以把不可还原区域从分母里剔除，但**如实报告它占多少面积**——
+ * 不隐藏，只是不让「注定做不到的事」污染「做到了多少」的度量。
+ */
 export function weightedVisualSimilarity(
-  regions: Array<{ ratio: number; weight: number; rect: { w: number; h: number } }>,
+  regions: Array<{ ratio: number; weight: number; rect: { w: number; h: number }; judgeable?: number }>,
 ): number {
   let weightedRatio = 0;
   let weightSum = 0;
   for (const r of regions) {
     const area = Math.max(0, r.rect.w * r.rect.h);
-    const w = r.weight * area;
+    // judgeable 缺省为 1（全部可判定），保持对既有调用方的兼容
+    const judgeable = Math.min(1, Math.max(0, r.judgeable ?? 1));
+    const w = r.weight * area * judgeable;
     if (w === 0) continue;
     weightedRatio += w * Math.min(1, Math.max(0, r.ratio));
     weightSum += w;

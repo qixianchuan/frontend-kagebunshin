@@ -151,8 +151,13 @@ function printReport(r: VerifyReport): void {
 ${sd ? `            （节点保留 ${sd.retention.toFixed(2)} / 结构组织 ${sd.organization.toFixed(2)}）` : ""}
 
   分区域（按差异率降序，差异越大越该先看）:
-    区域      位置        高度     权重   差异率    均分
-${r.regions.map((g) => `    ${g.label.padEnd(8)}  y=${String(g.rect.y).padStart(5)}  ${String(g.rect.h).padStart(6)}  ${String(g.weight).padStart(4)}  ${(g.ratio * 100).toFixed(2).padStart(6)}%  ${String(g.score).padStart(5)}`).join("\n")}
+    区域      位置        高度     权重   差异率    均分   可判定
+${r.regions
+  .map(
+    (g) =>
+      `    ${g.label.padEnd(8)}  y=${String(g.rect.y).padStart(5)}  ${String(g.rect.h).padStart(6)}  ${String(g.weight).padStart(4)}  ${(g.ratio * 100).toFixed(2).padStart(6)}%  ${String(g.score).padStart(5)}  ${g.judgeable < 0.999 ? (g.judgeable * 100).toFixed(0) + "%（含不可还原）" : "100%"}`,
+  )
+  .join("\n")}
 
   差异热点   ${r.hotspots.length} 处（4×4 块连通聚合，可供热力图定位）
   未达标项   资产缺失 ${r.issues.asset} · 不可还原 ${r.issues.unrecoverable}${

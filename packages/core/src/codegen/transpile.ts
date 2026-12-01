@@ -340,6 +340,10 @@ export async function transpile(
     const decls: string[] = [];
     for (const [k, v] of Object.entries(node.style)) {
       if (SKIP_STYLE.has(k)) continue;
+      // 注：`-kage-` 前缀的伪私有字段（如 iframe scrolling）**不需要在这里特殊过滤**——
+      // isSafeCssDecl 的属性名规则是 `^[a-z][a-z0-9-]*$`，`-kage-xxx` 以 `-` 开头
+      // 本来就被拒。这里曾写过一条显式的 startsWith 过滤，是冗余的第二道防线，
+      // 删除后变异验证无法变红（因为第一道已经拦住）——冗余代码留着只会误导读者。
       if (opts.dropMargin && k.startsWith("margin")) continue;
       if (opts.dropFlowProps && FLOW_PROPS.has(k)) continue;
       if (opts.dropContainerFlowProps && CONTAINER_FLOW_PROPS.has(k)) continue;
@@ -613,6 +617,33 @@ export async function transpile(
       decls,
     );
     return `<img src="${esc(src)}" alt="${esc(node.alt ?? "")}"${meta}${style}>`;
+  }
+
+  // iframe：必须输出真正的 <iframe> 而非空 div。
+  //
+  // 实测 vuejs 页头的跨域广告横幅（1440×48）此前被渲染成空 div，
+  // 该区域差异 97.69%——占整个页头差异的 94.9%。
+  // 跨域内容我们抓不到（SecurityError），但只要把 src 带上，
+  // 浏览器打开产物时会自己去加载，横幅就能正常显示。
+  //
+  // 注意：src 必须过 SSRF 白名单吗？
+  // **不**。这里只是写进产物的 HTML 属性，我们不主动请求它——
+  // 是用户在浏览器里打开产物时才由浏览器发起。这与 downloadAssets
+  // 的 fetch 是两回事（那个是 Node 侧主动请求，必须拦）。
+  // 若在此处也拦，会把「用户自己网页里本来就有的 iframe」误伤掉。
+  if (node.tag === "iframe" && (node.src || node.srcdoc)) {
+    const style = emitStyle(
+      { mode: "absolute", left: x - origin[0], top: y - origin[1] },
+      { w, h },
+      decls,
+    );
+    // srcdoc 优先（内联内容比远程地址更保真）
+    const attrs = node.srcdoc
+      ? `srcdoc="${esc(node.srcdoc)}"`
+      : `src="${esc(node.src ?? "")}"`;
+    // scrolling / frameborder 影响外观，带上更接近原站
+    const scrolling = node.style["-kage-iframe-scrolling"];
+    return `<iframe ${attrs}${scrolling ? ` scrolling="${esc(scrolling)}"` : ""} frameborder="0"${meta}${style}></iframe>`;
   }
 
   // 样式必须在递归之前发：class 编号 k1..kN 的顺序决定 rules 里的输出顺序，

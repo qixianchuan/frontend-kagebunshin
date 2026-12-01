@@ -216,15 +216,37 @@ export async function verifyJob(
     raw.meta.viewport?.height ?? 900,
   );
 
+  // ---- 不可还原区掩码 ----
+  // 采集侧已判定「拿不到内容」的节点（iframe 跨域 / canvas / video…），
+  // 它们的像素我们无论如何还原不了，必须从评分分母里剔除。
+  // 详见 score.ts 的 weightedVisualSimilarity 注释（实测同一站点两次采集
+  // 因广告是否投放，页头差异在 2.01% 与 47.28% 之间跳）。
+  const UNRECOVERABLE = new Set(["canvas", "iframe", "video", "webgl"]);
+  const unrecoverable = new Uint8Array(w * h);
+  for (const n of raw.nodes) {
+    if (!n.risk || !UNRECOVERABLE.has(n.risk)) continue;
+    const [nx, ny, nw, nh] = n.rect;
+    const x0 = Math.max(0, Math.floor(nx));
+    const y0 = Math.max(0, Math.floor(ny));
+    const x1 = Math.min(w, Math.ceil(nx + nw));
+    const y1 = Math.min(h, Math.ceil(ny + nh));
+    for (let y = y0; y < y1; y++) {
+      const rowOff = y * w;
+      for (let x = x0; x < x1; x++) unrecoverable[rowOff + x] = 1;
+    }
+  }
+
   const regionReports: RegionReport[] = regionDefs.map((r) => {
     let diff = 0;
     let total = 0;
+    let judgeablePx = 0;
     const x1 = Math.min(w, r.rect.x + r.rect.w);
     const y1 = Math.min(h, r.rect.y + r.rect.h);
     for (let y = Math.max(0, r.rect.y); y < y1; y++) {
       const rowOff = y * w;
       for (let x = Math.max(0, r.rect.x); x < x1; x++) {
         total++;
+        if (!unrecoverable[rowOff + x]) judgeablePx++;
         if (mark[rowOff + x]) diff++;
       }
     }
@@ -236,12 +258,16 @@ export async function verifyJob(
       ratio: rRatio,
       score: Math.round((1 - rRatio) * 1000) / 10,
       nodeCount: nodesInRegion(raw.nodes, r).length,
+      judgeable: total === 0 ? 1 : judgeablePx / total,
+      unrecoverablePx: total - judgeablePx,
     };
   });
   regionReports.sort((x, y) => y.ratio - x.ratio);
 
   // ---- 视觉相似度（分区域加权）与总分 ----
-  const visual = weightedVisualSimilarity(regionReports.map((r) => ({ ratio: r.ratio, weight: r.weight, rect: r.rect })));
+  const visual = weightedVisualSimilarity(
+    regionReports.map((r) => ({ ratio: r.ratio, weight: r.weight, rect: r.rect, judgeable: r.judgeable })),
+  );
 
   // 结构相似度：拿 IR 的期望结构 vs 产物实际结构
   const structBreakdown =

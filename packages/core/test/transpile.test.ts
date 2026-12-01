@@ -760,3 +760,102 @@ describe("transpile · 派生声明优先级（去重后必须派生值胜出）
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · iframe 渲染（页头横幅丢失那个缺陷）", () => {
+  const mkJob = async (iframeExtra: Record<string, unknown> = {}) => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-iframe-"));
+    const fixture = makeFixture();
+    fixture.nodes = [
+      {
+        id: "p",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 400, 100],
+        style: { "background-color": "rgb(250,250,250)" },
+      },
+      {
+        id: "ifr",
+        parent: 0,
+        depth: 1,
+        tag: "iframe",
+        rect: [0, 0, 400, 48],
+        style: {},
+        risk: "iframe",
+        ...iframeExtra,
+      } as never,
+    ];
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    return job;
+  };
+
+  it("有 src 的 iframe 输出真正的 <iframe src>，而不是空 div", async () => {
+    const job = await mkJob({ src: "https://ads.example.com/banner?x=1&y=2" });
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain("<iframe");
+    expect(html).toContain('src="https://ads.example.com/banner?x=1&amp;y=2"');
+    // 关键：不能是空 div —— 那正是缺陷形态
+    expect(html).not.toMatch(/<div[^>]*data-tag="iframe"[^>]*><\/div>/);
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("srcdoc 优先于 src（内联内容更保真）", async () => {
+    const job = await mkJob({ src: "https://x.test/a", srcdoc: "<p>内联内容</p>" });
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain("srcdoc=");
+    expect(html).not.toContain('src="https://x.test/a"');
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("iframe 的 src 不做 SSRF 过滤（那是 Node 侧主动请求才需要的）", async () => {
+    // 写进产物 HTML 的 src 由用户浏览器发起，我们不该替用户拦
+    const job = await mkJob({ src: "http://192.168.1.10/local.html" });
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain("192.168.1.10");
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("scrolling 属性被带上（影响外观）", async () => {
+    const job = await mkJob({ src: "https://x.test/a", style: { "-kage-iframe-scrolling": "no" } });
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain('scrolling="no"');
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("`-kage-` 伪私有字段不会泄漏成 CSS 声明（走 declsOf 的普通节点）", async () => {
+    // 注意：iframe 走提前 return 的分支，它的 decls 不经 declsOf，
+    // 所以拿 iframe 测这条测不出问题（伪私有字段本来就不会进 CSS）。
+    // 必须用普通 div 承载伪私有字段，才能真正验证 declsOf 的过滤。
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-kage-"));
+    const fixture = makeFixture();
+    fixture.nodes = [
+      {
+        id: "d",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 100, 100],
+        style: { "background-color": "rgb(1,1,1)", "-kage-iframe-scrolling": "no" },
+      },
+    ];
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(job, { outDir: "o" });
+    const css = await readFile(r.cssPath!, "utf8");
+    expect(css).not.toContain("-kage-");
+    // 但正常声明仍在（证明不是整条规则被丢）
+    expect(css).toContain("background-color:rgb(1,1,1)");
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("既无 src 也无 srcdoc 的 iframe 退回普通 div（不产出空 iframe）", async () => {
+    const job = await mkJob({});
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).not.toContain("<iframe");
+    await rm(job, { recursive: true, force: true });
+  });
+});

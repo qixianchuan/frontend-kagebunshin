@@ -190,6 +190,22 @@ export const EXTRACT_SCRIPT = `(() => {
       else if (el.getAttribute('src') && el.getAttribute('src').indexOf('data:') === 0) inlineAssets++;
     } else if (tag === 'A' && el.getAttribute('href')) {
       node.href = abs(el.getAttribute('href')).slice(0, 500);
+    } else if (tag === 'IFRAME') {
+      // iframe 必须记录 src —— 否则产物里只能放个空盒子。
+      // 实测 vuejs 页头有一条跨域广告横幅（media.bitterbrains.com），
+      // 采集时 iframe 的 rect 是 1440×48，但此前完全没记 src，
+      // 产物里是一个空白 div，导致页头横幅整块丢失（该区域差异 97.69%）。
+      //
+      // 这里只记 src，不去抓它的内部文档：跨域 iframe 访问 contentDocument 会抛
+      // SecurityError，同源 iframe 的内部结构则由它自己的子树采集覆盖（walk 会进去）。
+      var ifrSrc = el.getAttribute('src');
+      if (ifrSrc) node.src = abs(ifrSrc).slice(0, 500);
+      // srcdoc 是内联 HTML，体积可能很大；截断会得到坏内容，所以只在较短时保留
+      var ifrDoc = el.getAttribute('srcdoc');
+      if (ifrDoc && ifrDoc.length <= 4000) node.srcdoc = ifrDoc;
+      // allowtransparency / scrolling 影响外观，值得留
+      var ifrScroll = el.getAttribute('scrolling');
+      if (ifrScroll) node.style['-kage-iframe-scrolling'] = ifrScroll;
     }
 
     const bg = cs.backgroundImage;

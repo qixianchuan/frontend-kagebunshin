@@ -45,6 +45,8 @@ export const NodeSchema = z.object({
   text: z.string().optional(),
   href: z.string().optional(),
   src: z.string().optional(),
+  /** iframe 的内联 HTML（仅 srcdoc 且不超过 4000 字符时保留）。src 与 srcdoc 二选一 */
+  srcdoc: z.string().optional(),
   srcset: z.string().optional(),
   alt: z.string().optional(),
   pse: z

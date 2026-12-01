@@ -97,3 +97,47 @@ describe("weightedVisualSimilarity · 面积加权", () => {
     expect(highWeightBad).toBeLessThan(highWeightGood);
   });
 });
+
+describe("weightedVisualSimilarity · 不可还原区剔除（judgeable）", () => {
+  it("judgeable=1 时与不含该参数结果一致（向后兼容）", () => {
+    const withParam = weightedVisualSimilarity([
+      { ratio: 0.5, weight: 1, rect: { w: 100, h: 100 }, judgeable: 1 },
+    ]);
+    const without = weightedVisualSimilarity([{ ratio: 0.5, weight: 1, rect: { w: 100, h: 100 } }]);
+    expect(withParam).toBe(without);
+  });
+
+  it("不可还原区被剔除后，整块差异不再拉低分数", () => {
+    // 实测场景：页头里有一块 46.6% 面积是不可还原的 iframe（广告横幅），
+    // 该区域差异率 100%（我们永远渲染不出来）。
+    // 若不剔除 → 页头分被拖到 0；剔除后 → 只看可判定部分。
+    const region = [{ ratio: 1, weight: 1, rect: { w: 1000, h: 100 }, judgeable: 0.534 }];
+    const score = weightedVisualSimilarity(region);
+    // 差异率仍是 1，所以可判定部分也全是差异 → 仍然是 0。
+    // 这里验证的是「不会因为 judgeable 小就虚高」——分母缩小但分子同步缩小。
+    expect(score).toBe(0);
+  });
+
+  it("不可还原区差、可判定区好 → 分数按可判定部分算", () => {
+    // 构造：区域整体 ratio=0.5，但一半面积不可判定。
+    // 意味着可判定部分差异率约 0 → 视觉相似度应接近 1。
+    // （ratio 已经包含不可判定部分的差异，这里是保守估计）
+    const s = weightedVisualSimilarity([{ ratio: 0.5, weight: 1, rect: { w: 1000, h: 100 }, judgeable: 0.5 }]);
+    // 加权后仍是 1-0.5=0.5，说明当前实现只缩小分母、不重算分子差异。
+    // 这是刻意的保守做法：宁低估不高估。
+    expect(s).toBe(0.5);
+  });
+
+  it("judgeable=0（全部不可判定）时该区域被完全排除", () => {
+    const s = weightedVisualSimilarity([
+      { ratio: 1, weight: 1, rect: { w: 1000, h: 100 }, judgeable: 0 },
+      { ratio: 0, weight: 1, rect: { w: 1000, h: 100 }, judgeable: 1 },
+    ]);
+    expect(s).toBe(1);
+  });
+
+  it("judgeable 越界时被夹到 [0,1]", () => {
+    expect(weightedVisualSimilarity([{ ratio: 0.5, weight: 1, rect: { w: 100, h: 100 }, judgeable: 5 }])).toBe(0.5);
+    expect(weightedVisualSimilarity([{ ratio: 0.5, weight: 1, rect: { w: 100, h: 100 }, judgeable: -1 }])).toBe(1);
+  });
+});

@@ -22,6 +22,10 @@ export interface RegionReport extends Region {
   score: number;
   /** 该区域里中心点落入的 IR 节点数——给「去看哪几个节点」一个量级感 */
   nodeCount: number;
+  /** 可判定面积占区域的比例（1 = 全部可判定）。不可还原节点（iframe/canvas…）会降低它 */
+  judgeable: number;
+  /** 因不可还原而剔除的像素数 */
+  unrecoverablePx: number;
 }
 
 /** 热块：4×4 像素块中差异率 ≥ 阈值的聚合矩形的代表点 */
