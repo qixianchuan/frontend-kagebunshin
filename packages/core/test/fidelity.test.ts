@@ -157,3 +157,33 @@ describe("computeFidelity · 原站无该类元素时不适用（防假阳性）
     expect(b.total).toBe(1);
   });
 });
+
+describe("computeFidelity · 产物显著多于原站时报警（测量失真）", () => {
+  it("产物文字是原站 1.5 倍时进 suspicious，不静默算 1.0", () => {
+    // 实测：vuejs-doc 文字 1026/697、apple 3411/1615 —— 几乎都是原站没量全
+    const f = computeFidelity(stats({ textChars: 697 }), stats({ textChars: 1026 }));
+    expect(f.suspicious.join(" ")).toContain("文字");
+    // 该维度仍按 min/source 算 1.0（不误判为缺失），但必须显式报警
+    expect(f.text.ratio).toBe(1);
+  });
+
+  it("产物少于原站不进 suspicious（那是正常的缺失）", () => {
+    const f = computeFidelity(stats({ textChars: 1000 }), stats({ textChars: 600 }));
+    expect(f.suspicious).toEqual([]);
+    expect(f.text.ratio).toBe(0.6);
+  });
+
+  it("相差在 1.3 倍以内不算可疑（正常波动）", () => {
+    const f = computeFidelity(stats({ textChars: 1000 }), stats({ textChars: 1250 }));
+    expect(f.suspicious).toEqual([]);
+  });
+
+  it("SVG / 图片同样检测", () => {
+    const f = computeFidelity(
+      stats({ tags: { img: 10, svg: 20, path: 0, a: 5, button: 0, input: 0, iframe: 0 } }),
+      stats({ tags: { img: 30, svg: 20, path: 0, a: 5, button: 0, input: 0, iframe: 0 } }),
+    );
+    expect(f.suspicious.join(" ")).toContain("图片");
+    expect(f.suspicious.join(" ")).not.toContain("SVG");
+  });
+});

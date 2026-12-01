@@ -68,6 +68,14 @@ export interface FidelityResult {
   grade: "高" | "中" | "低";
   /** 低于阈值的维度名，用于表格告警 */
   deficits: string[];
+  /**
+   * 可疑项：产物内容**显著多于**原站（>1.3 倍）。
+   *
+   * 这几乎总是说明原站侧没量全（SPA 未加载完/懒加载未触发），
+   * 而不是产物真的更丰富。必须显式标出来，否则「ratio=1」会掩盖测量失真。
+   * 实测踩到：vuejs-doc 文字 1026/697、apple 3411/1615。
+   */
+  suspicious: string[];
 }
 
 /** 去空白后的字符集合，用于计算「原站的字有多少出现在产物里」 */
@@ -185,6 +193,15 @@ export function computeFidelity(
     deficits.push(`交互 ${(interactive.ratio * 100).toFixed(0)}%`);
   }
 
+  // 产物显著多于原站 → 原站侧测量失真，标出来
+  const suspicious: string[] = [];
+  const tooMuch = (name: string, target: number, source: number): void => {
+    if (source > 0 && target > source * 1.3) suspicious.push(`${name} ${target}/${source}`);
+  };
+  tooMuch("文字", target.textChars, source.textChars);
+  tooMuch("SVG", target.tags.svg, source.tags.svg);
+  tooMuch("图片", target.tags.img, source.tags.img);
+
   return {
     text,
     svg,
@@ -193,5 +210,6 @@ export function computeFidelity(
     total,
     grade: total >= 0.95 ? "高" : total >= 0.8 ? "中" : "低",
     deficits,
+    suspicious,
   };
 }

@@ -38,14 +38,40 @@ interface Site {
 
 /** ⚠️ 必须用字符串形式：tsx 的 keepNames 会给具名函数注入 __name，
  *  序列化进浏览器后报 ReferenceError。详见 docs/17 §4。 */
+/**
+ * 统计页面内容。
+ *
+ * ⚠️ img / svg 必须只数「有效可见」的：
+ * 实测 people 原站 137 个 img 里 **48 个是零尺寸懒加载占位**、10 个是微小图标，
+ * 真正要显示的是 79 个，而产物完整保留了 79 个。
+ * 若分母用 querySelectorAll 总数（137），保真度算出 65%，造成「图片丢了三分之一」的假象。
+ * 这与之前 svg 的 `0/0` 假阳性是同一类错误：**分母口径不对**。
+ */
 const CONTENT_STATS_JS = `(function(){
-  var tags = { img:0, svg:0, path:0, a:0, button:0, input:0, iframe:0 };
-  ["img","svg","path","a","button","input","iframe"].forEach(function(t){
-    tags[t] = document.querySelectorAll(t).length;
-  });
+  function effCount(sel, minSize){
+    var els = document.querySelectorAll(sel), n = 0;
+    for (var i = 0; i < els.length; i++){
+      var e = els[i];
+      var cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      var r = e.getBoundingClientRect();
+      if (r.width < minSize || r.height < minSize) continue;
+      n++;
+    }
+    return n;
+  }
+  var tags = {
+    img: effCount('img', 8),
+    svg: effCount('svg', 8),
+    path: document.querySelectorAll('path').length,
+    a: document.querySelectorAll('a').length,
+    button: document.querySelectorAll('button').length,
+    input: document.querySelectorAll('input').length,
+    iframe: document.querySelectorAll('iframe').length
+  };
   var txt = document.body ? (document.body.innerText || "") : "";
   return {
-    textChars: txt.replace(/\\s+/g, "").length,
+    textChars: txt.replace(/\s+/g, "").length,
     textSample: txt.slice(0, 4000),
     tags: tags,
     docHeight: document.documentElement.scrollHeight
@@ -65,8 +91,22 @@ async function openPage(browser: Browser, url: string): Promise<Page> {
   });
   const page = await ctx.newPage();
   await page.goto(url, { waitUntil: "load", timeout: 60_000 }).catch(() => {});
-  // 给 SPA / 懒加载一点时间把正文渲染出来
-  await page.waitForTimeout(2500);
+
+  // 等 DOM 稳定：内容量连续两次采样不变才算"加载完"。
+  //
+  // ⚠️ 固定 sleep 2.5s 不可靠（实测踩到）：vuejs-doc / apple 这类 SPA 或懒加载页面，
+  // 原站侧 2.5s 时正文只渲染了一部分，而产物是静态 HTML 一次到位 ——
+  // 结果算出「文字 1026/697」「3411/1615」这种「产物比原站多」的荒谬数字。
+  // 这会直接污染保真度结论（分母比分子小）。
+  //
+  // 改成「连续两次采样文字量相同且间隔 800ms」才停，最多等 15s。
+  let prev = -1;
+  for (let i = 0; i < 20; i++) {
+    const now = (await page.evaluate(`(document.body?document.body.innerText:'').length`)) as number;
+    if (now === prev && now > 0) break;
+    prev = now;
+    await page.waitForTimeout(800);
+  }
   // 图片解码完再统计（不影响数量，但避免统计期间 DOM 还在变）
   await page.evaluate(`Promise.all(Array.from(document.images).map(function(i){return i.decode().catch(function(){})}))`).catch(() => {});
   return page;
@@ -167,7 +207,7 @@ async function main(): Promise<void> {
         row.interactiveRatio = f.interactive.ratio;
         row.total = f.total;
         row.grade = f.grade;
-        row.deficits = f.deficits.join(" ");
+        row.deficits = [...f.deficits, ...(f.suspicious.length ? [`(可疑:${f.suspicious.join(",")})`] : [])].join(" ");
         row.note = `文字 ${tgtStats.textChars}/${srcStats.textChars} 字 · SVG ${tgtStats.tags.svg}/${srcStats.tags.svg} · img ${tgtStats.tags.img}/${srcStats.tags.img}`;
 
         // 5) 把保真度写进该 job 的 report.json，方便追溯
