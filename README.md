@@ -29,6 +29,8 @@
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
 | [docs/14-D2-令牌提取.md](docs/14-D2-令牌提取.md) | D2 令牌提取：OKLCH 颜色聚类、间距栅格判据、字阶规范化 | v1 |
 | [docs/15-D10-移动端回归集.md](docs/15-D10-移动端回归集.md) | 移动端并入 e2e 回归、双表基线、宽度口径修复 | v1 |
+| [docs/16-CodeReview与分期整改.md](docs/16-CodeReview与分期整改.md) | Code Review 体检 + R1~R4 分期整改（转义/协议白名单/静默吞错/pipeline/令牌接入） | v1 |
+| [docs/17-D5-评分升级.md](docs/17-D5-评分升级.md) | D5 分区域评分、结构相似度（几何口径）、report.json | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
