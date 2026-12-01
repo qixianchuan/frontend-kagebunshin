@@ -70,7 +70,7 @@ export interface VerifyReport {
    * 结构相似度明细（纯几何口径），未算为 null。
    * `tagReference` 只作参考：当前直译器全输出 div，该值必然接近 0，不是缺陷。
    */
-  structureDetail: { retention: number; organization: number; tagReference: number; total: number } | null;
+  structureDetail: { retention: number; organization: number; irOrganization: number; relativeOrganization: number; tagReference: number; total: number } | null;
   /** 按差异率降序——第一条就是「最该看的地方」 */
   regions: RegionReport[];
   hotspots: Hotspot[];

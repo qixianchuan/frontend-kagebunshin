@@ -132,10 +132,36 @@ export interface StructureBreakdown {
    */
   retention: number;
   /**
-   * 结构组织度：产物里「深度 ≥3 的节点占比」归一化后的值。
+   * 结构组织度：产物里「深度 ≥3 的节点占比」。
    * 抓「到底有没有真的把节点组织起来」。
+   *
+   * ⚠️ 这个绝对值**不能直接当分**：源站本身很浅时（如 example.com，IR 最大深度仅 3），
+   * 产物被拍平成 1 层是**正确结果**，但 org=0 会把它误判成「结构完全没组织」。
+   * 打分请用 relativeOrganization。
    */
   organization: number;
+  /**
+   * 源站（IR）自身能达到的组织度 —— 分母。
+   *
+   * 由 IR 的 depth 分布算出：IR 里「深度≥3 的节点占比」。
+   * 源站越扁平，这个值越小，产物的合理上限也越低。
+   */
+  irOrganization: number;
+  /**
+   * 相对组织度 = 产物组织度 / 源站可达组织度，用于打分。
+   *
+   * 实测对应关系：
+   * | 站点 | IR可达 | 产物org | 相对 |
+   * |---|---|---|---|
+   * | example（源站仅 3 层） | 0.154 | 0.000 | 0.000（浅结构，不该扣） |
+   * | vuejs-inner | 0.996 | 0.907 | 0.911 |
+   * | apple | 0.989 | 0.788 | 0.797 |
+   * | people | 0.977 | 0.202 | 0.207（真的没组织起来） |
+   *
+   * 保护规则：源站可达组织度 < 0.3 时视为「结构本就扁平」，相对值直接记 1.0，
+   * 不对产物作要求。
+   */
+  relativeOrganization: number;
   /** 语义标签相似度，**仅参考不参与总分**（当前直译器全输出 div，必然≈0） */
   tagReference: number;
   /** retention 与 organization 等权平均 */
@@ -180,10 +206,29 @@ export function organizationScore(depthCounts: Record<string, number>, minDepth 
  * 不比 tag（全 div，语义丢失是既定设计）；
  * 不与 IR 的 depth 分布比（口径不同，D4 收拢会让 depth 变浅，那是优点不是缺点）。
  */
+/**
+ * 相对组织度的「源站本就扁平」阈值。
+ *
+ * 实测：example.com 的 IR 最大深度只有 3，深度≥3 的节点占 15.4%。
+ * 这种页面在像素级克隆里本来就会被拍平成 1 层——不是缺陷，是唯一正确结果。
+ * 阈值 0.3 的取法：低于它说明源站三层以上嵌套不超过三成，
+ * 再要求产物「组织起来」等于要求凭空造层级。
+ */
+const FLAT_SOURCE_THRESHOLD = 0.3;
+
 export function compareToIR(expected: StructureStats, actual: StructureStats): StructureBreakdown {
   const retention = countSimilarity(expected.count, actual.count);
   const organization = organizationScore(actual.depthCounts);
+  const irOrganization = organizationScore(expected.depthCounts);
   const tagReference = tagSimilarity(expected.tagCounts, actual.tagCounts);
-  const total = Math.round(((retention + organization) / 2) * 1000) / 1000;
-  return { retention, organization, tagReference, total };
+
+  // 相对组织度：源站扁平时不作要求（记 1），否则按比例
+  const relativeOrganization =
+    irOrganization < FLAT_SOURCE_THRESHOLD
+      ? 1
+      : Math.min(1, organization / irOrganization);
+
+  // 打分用相对组织度，不用绝对组织度 —— 否则扁平页面必被判死
+  const total = Math.round(((retention + relativeOrganization) / 2) * 1000) / 1000;
+  return { retention, organization, irOrganization, relativeOrganization, tagReference, total };
 }
