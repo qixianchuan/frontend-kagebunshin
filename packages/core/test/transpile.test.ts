@@ -571,3 +571,96 @@ describe("transpile · D4 递归收拢（flex）", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe("transpile · 令牌接入（R4）", () => {
+  let job: string;
+
+  beforeAll(async () => {
+    job = await mkdtemp(path.join(os.tmpdir(), "kage-token-"));
+    const fixture = makeFixture();
+    // 造一个「间距都落在 4px 栅格上」的容器，让令牌提取能产出 space 令牌
+    fixture.nodes = [
+      {
+        id: "p",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 200, 100],
+        style: { "background-color": "rgb(240,240,240)", "padding-top": "16px" },
+      },
+      {
+        id: "a",
+        parent: 0,
+        depth: 1,
+        tag: "div",
+        rect: [0, 16, 90, 40],
+        style: { "background-color": "rgb(200,200,200)", "padding-top": "8px" },
+      },
+      {
+        id: "b",
+        parent: 0,
+        depth: 1,
+        tag: "div",
+        rect: [110, 16, 90, 40],
+        style: { "background-color": "rgb(180,180,180)", "padding-left": "12px" },
+      },
+    ];
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+  });
+
+  afterAll(async () => {
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("tokens 默认关闭：产物里没有 :root，也没有 var()", async () => {
+    const r = await transpile(job, { outDir: "t-off" });
+    const css = await readFile(r.cssPath!, "utf8");
+    expect(css).not.toContain(":root");
+    expect(css).not.toContain("var(--space");
+    expect(r.tokens.enabled).toBe(false);
+    expect(r.tokens.replaced).toBe(0);
+  });
+
+  it("tokens 开启：padding 变 var()，:root 只含实际用到的变量", async () => {
+    const r = await transpile(job, { outDir: "t-on", tokens: true });
+    const css = await readFile(r.cssPath!, "utf8");
+    expect(css).toContain(":root {");
+    expect(css).toMatch(/padding-top:var\(--space-\d+\)/);
+    expect(r.tokens.enabled).toBe(true);
+    expect(r.tokens.replaced).toBeGreaterThan(0);
+    // 只输出用到的：产物里没有 space 令牌之外的变量
+    expect(css).not.toContain("--text-");
+  });
+
+  it("替换后每个 var() 都能在 :root 里找到定义（否则产物断链）", async () => {
+    const r = await transpile(job, { outDir: "t-link", tokens: true });
+    const css = await readFile(r.cssPath!, "utf8");
+    const used = [...css.matchAll(/var\((--[^)]+)\)/g)].map((m) => m[1]!);
+    const defined = new Set([...css.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((m) => m[1]!));
+    expect(used.length).toBeGreaterThan(0);
+    for (const v of used) expect(defined.has(v), `未定义的变量 ${v}`).toBe(true);
+  });
+
+  it("layout:absolute + tokens:true 仍能工作（回退开关与令牌互不干扰）", async () => {
+    const r = await transpile(job, { outDir: "t-abs", layout: "absolute", tokens: true });
+    const css = await readFile(r.cssPath!, "utf8");
+    expect(css).toContain(":root {");
+    expect(r.layout.mode).toBe("absolute");
+  });
+
+  it("inline 模式下 :root 在 <style> 块内、且排在 reset 之前", async () => {
+    const r = await transpile(job, { outDir: "t-inline", css: "inline", tokens: true });
+    const html = await readFile(r.htmlPath, "utf8");
+    const styleBlock = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
+    expect(styleBlock).toContain(":root {");
+    // :root 必须排在 reset 之前 —— 变量声明要早于任何可能的引用
+    expect(styleBlock.indexOf(":root")).toBeLessThan(styleBlock.indexOf("box-sizing"));
+    // inline 模式的 var() 落在元素的 style 属性里（不在 <style> 块内），
+    // 这是两种模式的根本差异：file 模式规则在 css 文件，inline 模式在元素上。
+    expect(html).toMatch(/style="[^"]*padding-top:var\(--space-\d+\)/);
+    // 且每个 var() 都能在 :root 里找到定义
+    const used = [...html.matchAll(/var\((--[^)]+)\)/g)].map((m) => m[1]!);
+    expect(used.length).toBeGreaterThan(0);
+    for (const v of used) expect(styleBlock).toContain(`${v}:`);
+  });
+});

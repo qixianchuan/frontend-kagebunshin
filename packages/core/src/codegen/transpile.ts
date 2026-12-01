@@ -3,6 +3,8 @@ import path from "node:path";
 import type { CaptureResult, KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
 import { realBorder } from "../util/border";
+import { buildTokenVars, pruneUnusedVars, replaceDecl, renderRootVars, type TokenVars } from "./tokenvars";
+import { extractDesignSystem } from "../distill/tokens";
 import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan } from "./layout";
@@ -113,6 +115,27 @@ export interface TranspileOptions {
    * 由 CLI/e2e 决定怎么展示——库层不打印。
    */
   alerts?: AlertCollector;
+  /**
+   * 是否把字面值替换成 CSS 变量（默认 **false**）。
+   *
+   * 默认关闭的理由：这是一个纯文本变换，虽然设计上像素零影响，但
+   * A/B 像素闸门依赖 `layout:"absolute"` 产物与旧版逐字节相同。
+   * 若默认开启，所有既有基线与对照都会失效。
+   *
+   * 开启后：`padding-top:16px` → `padding-top:var(--space-4)`，
+   * 并在产物头部注入 `:root { --space-4: 16px; ... }`（只含实际用到的变量）。
+   */
+  tokens?: boolean;
+  /**
+   * 替换哪些域。默认只换间距——这是 R4 第一阶段的范围。
+   *
+   * 字号/圆角/阴影暂默认不换的理由：
+   * - 字号：`font-size` 常与继承链耦合，selector 优先级变化可能影响计算结果
+   * - 圆角：多角值（`4px 4px 0 0`）与单值令牌不等价
+   * - 阴影：整串匹配命中率低（实测多站为 0）
+   * 这三类都能开，但需要逐站验证像素不变后再扩范围。
+   */
+  tokenDomains?: Array<"spacing" | "fontSize" | "radius" | "shadow">;
 }
 
 export interface TranspileResult {
@@ -131,6 +154,8 @@ export interface TranspileResult {
   layout: { mode: "flex" | "absolute" } & LayoutStats;
   /** 非致命问题（素材复制失败、样式注入失败等） */
   alerts: readonly Alert[];
+  /** 令牌接入统计（tokens=false 时全为 0） */
+  tokens: { enabled: boolean; replaced: number; vars: number; byDomain: Record<string, number> };
 }
 
 /**
@@ -253,6 +278,31 @@ export async function transpile(
     dropContainerFlowProps: boolean;
   }
 
+  /**
+   * 令牌表。`options.tokens` 为 false 时是 null，所有替换分支短路，
+   * 产物与不接令牌时逐字节相同。
+   *
+   * 为什么在这里（transpile 内部）而不是调用方预处理 IR：
+   * 令牌替换必须发生在「声明生成」这一步，因为需要按 CSS 属性名决定用哪张表
+   * （`16px` 在 padding 上是 space 令牌、在 font-size 上是 text 令牌）。
+   * 预处理 IR 拿不到属性名，会错换。
+   */
+  const tokenVars: TokenVars | null = options.tokens
+    ? buildTokenVars(
+        extractDesignSystem(
+          raw.nodes,
+          { source: raw.meta.finalUrl },
+          // minUsage 放宽到 1：`kage tokens` 面向人工看色板，低于 2 次的视为噪音；
+          // 但产物令牌化是另一回事——只要产物里有这个值，就值得给它一个变量名，
+          // 否则会出现「同一个 16px，一半是 var(--space-4) 一半是字面值」的割裂产物。
+          { minUsage: 1 },
+        ),
+      )
+    : null;
+  const tokenDomains = options.tokenDomains ?? ["spacing"];
+  /** 实际被 var() 引用到的变量名，用于裁剪 :root */
+  const usedVars = new Set<string>();
+
   /** 返回该节点的 CSS 声明列表（不含 position/left... 这些由调用方补） */
   const declsOf = (node: KageNode, opts: DeclsOpts): string[] => {
     const decls: string[] = [];
@@ -261,7 +311,21 @@ export async function transpile(
       if (opts.dropMargin && k.startsWith("margin")) continue;
       if (opts.dropFlowProps && FLOW_PROPS.has(k)) continue;
       if (opts.dropContainerFlowProps && CONTAINER_FLOW_PROPS.has(k)) continue;
-      decls.push(`${k}:${k === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
+      if (k === "background-image") {
+        decls.push(`${k}:${rewriteUrls(v, assetMapForStyles)}`);
+        continue;
+      }
+      // 令牌替换：只换按属性域命中令牌的值，未命中一律保留字面值
+      if (tokenVars) {
+        const replaced = replaceDecl(k, v, tokenVars, { domains: tokenDomains });
+        if (replaced) {
+          const varName = /^var\((--[^)]+)\)$/.exec(replaced)?.[1];
+          if (varName) usedVars.add(varName);
+          decls.push(`${k}:${replaced}`);
+          continue;
+        }
+      }
+      decls.push(`${k}:${v}`);
     }
     if (!node.style["box-sizing"]) decls.push("box-sizing:border-box");
     // §7 不变式：基线产物里任意两节点可见像素互不裁切，所以「子树收进父盒 +
@@ -604,12 +668,20 @@ img{display:block}
   let headLinks = "";
   let inlineStyle = "";
 
+  // 令牌变量只输出「实际被引用到的」那些。
+  // 设计系统可能提取出 12 个间距令牌，但产物只用到 8 个；把没用到的也写进
+  // :root 会让产物反而更长，还会误导读者以为那些值在用。
+  const rootVars =
+    tokenVars && usedVars.size > 0 ? renderRootVars(pruneUnusedVars(tokenVars, usedVars)) : "";
+  const rootBlock = rootVars ? `${rootVars}\n\n` : "";
+
   if (cssMode === "file") {
     cssPath = path.join(outDir, cssDir, "style.css");
-    await writeFile(cssPath, `${reset}\n\n${rules.join("\n")}\n`, "utf8");
+    await writeFile(cssPath, `${rootBlock}${reset}\n\n${rules.join("\n")}\n`, "utf8");
     headLinks = `<link rel="stylesheet" href="${up}${cssDir}/style.css">`;
   } else {
-    inlineStyle = `<style>\n${reset}\n</style>`;
+    // inline 模式：变量必须在 style 标签内、且在用到它们的规则之前
+    inlineStyle = `<style>\n${rootBlock}${reset}\n</style>`;
   }
 
   const html = `<!DOCTYPE html>
@@ -667,5 +739,11 @@ ${body.join("\n")}
     cssRuleCount: rules.length,
     layout: { mode: options.layout ?? "flex", ...layoutPlan.stats },
     alerts: alertBox.all,
+    tokens: {
+      enabled: !!tokenVars,
+      replaced: tokenVars?.stats.replaced ?? 0,
+      vars: rootVars ? usedVars.size : 0,
+      byDomain: tokenVars?.stats.byDomain ?? {},
+    },
   };
 }

@@ -45,6 +45,24 @@ function parseMs(value: string | undefined, fallback: number, name: string): num
  * 用户手滑写成 `--layout abs` 却静默拿到 flex 产物，会得到一份「以为在对照、
  * 其实两次都是 flex」的假结论。宁可报错让他改对。
  */
+/**
+ * `--tokens` 是布尔开关：出现即开启，也可显式 `--tokens false` 关闭。
+ * 默认关闭——令牌替换会改变产物文本，若默认开，所有既有 A/B 对照与
+ * 逐字节基线都会失效。
+ */
+function parseTokens(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (value === "true" || value === "") return true;
+  if (value === "false") return false;
+  throw new Error(`--tokens 只接受 true 或 false，收到：${value}`);
+}
+
+function formatTokensLine(t: { enabled: boolean; replaced: number; vars: number; byDomain: Record<string, number> }): string {
+  if (!t.enabled) return "  off（字面值）";
+  const dom = Object.entries(t.byDomain).map(([k, v]) => `${k} ${v}`).join(" / ");
+  return `  on（替换 ${t.replaced} 处 / 变量 ${t.vars} 个${dom ? " / " + dom : ""}）`;
+}
+
 function parseLayout(value: string | undefined): "flex" | "absolute" {
   if (value === undefined) return "flex";
   if (value === "true") {
@@ -120,7 +138,7 @@ kage — 前端影分身之术 CLI
 
 用法：
   kage capture <url> [选项]     采集页面 → jobs/<id>/capture.json + 截图 + 素材
-  kage build [jobs/<id>|latest] 直译成 out/index.html（绝对定位）
+  kage build [jobs/<id>|latest] 直译成 out/index.html（默认 flex 布局）
   kage build-mobile [jobs/<id>|latest]  移动端直译成 out-mobile/
   kage tokens [jobs/<id>|latest]   提取设计令牌 → design-system.json
   kage all <url> [选项]         一条龙：采集 → 直译 → 像素比对
@@ -218,6 +236,7 @@ async function main(): Promise<void> {
       snapshot: "capture-mobile.json",
       outSuffix: "-mobile",
       layout: parseLayout(flags.layout),
+      tokens: parseTokens(flags.tokens),
     });
     const size = (await stat(res.htmlPath)).size;
     console.log(`
@@ -260,6 +279,7 @@ async function main(): Promise<void> {
       cssDir: flags["css-dir"],
       fileName: flags.name,
       layout: parseLayout(flags.layout),
+      tokens: parseTokens(flags.tokens),
     });
     const size = (await stat(res.htmlPath)).size;
     console.log(`
@@ -267,6 +287,7 @@ async function main(): Promise<void> {
   路由      ${res.route} → ${res.fileName}
   节点      ${res.renderedCount} 个 div/img（伪元素也拍平，剪掉无像素节点 ${res.prunedCount}）
   布局${formatLayoutLine(res.layout)}
+  令牌${formatTokensLine(res.tokens)}
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
   素材引用  本地 ${res.localAssetRefs}  远程 ${res.remoteAssetRefs}
   体积      index.html ${formatBytes(size)}`);
@@ -292,6 +313,7 @@ async function main(): Promise<void> {
       cssDir: flags["css-dir"],
       fileName: flags.name,
       layout: parseLayout(flags.layout),
+      tokens: parseTokens(flags.tokens),
     });
     console.log(
       `\n✔ 直译 ${res.route} → ${res.fileName}（${res.renderedCount} 个元素，本地素材 ${res.localAssetRefs}）`,
