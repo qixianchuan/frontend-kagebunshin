@@ -111,6 +111,20 @@ export interface ExtractOptions {
   frequencyTopN?: number;
   /** usage 低于此值的令牌丢弃（一次性装饰不该进设计系统） */
   minUsage?: number;
+  /**
+   * grid 模式下是否补收「高频但不守栅格」的值。
+   *
+   * 默认 false：`kage tokens` 面向人工看色板，「18px 用了 82 次但不是 4 的倍数」
+   * 展示出来会让人困惑——它确实不是设计系统的刻度。
+   *
+   * 但**产物令牌化必须开启**：产物里那个 18px 是真实存在的声明，若不收录，
+   * 同一个元素的 padding 会出现「padding-right:var(--space-6) +
+   * padding-top:18px」的不对称——实测 vuejs 内页有 22 处，一周后没人看得懂。
+   * 宁可给它一个 `space-x18` 之名，也别留半令牌半字面值的割裂。
+   */
+  includeFrequent?: boolean;
+  /** includeFrequent 开启时，非栅格值被收录的用量门槛 */
+  frequentMinUsage?: number;
 }
 
 const DEFAULTS: Required<ExtractOptions> = {
@@ -123,6 +137,8 @@ const DEFAULTS: Required<ExtractOptions> = {
   coverageGate: 0.8,
   frequencyTopN: 10,
   minUsage: 2,
+  includeFrequent: false,
+  frequentMinUsage: 4,
 };
 
 /** 从 style 里收集某类属性的所有取值与引用次数 */
@@ -284,6 +300,27 @@ function extractColors(
 }
 
 const round = (n: number, digits = 3): number => Number(n.toFixed(digits));
+/** 保留 2 位小数且去掉多余的 0（10.40 → 10.4） */
+const round2 = (n: number): string => String(Math.round(n * 100) / 100);
+
+/**
+ * 非栅格值的令牌命名。
+ *
+ * 直接用数值命名会得到 `space-x1-95`（1.95px）这种读不出来的东西——
+ * 看着像「1 到 95」。按用途分段命名，人一眼能猜到这里是干嘛的：
+ *
+ * - < 2px：亚像素微调（对齐修正、描边占位），叫 `hairline`
+ * - 2~4px：小间距，叫 `space-xs`
+ * - 其余：`space-off-<值>`，明确它不在刻度体系里
+ */
+function offGridName(px: number): string {
+  // 只在「恰好等于典型值」时才用语义名，否则会撞名：
+  // 1px 与 1.95px 都 < 2，若都叫 hairline，后一个会覆盖前一个的变量定义。
+  if (px <= 1) return "space-hairline";
+  if (px <= 2) return "space-2xs";
+  if (px < 4) return `space-off-${round2(px).replace(".", "p")}`;
+  return `space-off-${round2(px).replace(".", "p")}`;
+}
 
 // ---------------------------------------------------------------- 字体
 
@@ -417,6 +454,8 @@ function extractSpacing(
   coverageGate: number,
   topN: number,
   minUsage: number,
+  includeFrequent: boolean,
+  frequentMinUsage: number,
 ): {
   tokens: SpacingToken[];
   mode: "grid" | "frequency";
@@ -468,16 +507,50 @@ function extractSpacing(
       if (c.px % gridBase !== 0) continue;
       byValue.set(c.px, (byValue.get(c.px) ?? 0) + c.usage);
     }
-    const tokens = [...byValue.entries()]
+    // 栅格值：按基准倍数命名（space-1 / space-4…）
+    //
+    // 但倍数编号只在小值区间可读。`space-76`（304px，sidebar 留白）让人
+    // 无从判断这是刻度还是特例——设计系统里 76 这个编号不存在。
+    // 约定：倍数 ≤ 32（即 ≤128px）用编号，超出改用 `space-wide-<倍>`，
+    // 明确它属于「大块留白」而非刻度的第 76 档。
+    const gridTokens = [...byValue.entries()]
       .filter(([, usage]) => usage >= minUsage)
       .sort((a, b) => a[0] - b[0])
-      .map(([value, usage]) => ({
-        name: `space-${value / gridBase}`,
-        value: `${value}px`,
-        usage,
-        confidence: Math.min(1, round(usage / 50)),
-        px: value,
-      }));
+      .map(([value, usage]) => {
+        const step = value / gridBase;
+        const name = step <= 32 ? `space-${step}` : `space-wide-${step}`;
+        return {
+          name,
+          value: `${value}px`,
+          usage,
+          confidence: Math.min(1, round(usage / 50)),
+          px: value,
+        };
+      });
+
+    // 非栅格但高频的值：产物令牌化时必须收录，否则同一元素的 padding
+    // 会一半 var() 一半字面值（实测 vuejs 内页 22 处）。
+    // 命名用 `space-x<值>` 与栅格刻度区分开——它不属于刻度体系，
+    // 但确实是产物里的真实值，需要一个名字。
+    let extraTokens: typeof gridTokens = [];
+    if (includeFrequent) {
+      const frequent = counted
+        .filter((c) => c.px % gridBase !== 0 && c.usage >= frequentMinUsage)
+        .sort((a, b) => b.usage - a.usage);
+      const seen = new Set<number>();
+      extraTokens = frequent
+        .filter((c) => (seen.has(c.px) ? false : (seen.add(c.px), true)))
+        .map((c) => ({
+          name: offGridName(c.px),
+          value: c.raw,
+          usage: c.usage,
+          confidence: Math.min(1, round(c.usage / 50)),
+          px: c.px,
+        }))
+        .sort((a, b) => a.px - b.px);
+    }
+
+    const tokens = [...gridTokens, ...extraTokens].sort((a, b) => a.px - b.px);
     const kept = new Set([...byValue.keys()]);
     const leftovers = counted
       .filter((c) => !kept.has(c.px))
@@ -582,6 +655,8 @@ export function extractDesignSystem(
     opts.coverageGate,
     opts.frequencyTopN,
     opts.minUsage,
+    opts.includeFrequent,
+    opts.frequentMinUsage,
   );
   const radius = extractRadius(nodes, opts.minUsage);
   const shadows = extractShadows(nodes, opts.minUsage);

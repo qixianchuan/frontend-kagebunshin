@@ -250,3 +250,65 @@ describe("extractDesignSystem · 边界", () => {
     expect(ds.meta.extractedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 });
+
+describe("extractDesignSystem · 非栅格值的命名与收录（产物令牌化专用）", () => {
+  /** 造一个「守栅格 + 夹一个高频非栅格值」的站点 */
+  const mixedFixture = () => {
+    const nodes = [
+      ...Array.from({ length: 50 }, (_, i) => node({ id: `g1_${i}`, style: { "padding-top": "16px" } })),
+      ...Array.from({ length: 40 }, (_, i) => node({ id: `g2_${i}`, style: { "padding-top": "8px" } })),
+      ...Array.from({ length: 30 }, (_, i) => node({ id: `off${i}`, style: { "padding-top": "18px" } })),
+      ...Array.from({ length: 5 }, (_, i) => node({ id: `rare${i}`, style: { "padding-top": "10.4px" } })),
+    ];
+    return nodes;
+  };
+
+  it("默认不收录非栅格值（面向人工看色板时不该出现 18px 这种档位）", () => {
+    const ds = extractDesignSystem(mixedFixture(), meta);
+    expect(ds.spacing.every((s) => s.px % 4 === 0)).toBe(true);
+  });
+
+  it("includeFrequent 开启后收录高频非栅格值，且用 space-off- 命名", () => {
+    const ds = extractDesignSystem(mixedFixture(), meta, { includeFrequent: true, frequentMinUsage: 8 });
+    const off = ds.spacing.find((s) => s.px === 18);
+    expect(off).toBeDefined();
+    expect(off!.name).toBe("space-off-18");
+    expect(off!.value).toBe("18px");
+  });
+
+  it("用量低于 frequentMinUsage 的碎值仍不收录", () => {
+    const ds = extractDesignSystem(mixedFixture(), meta, { includeFrequent: true, frequentMinUsage: 8 });
+    // 10.4px 只有 5 次，低于门槛 8
+    expect(ds.spacing.find((s) => s.px === 10.4)).toBeUndefined();
+  });
+
+  it("亚像素值不与 1px 撞名（1px 叫 hairline，1.95px 叫 2xs）", () => {
+    const nodes = [
+      ...Array.from({ length: 10 }, (_, i) => node({ id: `a${i}`, style: { "padding-top": "1px" } })),
+      ...Array.from({ length: 10 }, (_, i) => node({ id: `b${i}`, style: { "padding-top": "1.95px" } })),
+      ...Array.from({ length: 30 }, (_, i) => node({ id: `c${i}`, style: { "padding-top": "16px" } })),
+    ];
+    const ds = extractDesignSystem(nodes, meta, { includeFrequent: true, frequentMinUsage: 8 });
+    const names = ds.spacing.map((s) => s.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(ds.spacing.find((s) => s.px === 1)!.name).toBe("space-hairline");
+    expect(ds.spacing.find((s) => s.px === 1.95)!.name).toBe("space-2xs");
+  });
+
+  it("大值用 space-wide- 命名（304px 不该叫 space-76）", () => {
+    const nodes = [
+      ...Array.from({ length: 20 }, (_, i) => node({ id: `a${i}`, style: { "padding-left": "304px" } })),
+      ...Array.from({ length: 30 }, (_, i) => node({ id: `b${i}`, style: { "padding-top": "16px" } })),
+    ];
+    const ds = extractDesignSystem(nodes, meta);
+    const wide = ds.spacing.find((s) => s.px === 304);
+    expect(wide).toBeDefined();
+    expect(wide!.name).toBe("space-wide-76");
+  });
+
+  it("所有令牌名唯一（否则 :root 里后一个会覆盖前一个）", () => {
+    const ds = extractDesignSystem(mixedFixture(), meta, { includeFrequent: true, frequentMinUsage: 4 });
+    const names = ds.spacing.map((s) => s.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+});

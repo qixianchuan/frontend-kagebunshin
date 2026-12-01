@@ -664,3 +664,99 @@ describe("transpile · 令牌接入（R4）", () => {
     for (const v of used) expect(styleBlock).toContain(`${v}:`);
   });
 });
+
+describe("transpile · 令牌化的一致性（不留半令牌半字面值）", () => {
+  it("同一元素的 padding 四边不会一半 var() 一半字面值", async () => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-consist-"));
+    const fixture = makeFixture();
+    // 构造要点：容器的**派生** padding（由子项位置算出）必须与它自身的
+    // 源 padding 不同值，否则派生声明走不走令牌都一样，测不出问题。
+    // 这里子项从 x=32 起 → padMain=32px，而源 padding-left 是 16px。
+    fixture.nodes = [
+      {
+        id: "p",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 200, 100],
+        style: {
+          "background-color": "rgb(240,240,240)",
+          "padding-top": "16px",
+          "padding-left": "16px",
+          "padding-right": "16px",
+          "padding-bottom": "16px",
+        },
+      },
+      // 子项从 x=32 开始、同一 y，构成严格 row → 容器会被转成 flex，
+      // 派生 padding-left = 32px（与源 16px 不同），正好暴露「派生不走令牌」的 bug
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `c${i}`,
+        parent: 0,
+        depth: 1,
+        tag: "div",
+        rect: [32 + i * 28, 16, 24, 40],
+        style: { "background-color": "rgb(200,200,200)", "padding-top": "18px", "padding-left": "18px" },
+      })),
+    ];
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(job, { outDir: "o", tokens: true });
+    const css = await readFile(r.cssPath!, "utf8");
+
+    // 真正的「割裂」是**同一个属性名被发射两次**，且后一次是字面值、前一次是 var()。
+    // 那意味着派生声明绕过了令牌替换，把令牌覆盖掉了（令牌形同失效）。
+    // 注意：不同属性同值（padding-top 与 padding-left 都是 16px）不算割裂。
+    for (const rule of css.matchAll(/\.[a-z0-9]+\{[^}]*\}/gi)) {
+      const text = rule[0];
+      if (!text.includes("padding")) continue;
+      const props = [...text.matchAll(/(padding(?:-(?:top|right|bottom|left))?):/g)].map((m) => m[1]!);
+      const dupProps = props.filter((p, i) => props.indexOf(p) !== i);
+      expect(
+        dupProps.length,
+        `同一属性被发射两次（派生声明绕过令牌）：${text.slice(0, 160)}`,
+      ).toBe(0);
+    }
+    await rm(job, { recursive: true, force: true });
+  });
+});
+
+describe("transpile · 派生声明优先级（去重后必须派生值胜出）", () => {
+  it("容器的派生 padding 覆盖原站同名声明，且最终值是令牌形式", async () => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-pri-"));
+    const fixture = makeFixture();
+    // 原站 padding-left=16px，但子项从 x=32 起 → 派生 padMain=32px
+    // 最终生效的必须是 32px（派生），不能是 16px（原站）
+    fixture.nodes = [
+      {
+        id: "p",
+        parent: null,
+        depth: 0,
+        tag: "div",
+        rect: [0, 0, 200, 100],
+        style: { "background-color": "rgb(240,240,240)", "padding-left": "16px", "padding-top": "16px" },
+      },
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: `c${i}`,
+        parent: 0,
+        depth: 1,
+        tag: "div",
+        rect: [32 + i * 30, 16, 28, 40],
+        style: { "background-color": "rgb(200,200,200)" },
+      })),
+    ];
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+
+    const off = await transpile(job, { outDir: "off" });
+    const offCss = await readFile(off.cssPath!, "utf8");
+    const offRoot = /\.[a-z0-9]+\{[^}]*display:flex[^}]*\}/i.exec(offCss)?.[0] ?? "";
+    // 关令牌时：派生 padding-left 必须是 32px（不是原站的 16px）
+    expect(offRoot).toContain("padding-left:32px");
+
+    const on = await transpile(job, { outDir: "on", tokens: true });
+    const onCss = await readFile(on.cssPath!, "utf8");
+    const onRoot = /\.[a-z0-9]+\{[^}]*display:flex[^}]*\}/i.exec(onCss)?.[0] ?? "";
+    // 开令牌时：32px 若在令牌表里就是 var()，否则仍是 32px；但绝不能是 16px
+    expect(onRoot).not.toContain("padding-left:16px");
+    expect(onRoot).not.toMatch(/padding-left:/s*/n/);
+    await rm(job, { recursive: true, force: true });
+  });
+});

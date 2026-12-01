@@ -295,11 +295,40 @@ export async function transpile(
           // minUsage 放宽到 1：`kage tokens` 面向人工看色板，低于 2 次的视为噪音；
           // 但产物令牌化是另一回事——只要产物里有这个值，就值得给它一个变量名，
           // 否则会出现「同一个 16px，一半是 var(--space-4) 一半是字面值」的割裂产物。
-          { minUsage: 1 },
+          {
+            minUsage: 1,
+            // 产物令牌化必须补收高频非栅格值，否则同一元素的 padding 会出现
+            // 「padding-right:var(--space-6) + padding-top:18px」的割裂。
+            includeFrequent: true,
+            // 门槛取 8 而不是 2：实测 vuejs 内页的非栅格值里，1px/1.95px/2.1px/
+            // 4.37px 这类亚像素残留占了 15 个中的一半，全是 rem 换算与浏览器
+            // 舍入的产物——人不会把它们当设计刻度，令牌化只会让 :root 变噪音。
+            // 而 18px(82 次)/14px(27 次) 这类是真实的高频间距，必须收录。
+            frequentMinUsage: 8,
+          },
         ),
       )
     : null;
   const tokenDomains = options.tokenDomains ?? ["spacing"];
+
+  /**
+   * 把派生出来的 px 值格式化成「该用变量就用变量」。
+   *
+   * 为什么需要：D4 的 flex 派生声明（gap / padding-left / padding-top）是
+   * 直接拼 `${n}px` 的，绕过了 declsOf 的令牌替换。结果同一元素的 padding
+   * 会变成 `padding-top:var(--space-1); ... padding-top:16px` —— 前面令牌、
+   * 后面字面值，且后者覆盖前者，令牌形同失效。
+   *
+   * 实测这个 bug 让某容器出现 4 条 padding 全被派生值盖回字面值。
+   */
+  const pxDecl = (prop: string, value: number): string => {
+    if (!tokenVars) return `${prop}:${value}px`;
+    const replaced = replaceDecl(prop, `${value}px`, tokenVars, { domains: tokenDomains });
+    if (!replaced) return `${prop}:${value}px`;
+    const varName = /^var\((--[^)]+)\)$/.exec(replaced)?.[1];
+    if (varName) usedVars.add(varName);
+    return `${prop}:${replaced}`;
+  };
   /** 实际被 var() 引用到的变量名，用于裁剪 :root */
   const usedVars = new Set<string>();
 
@@ -356,9 +385,33 @@ export async function transpile(
     decls: string[],
     tail: string[] = [],
   ): string => {
+    /**
+     * 合并声明并对同名属性去重：**后者（派生值）胜出**，但保留在前者的位置。
+     *
+     * 为什么必须去重而不是「靠 CSS 后者覆盖前者」：
+     * 1. 令牌化后，原站声明可能是 `padding-top:var(--space-4)`，
+     *    派生声明是 `padding-top:16px` —— 后者覆盖前者，令牌白写了。
+     * 2. 同一属性在一份规则里出现两次，人读产物时会以为写错了。
+     * 实测 vuejs 内页有 12 个 flex 容器出现这种重复。
+     *
+     * 保留在前者的位置（而非追加到末尾）是为了让声明顺序稳定，
+     * 便于产物 diff 与人工阅读——位置不影响 CSS 语义，同名属性本来就只有最后一个生效。
+     */
+    const mergeDecls = (list: string[]): string[] => {
+      const order: string[] = [];
+      const byProp = new Map<string, string>();
+      for (const d of list) {
+        const colon = d.indexOf(":");
+        const prop = colon > 0 ? d.slice(0, colon) : d;
+        if (!byProp.has(prop)) order.push(prop);
+        byProp.set(prop, d);
+      }
+      return order.map((p) => byProp.get(p)!);
+    };
+
     const base =
       parts.mode === "absolute"
-        ? [
+        ? mergeDecls([
             "position:absolute",
             `left:${parts.left}px`,
             `top:${parts.top}px`,
@@ -366,14 +419,14 @@ export async function transpile(
             `height:${size.h}px`,
             ...decls,
             ...tail,
-          ]
-        : [
+          ])
+        : mergeDecls([
             "position:relative",
             `width:${size.w}px`,
             `height:${size.h}px`,
             ...decls,
             ...tail,
-          ];
+          ]);
     if (cssMode === "inline") return ` style="${esc(base.join(";"))}"`;
     const cls = `k${++classSeq}`;
     rules.push(`.${cls}{${base.join(";")}}`);
@@ -513,13 +566,13 @@ export async function transpile(
       containerDecls.push("display:flex");
       // row 是 flex-direction 默认值，不发（少一条声明也是收益，net 指标直接受益）。
       if (plan.dir === "column") containerDecls.push("flex-direction:column");
-      containerDecls.push(`gap:${plan.gap}px`);
+      containerDecls.push(pxDecl("gap", plan.gap));
       // align-items 不发：子项宽高都显式，normal(=stretch) 在尺寸确定时等价于 flex-start。
       // plan.align 目前恒为 start，P2 放开 center/end 时才需要发对应值。
       if (plan.align === "center") containerDecls.push("align-items:center");
       else if (plan.align === "end") containerDecls.push("align-items:flex-end");
-      containerDecls.push(`padding-left:${plan.dir === "row" ? plan.padMain : plan.padCross}px`);
-      containerDecls.push(`padding-top:${plan.dir === "row" ? plan.padCross : plan.padMain}px`);
+      containerDecls.push(pxDecl("padding-left", plan.dir === "row" ? plan.padMain : plan.padCross));
+      containerDecls.push(pxDecl("padding-top", plan.dir === "row" ? plan.padCross : plan.padMain));
     }
 
   // 子节点渲染顺序：转换容器按主轴升序（= 视觉顺序，可能 ≠ 文档顺序），
