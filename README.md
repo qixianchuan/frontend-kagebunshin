@@ -64,7 +64,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 188 个单测（路由/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/引用校验/参数解析/移动端口径）
+npm test                    # 219 个单测（15 文件：路由/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/url 白名单/引用校验/参数解析/移动端口径）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run e2e -- apple        # 只跑一站
 npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-system.json
@@ -116,7 +116,10 @@ packages/
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
     src/util/args.ts          命令行参数解析（布尔开关不吞位置参数）
-    src/cli.ts              命令行入口（capture / build / build-mobile / all）
+    src/util/url.ts           协议白名单（拒绝 file:// 等非 http(s) 协议）
+    src/util/cssurl.ts        url() 解析统一实现（此前有 3 份不一致的正则）
+    src/util/alerts.ts        非致命问题收集器（素材失败/样式注入失败不再静默吞掉）
+    src/cli.ts              命令行入口（capture / build / build-mobile / tokens / all）
 jobs/                       运行时产物（gitignore）
 fixtures/                   测试站点快照 + 基线分（D9）
 docs/                       规划与落地记录
@@ -124,7 +127,7 @@ docs/                       规划与落地记录
 
 ## 当前状态
 
-**D1 + D3 + D7(剪枝) + D4(布局推断) + D2(令牌提取) 完成**：
+**D1 + D3 + D4(布局推断) + D2(令牌提取) + D7(剪枝) + D9(回归修复) + R1/R2(代码健壮性) 完成**：
 
 - 采集器跑通 6 个真实站点（252~1118 节点，单页 15~60 秒）
 - 直译产出 `index.html` + `css/style.css` + `assets/`（自包含，可直接双击打开）
@@ -146,8 +149,23 @@ docs/                       规划与落地记录
   语义字阶 / 间距 / 圆角 / 阴影）。颜色用 OKLCH + ΔE 感知距离聚类，间距自动判定栅格体系
   （有栅格的走 4px 刻度，没有的保留原始值不吸附）
 
-下一步 **令牌接入直译器**（`padding-top:16px` → `var(--space-4)`，前提像素逐位不变）
-→ **D5 评分升级**（分区域加权 + 结构相似度）。详见 [docs/14-D2-令牌提取.md](docs/14-D2-令牌提取.md)。
+- **R1/R2 健壮性整改**（[docs/16](docs/16-CodeReview与分期整改.md)）：修 3 个实测缺陷 ——
+  inline 模式 style 属性被双引号截断（apple 100 处，**D4 重构时丢的回归**，已实测 985 个
+  style 全无截断）、`file://` 可读本地任意文件（已加协议白名单）、`url()` 解析有 3 份
+  不一致的正则（已收敛为一份，`refs.ts` 此前只认双引号会静默漏检）；19 处无差别
+  `.catch(() => {})` 分级为「可忽略」与「进 alerts 通道」
+
+## 下一步（按依赖排序）
+
+1. **R4 令牌接入直译器**（[docs/16](docs/16-CodeReview与分期整改.md) P2-F）：`padding-top:16px`
+   → `var(--space-4)`，前提像素逐位不变。**这是当前最大断链**——`design-system.json`
+   已能提取，但直译器零消费，用户拿到的仍是 1000 行硬编码像素
+2. **R3 抽 pipeline 层**（P2-E）：`capture({...})` 在 cli.ts 复制 2 份、`transpile({...})`
+   复制 3 份，无编排层，接 Web/API 时要重写
+3. **D5 评分升级**：分区域加权 + 结构相似度（现在只有一个总分，看不出哪个区域坏了）
+4. **D6 模板**：5 个模板（按钮/输入/卡片/导航/列表），产物可读性的下一档
+
+详见 [docs/16-CodeReview与分期整改.md](docs/16-CodeReview与分期整改.md) 的分期计划。
 
 ## 边界
 
