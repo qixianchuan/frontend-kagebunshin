@@ -152,6 +152,22 @@ export const EXTRACT_SCRIPT = `(() => {
     const cs = getComputedStyle(el);
     if (cs.display === 'none') { hidden++; return; }
 
+    // 自身或祖先 visibility:hidden 的节点：**不采它的文字**。
+    //
+    // 实测缺陷（本轮修）：折叠菜单/下拉菜单里的项是 visibility:hidden，
+    // 采集用 textContent 直接读到了它们 —— vuejs 两站各多出 308 字、56 个节点。
+    // 后果：① IR 虚胖；② 产物里渲染出原站根本看不到的文字（保真度审计
+    // 报「产物文字 1024/原站 697」正是这个原因）。
+    //
+    // ⚠️ 只信本节点的 computed visibility，**不要自己再查祖先**。
+    //
+    // visibility 可继承，但 computed style 已经把继承结果算进去了：
+    // - 父 hidden、子未声明 → 子的 computed 就是 'hidden'
+    // - 父 hidden、子显式 visible → 子的 computed 是 'visible'（子元素合法覆盖父级）
+    // 我第一版额外加了「一路查祖先」的双保险，结果把第二种情况误杀了
+    // （实测：父 hidden 内显式 visible 的子元素，本该采集，却被整个跳过）。
+    const visuallyHidden = cs.visibility === 'hidden';
+
     const box = el.getBoundingClientRect();
     const w = Math.round(box.width * 10) / 10;
     const h = Math.round(box.height * 10) / 10;
@@ -206,7 +222,7 @@ export const EXTRACT_SCRIPT = `(() => {
     for (var ce = 0; ce < el.children.length; ce++) {
       if ((el.children[ce].textContent || '').trim()) { childHasText = true; break; }
     }
-    if (directText && !childHasText) node.text = directText.slice(0, 300);
+    if (directText && !childHasText && !visuallyHidden) node.text = directText.slice(0, 300);
 
     if (tag === 'IMG') {
       node.src = el.currentSrc || abs(el.getAttribute('src'));
@@ -225,6 +241,13 @@ export const EXTRACT_SCRIPT = `(() => {
       // 只写 'PATH' 会导致这条分支永远不执行——这个 bug 我第一次就踩了。
       var d = el.getAttribute('d');
       if (d) node.d = d.length <= 2000 ? d : d.slice(0, 2000);
+      // 记录 fill/stroke：SVG path 的可见性完全取决于这两个属性。
+      // 实心图标靠 fill，描边图标靠 stroke + fill:none，两者渲染结果天差地别。
+      // 用 computedStyle 取（会把继承/样式表的最终值算准，比 getAttribute 可靠）。
+      var pcs = getComputedStyle(el);
+      if (pcs.fill) node.svgFill = pcs.fill;
+      if (pcs.stroke && pcs.stroke !== 'none') node.svgStroke = pcs.stroke;
+      if (pcs.strokeWidth && pcs.stroke !== 'none') node.svgStrokeWidth = pcs.strokeWidth;
     } else if (tag === 'SVG' || tag === 'svg') {
       var vb = el.getAttribute('viewBox');
       if (vb) node.viewBox = vb.slice(0, 100);

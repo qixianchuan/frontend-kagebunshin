@@ -67,6 +67,20 @@ export const NodeSchema = z.object({
   d: z.string().optional(),
   /** SVG 容器的 viewBox（仅 <svg> 节点），用于让 path 坐标系可复原 */
   viewBox: z.string().optional(),
+  /**
+   * SVG path 的填充与描边（仅 <path> 节点）。
+   *
+   * 为什么必须单独采：原站 SVG 有 6 种 fill/stroke 组合，实测分布：
+   *   fill:none + stroke:none（纯装饰路径）51 个
+   *   fill:rgb(33,53,71) + stroke:none（实心 logo）18 个
+   *   fill:none + stroke:rgba(60,60,60,.7)（描边图标，如搜索放大镜）1 个
+   *   ...
+   * 之前统一写死 `fill="currentColor"`，把描边图标（fill:none）填成了实心块
+   * —— 实测搜索放大镜变成了一个灰色圆点。
+   */
+  svgFill: z.string().optional(),
+  svgStroke: z.string().optional(),
+  svgStrokeWidth: z.string().optional(),
   risk: RiskKindSchema.optional(),
 });
 export type KageNode = z.infer<typeof NodeSchema>;

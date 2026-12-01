@@ -503,9 +503,18 @@ export async function transpile(
       return ` viewBox="${esc(node.viewBox)}" xmlns="http://www.w3.org/2000/svg"`;
     }
     if (t === "path" && node.d) {
-      // fill 从采集的 color 或 background 推断；SVG 默认 fill=black，原站若用 currentColor
-      // 则跟随 CSS color（我们已经把 color 写进 style 了）
-      return ` d="${esc(node.d)}" fill="currentColor"`;
+      // fill / stroke 必须用采集到的真实值，**不能写死 currentColor**。
+      //
+      // 实测踩到的坑：搜索放大镜是「描边图标」（fill:none + stroke:rgba(60,60,60,.7)
+      // + stroke-width:1.6px），写死 fill="currentColor" 会把它填成实心圆点。
+      // 原站 SVG 有 6 种 fill/stroke 组合，必须逐个还原。
+      const fill = node.svgFill ?? "currentColor";
+      let attrs = ` d="${esc(node.d)}" fill="${esc(fill)}"`;
+      if (node.svgStroke) {
+        attrs += ` stroke="${esc(node.svgStroke)}"`;
+        if (node.svgStrokeWidth) attrs += ` stroke-width="${esc(node.svgStrokeWidth)}"`;
+      }
+      return attrs;
     }
     return "";
   };

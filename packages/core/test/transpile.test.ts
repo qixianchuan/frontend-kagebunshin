@@ -938,3 +938,57 @@ describe("transpile · 语义标签保留（交互可用性）", () => {
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · SVG path 的 fill/stroke 还原", () => {
+  const mk = async (nodes: unknown[]) => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-fill-"));
+    const fixture = makeFixture();
+    fixture.nodes = nodes as never;
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    return job;
+  };
+
+  it("描边图标必须输出 fill:none + stroke（不能写死 currentColor，实测搜索放大镜变灰点）", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 100, 100], style: {} },
+      { id: "s", parent: 0, depth: 1, tag: "svg", rect: [0, 0, 20, 20], style: {}, viewBox: "0 0 20 20" },
+      {
+        id: "pt", parent: 1, depth: 2, tag: "path", rect: [0, 0, 20, 20], style: {},
+        d: "M0,0 L1,1", svgFill: "none", svgStroke: "rgb(60, 60, 60)", svgStrokeWidth: "1.6px",
+      },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain('fill="none"');
+    expect(html).toContain('stroke="rgb(60, 60, 60)"');
+    expect(html).toContain('stroke-width="1.6px"');
+    // 关键：不能出现 currentColor 冒充 fill
+    expect(html).not.toMatch(/<path[^>]*fill="currentColor"[^>]*stroke=/);
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("实心 path 用采集的 fill 值", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 100, 100], style: {} },
+      { id: "s", parent: 0, depth: 1, tag: "svg", rect: [0, 0, 10, 10], style: {}, viewBox: "0 0 10 10" },
+      { id: "pt", parent: 1, depth: 2, tag: "path", rect: [0, 0, 10, 10], style: {}, d: "M0,0", svgFill: "rgb(33, 53, 71)" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).toContain('fill="rgb(33, 53, 71)"');
+    expect(html).not.toContain("currentColor");
+    await rm(job, { recursive: true, force: true });
+  });
+
+  it("无 svgStroke 时不输出 stroke 属性", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 100, 100], style: {} },
+      { id: "s", parent: 0, depth: 1, tag: "svg", rect: [0, 0, 10, 10], style: {}, viewBox: "0 0 10 10" },
+      { id: "pt", parent: 1, depth: 2, tag: "path", rect: [0, 0, 10, 10], style: {}, d: "M0,0", svgFill: "red" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    expect(html).not.toContain("stroke=");
+    await rm(job, { recursive: true, force: true });
+  });
+});
