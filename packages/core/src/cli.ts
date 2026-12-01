@@ -4,6 +4,7 @@ import path from "node:path";
 import { capture } from "./capture/capture";
 import { archive } from "./capture/archive";
 import { serve } from "./capture/serve";
+import { diff } from "./verify/gap";
 import { transpile, type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture, type CaptureResult } from "./ir/schema";
@@ -217,6 +218,8 @@ kage — 前端影分身之术 CLI
 用法：
   kage capture <url> [选项]     采集页面 → jobs/<id>/capture.json + 截图 + 素材
   kage archive <url> [选项]     扒源码：渲染后 outerHTML + 全部资源原样存档（引用路径重写为本地）
+  kage serve <job> [--port]       本地托管归档产物（ES Module 需 HTTP）
+  kage diff <基准job> <重建job>    内化差距：扒源码基准 vs 重建产物，量化丢了什么
   kage build [jobs/<id>|latest] 直译成 out/index.html（默认 flex 布局）
   kage build-mobile [jobs/<id>|latest]  移动端直译成 out-mobile/
   kage tokens [jobs/<id>|latest]   提取设计令牌 → design-system.json
@@ -354,6 +357,38 @@ async function main(): Promise<void> {
         });
       });
     });
+    return;
+  }
+
+  if (cmd === "diff") {
+    // 内化差距：扒源码基准 vs 重建产物（见 verify/gap.ts 顶部说明为何不复用 fidelity）
+    const baseJob = rest[0];
+    const rebuiltJob = rest[1];
+    if (!baseJob || !rebuiltJob) {
+      throw new Error("用法：kage diff <基准job(archive产物)> <重建job> [--base-html guide/xx.html] [--rebuilt-entry xx.html]");
+    }
+    const baseDir = path.join(await resolveJobDir(baseJob, flags.out ?? "jobs", "archive.meta.json"), "site");
+    const baseMeta = JSON.parse(
+      await (await import("node:fs/promises")).readFile(path.join(path.dirname(baseDir), "archive.meta.json"), "utf8"),
+    ) as { htmlRel?: string };
+    const rebuiltDir = path.join(await resolveJobDir(rebuiltJob, flags.out ?? "jobs", "capture.json"), flags["rebuilt-sub"] ?? "out");
+    const baseHtmlRel = flags["base-html"] ?? baseMeta.htmlRel ?? "index.html";
+    const rebuiltEntry = flags["rebuilt-entry"] ?? "index.html";
+    console.log(`\n基准 ${baseDir} :: ${baseHtmlRel}`);
+    console.log(`重建 ${rebuiltDir} :: ${rebuiltEntry}\n`);
+    const r = await diff({ baseSiteDir: baseDir, baseHtmlRel, rebuiltDir, rebuiltEntry });
+
+    const pad = (s: string | number, n: number) => String(s).padStart(n);
+    console.log("维度".padEnd(12) + pad("基准", 8) + pad("重建", 8) + "   判定");
+    console.log("-".repeat(64));
+    for (const d of r.dims) {
+      const v = d.verdict === "ok" ? "✓ 对齐" : d.verdict === "missing" ? "✗ 丢失" : d.verdict === "inflated" ? "⚠ 偏多" : "— 不适用";
+      console.log(d.name.padEnd(12) + pad(d.base, 8) + pad(d.rebuilt, 8) + `   ${v}  ${d.note}`);
+    }
+    console.log("-".repeat(64));
+    console.log(`文字字符覆盖率 ${(r.textCharCoverage * 100).toFixed(1)}%   内化完成度 ${r.completeness}%`);
+    console.log("");
+    for (const line of r.summary) console.log(`  ${line.startsWith("内化") || line.startsWith("重建") ? "" : "• "}${line}`);
     return;
   }
 
