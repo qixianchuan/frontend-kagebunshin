@@ -1,0 +1,133 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+
+/**
+ * Web 工作台 HTTP 层测试（此前为 0 覆盖：只有 job-state / zip 的单测）。
+ *
+ * 重点覆盖**坏输入与越界访问**两类 —— 它们不走正常 UI 路径，人工点不出来：
+ * - `/files/:id/%` 非法百分号编码：旧实现冒到顶层 catch → 500（把客户端错误记成服务端故障）
+ * - `/files/:id/%2e%2e%2f…` 跨任务读：旧实现以 JOBS_ROOT 为根，任意任务 id 可读别的任务文件
+ * - POST 非法 JSON：旧实现 500，应为 400
+ */
+
+let root = "";
+let server: Server;
+let base = "";
+let jobs: Map<string, unknown>;
+
+beforeAll(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "kage-web-"));
+  // JOBS_ROOT 在模块加载时读取，必须先设 env 再动态 import
+  process.env.KAGE_JOBS_ROOT = root;
+  const mod = await import("../src/server");
+  jobs = mod.__getJobs() as Map<string, unknown>;
+  server = mod.createWebServer();
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  // 造两个任务目录：a 有产物，b 是「别的任务」（越界目标）
+  await mkdir(path.join(root, "a"), { recursive: true });
+  await writeFile(path.join(root, "a", "hello.txt"), "hi");
+  await mkdir(path.join(root, "b"), { recursive: true });
+  await writeFile(path.join(root, "b", "secret.txt"), "SECRET");
+  jobs.set("a", {
+    id: "a",
+    url: "https://example.com",
+    status: "done",
+    seq: 1,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    message: "",
+    steps: [],
+    events: [],
+    running: false,
+    jobDir: path.join(root, "a"),
+  });
+});
+
+afterAll(async () => {
+  jobs?.delete("a");
+  await new Promise<void>((r) => server?.close(() => r()));
+  await rm(root, { recursive: true, force: true });
+});
+
+const get = (p: string) => fetch(base + p);
+const post = (p: string, body: string) =>
+  fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body });
+
+describe("GET 路由", () => {
+  it("/api/jobs 返回列表", async () => {
+    const r = await get("/api/jobs");
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as { jobs: unknown[] };
+    expect(Array.isArray(j.jobs)).toBe(true);
+  });
+
+  it("不存在的任务 → 404（详情/事件/下载三条路由一致）", async () => {
+    for (const p of ["/api/jobs/nope", "/api/jobs/nope/events", "/api/jobs/nope/download"]) {
+      expect((await get(p)).status).toBe(404);
+    }
+  });
+
+  it("已存在任务 → 200", async () => {
+    const r = await get("/api/jobs/a");
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as { id: string };
+    expect(j.id).toBe("a");
+  });
+
+  it("首页返回 HTML（静态文件）", async () => {
+    const r = await get("/");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/html");
+  });
+});
+
+describe("POST /api/jobs 入参校验", () => {
+  it("缺 url → 400", async () => {
+    expect((await post("/api/jobs", "{}")).status).toBe(400);
+  });
+
+  it("非 http(s) 协议 → 400（复用 core 的准入校验）", async () => {
+    expect((await post("/api/jobs", JSON.stringify({ url: "file:///etc/passwd" }))).status).toBe(400);
+  });
+
+  it("非法 JSON → 400（旧实现 500，把客户端错误记成服务端故障）", async () => {
+    const r = await post("/api/jobs", "{not json");
+    expect(r.status).toBe(400);
+    const j = (await r.json()) as { error: string };
+    expect(j.error).toContain("JSON");
+  });
+});
+
+describe("GET /files/:id/* 文件服务", () => {
+  it("任务内的文件正常返回", async () => {
+    const r = await get("/files/a/hello.txt");
+    expect(r.status).toBe(200);
+    expect(await r.text()).toBe("hi");
+  });
+
+  it("非法百分号编码 → 400（旧实现抛 URIError → 500）", async () => {
+    for (const bad of ["/files/a/%", "/files/a/%E0%A4%A", "/files/a/%zz"]) {
+      expect((await get(bad)).status).toBe(400);
+    }
+  });
+
+  it("编码的 ../ 不能跨任务读（旧实现以 JOBS_ROOT 为根，可以读到）", async () => {
+    const r = await get("/files/a/%2e%2e%2fb%2fsecret.txt");
+    expect(r.status).toBe(403);
+    expect(await r.text()).not.toContain("SECRET");
+  });
+
+  it("绝对路径也被拒绝", async () => {
+    expect((await get(`/files/a/${encodeURIComponent(path.join(root, "b", "secret.txt"))}`)).status).toBe(403);
+  });
+
+  it("任务内不存在的文件 → 404", async () => {
+    expect((await get("/files/a/nope.txt")).status).toBe(404);
+  });
+});

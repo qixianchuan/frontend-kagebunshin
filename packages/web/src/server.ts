@@ -223,11 +223,32 @@ async function readBody(req: IncomingMessage): Promise<string> {
 }
 
 /** 安全检查：只允许访问 jobs 根目录下的文件，防目录穿越 */
-function safeResolve(jobDir: string, rel: string): string | null {
-  const p = path.resolve(jobDir, rel);
-  const root = path.resolve(JOBS_ROOT);
-  if (!p.startsWith(root + path.sep)) return null;
+/**
+ * 把 `/files/:id/<rel>` 的 rel 解析成绝对路径，**必须落在该任务的目录内**。
+ *
+ * 原实现以 `JOBS_ROOT` 为根：`/files/A/%2e%2e%2fB/capture.json` 解码后是 `../B/capture.json`，
+ * 解析到 `JOBS_ROOT/B/capture.json`，通过了「在 JOBS_ROOT 内」的检查 —— 用任意任务 id 就能读
+ * 别的任务文件。路由语义是「该任务的产物」，根必须收紧到 jobDir。
+ */
+export function safeResolve(jobDir: string, rel: string): string | null {
+  const root = path.resolve(jobDir);
+  const p = path.resolve(root, rel);
+  if (p !== root && !p.startsWith(root + path.sep)) return null;
   return p;
+}
+
+/**
+ * 解码 URL 路径段；非法百分号编码（`/%`、`/%E0%A4%A`）返回 null。
+ *
+ * `decodeURIComponent` 对非法编码会抛 `URIError`。不捕获的话会冒到顶层 catch → 500，
+ * 把「客户端发了坏请求」记成「服务器出错」（与 serve.ts 同款问题，R28 修过一次）。
+ */
+export function decodePathComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
 }
 
 const MIME: Record<string, string> = {
@@ -257,12 +278,22 @@ async function serveFile(res: ServerResponse, filePath: string): Promise<void> {
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const u = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
-  const p = u.pathname;
+  let p: string;
+  try {
+    p = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`).pathname;
+  } catch {
+    return sendJson(res, 400, { error: "请求行不合法" });
+  }
 
   // ---- POST /api/jobs 新建任务并启动 ----
   if (req.method === "POST" && p === "/api/jobs") {
-    const body = JSON.parse((await readBody(req)) || "{}") as { url?: string };
+    const rawBody = await readBody(req);
+    let body: { url?: string };
+    try {
+      body = JSON.parse(rawBody || "{}") as { url?: string };
+    } catch {
+      return sendJson(res, 400, { error: "请求体不是合法 JSON" });
+    }
     const url = (body.url ?? "").trim();
     if (!url) return sendJson(res, 400, { error: "缺少 url" });
     // 复用 core 的准入校验（拦 file:// 等）
@@ -339,7 +370,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const job = jobs.get(mFile[1]!);
     if (!job) return sendJson(res, 404, { error: "任务不存在" });
     const jobDir = job.jobDir ?? path.join(JOBS_ROOT, job.id);
-    const filePath = safeResolve(jobDir, decodeURIComponent(mFile[2]!));
+    const rel = decodePathComponent(mFile[2]!);
+    if (rel === null) return sendJson(res, 400, { error: "路径编码不合法" });
+    const filePath = safeResolve(jobDir, rel);
     if (!filePath) return sendJson(res, 403, { error: "路径不允许" });
     return serveFile(res, filePath);
   }

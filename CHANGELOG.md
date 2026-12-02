@@ -45,6 +45,7 @@
 | 34 | `fix(第31轮): 素材失败分类与重试` | 质量 | `42` | 外部 404 / 我方瞬时分开；重试 1 次救回 vuejs 字体；我方失败纳入门禁 |
 | 35 | `fix(第32轮): 归档路径安全` | 质量 | `43` | URL→路径清洗 + 撞名去重 + 单素材写盘失败不中断（apple 归档崩溃）|
 | 36 | `fix(第33轮): 跨域 host 目录清洗` | 质量 | `43` | `_ext/<host>` 的端口冒号致 ENOENT；新增 `sanitizeHostSegment` / `assetRelPath` |
+| 37 | `fix(第34轮): Web HTTP 层加固` | 质量 | `44` | 12 条 HTTP 测试；坏编码/坏 JSON 返 400；文件服务根收紧到 jobDir |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -161,6 +162,7 @@
 | 同路径撞名 | 后者静默覆盖前者 | **加 URL 短哈希后缀去重** | `/a/b?c.png` 与 `/a/b*c.png` 清洗后同名 |
 | 单素材写盘失败 | 抛出 → 整次归档退出（已下载素材作废）| **记 fail + 继续** | apple 首页因一个路径崩溃，前 250 个素材白下载 |
 | 跨域素材目录 | `_ext/<URL.host>/`（保留冒号）| **`_ext/<sanitizeHostSegment(host)>/`**（端口→`_8080`，IPv6 去冒号方括号）| `_ext/cdn:8080` 在 Windows 上 mkdir 抛 ENOENT（`docs/43` 附）|
+| Web 文件服务根 | `JOBS_ROOT`（所有任务的公共根）| **`jobDir`（本任务目录）** | 编码的 `../` 可跨任务读（`docs/44`）|
 
 ---
 
