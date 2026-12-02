@@ -76,10 +76,21 @@ export interface DiffResult {
 /** 采集页面画像。用字符串脚本避开 tsx 的 __name 注入。 */
 const PROFILE_JS = `(function(){
   function effCount(sel, minSize){
+    // 「真可见」= 自身及所有祖先都不是 display:none / visibility:hidden，且尺寸够。
+    // ⚠️ 必须查祖先 —— 实测踩过：只看自身会把「下拉菜单里 46 个隐藏图标」当成可见，
+    // 于是基准 16 个可见 vs 重建 61 个（全是隐藏菜单泄漏），误报「碎化 3.8 倍」。
     var els=document.querySelectorAll(sel),n=0;
-    for(var i=0;i<els.length;i++){var e=els[i],cs=getComputedStyle(e);
-      if(cs.display==='none'||cs.visibility==='hidden')continue;
-      var r=e.getBoundingClientRect(); if(r.width<minSize||r.height<minSize)continue; n++; }
+    for(var i=0;i<els.length;i++){
+      var e=els[i];
+      var hidden=false; var node=e;
+      while(node && node!==document.documentElement){
+        var cs=getComputedStyle(node);
+        if(cs.display==='none'||cs.visibility==='hidden'){hidden=true;break;}
+        node=node.parentElement;
+      }
+      if(hidden)continue;
+      var r=e.getBoundingClientRect(); if(r.width<minSize||r.height<minSize)continue; n++;
+    }
     return n;
   }
   function effInteractive(sel){

@@ -1100,3 +1100,21 @@ describe("transpile · flow 流式渲染（R20 T3）", () => {
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · visibility:hidden 保留（R22）", () => {
+  it("visHidden 节点输出 visibility:hidden（否则隐藏菜单内容会显示）", async () => {
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-vh-"));
+    const fixture = makeFixture();
+    fixture.nodes = [
+      { id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 800, 200], style: {} },
+      // 带文字，避免被剪枝（空壳会被剪，剪了就不会渲染 visHidden）
+      { id: "n1", parent: 0, depth: 1, tag: "div", rect: [10, 10, 200, 100], style: {}, text: "隐藏的菜单项", visHidden: true },
+    ] as never;
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(job, { outDir: "o", flow: false });
+    const css = await readFile(r.cssPath!, "utf8");
+    // 必须有一条规则含 visibility:hidden
+    expect(css).toContain("visibility:hidden");
+    await rm(job, { recursive: true, force: true });
+  });
+});

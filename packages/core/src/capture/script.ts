@@ -304,6 +304,15 @@ export const EXTRACT_SCRIPT = `(() => {
       style: pick(cs, PROPS_K)
     };
 
+    // 视觉隐藏标记：自身 visibility:hidden（下拉菜单/折叠面板等的初始态）。
+    //
+    // 为什么必须记：这类节点在 DOM 里、有尺寸，但靠 CSS :hover/:focus 才显示。
+    // 采集侧原本只剪 display:none，对 visibility:hidden **既采集又渲染**，
+    // 而渲染端 SKIP_STYLE 丢掉了 visibility → 隐藏的菜单内容全被显示出来。
+    // 实测 vuejs 内页因此多渲染出 46 个隐藏图标（11×11），像素分只掉一点点，
+    // 但那是「原站看不到的东西出现在产物里」—— 是真实缺陷，必须修。
+    if (visuallyHidden) node.visHidden = true;
+
     const cls = el.getAttribute('class');
     if (cls) node.cls = cls.trim().slice(0, 120);
     const role = el.getAttribute('role');

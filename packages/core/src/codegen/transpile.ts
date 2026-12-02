@@ -799,6 +799,7 @@ export async function transpile(
     const filtered = containerDecls.filter((d) => !d.startsWith("height:") && !d.startsWith("overflow"));
     const reset = resetDeclsFor(node);
     if (reset.length > 0) filtered.unshift(...reset);
+    if (node.visHidden) filtered.push("visibility:hidden");
 
     const cls = makeClassName(node);
     const tpl = templateMap.get(node.id);
@@ -895,6 +896,10 @@ export async function transpile(
     // 语义标签的默认样式归零，必须排在采集声明**之前**（真实声明才能覆盖它）
     const resetDecls = resetDeclsFor(node);
     if (resetDecls.length > 0) decls.unshift(...resetDecls);
+
+    // 视觉隐藏的节点（下拉菜单初始态）保留 visibility:hidden。
+    // 渲染端 SKIP_STYLE 会丢掉 visibility，不补的话隐藏内容会被显示出来（实测踩过）。
+    if (node.visHidden) decls.push("visibility:hidden");
 
     const meta =
       (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;

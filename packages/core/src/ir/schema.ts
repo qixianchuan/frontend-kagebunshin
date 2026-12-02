@@ -122,6 +122,11 @@ export const NodeSchema = z.object({
       lines: z.array(z.array(LineBoxSchema)).optional(),
     })
     .optional(),
+  /**
+   * 自身 computed visibility 为 hidden（下拉菜单/折叠面板的初始态）。
+   * 渲染时据此输出 visibility:hidden，避免「原站看不到的内容出现在产物里」。
+   */
+  visHidden: z.boolean().optional(),
   risk: RiskKindSchema.optional(),
 });
 export type KageNode = z.infer<typeof NodeSchema>;

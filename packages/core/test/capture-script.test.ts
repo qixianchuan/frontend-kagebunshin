@@ -278,3 +278,26 @@ describe("EXTRACT_SCRIPT · 代码块进 flow（R21 / 补 470 字缺失）", () 
     expect(code!.flow).toBeDefined(); // 必须有 flow
   });
 });
+
+describe("EXTRACT_SCRIPT · visibility:hidden 节点标记（R22）", () => {
+  it("visibility:hidden 的节点带 visHidden 标记", async () => {
+    const nodes = await extract(
+      `<body><div style="width:400px;visibility:hidden">隐藏菜单内容<span>图标</span></div>
+       <div style="width:400px">正常内容</div></body>`,
+    );
+    const hidden = nodes.filter((n) => n.visHidden);
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(hidden[0]!.tag).toBe("div");
+    // 正常内容的 div 不带标记
+    const normal = nodes.find((n) => n.tag === "div" && !n.visHidden && (n.text === "正常内容"));
+    expect(normal?.visHidden).toBeUndefined();
+  });
+
+  it("display:none 的节点仍被整体剪掉（不进 nodes）", async () => {
+    const nodes = await extract(
+      `<body><div style="display:none">完全不显示</div><div>可见</div></body>`,
+    );
+    const texts = nodes.map((n) => n.text).filter(Boolean);
+    expect(texts.join("")).not.toContain("完全不显示");
+  });
+});
