@@ -53,6 +53,7 @@
 | 42 | `fix(第39轮): 全仓审计四项修复` | 质量 | `49` | 素材独立复制 / verify 读取边界 / health 无数据语义 / Web 请求体上限 |
 | 43 | `fix(第40轮): Web 产物路径保留子目录` | 缺陷 | `49` | `artifacts.html` 丢 `zh-CN/` 子目录；css 反斜杠进 URL；删死变量 `relHtml` |
 | 44 | `fix(第41轮): 工作台前端交互与安全` | 质量 | `50` | 失败按钮真正重跑 / innerHTML→textContent / 终态关 SSE / 5 条 UI 测试 |
+| 45 | `fix(第42轮): SSE 断线续传不重复` | 缺陷 | `51` | `Last-Event-ID` 已最新时不再推重复快照；5 条 SSE 契约测试 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -182,6 +183,7 @@
 | 失败出路 | 按钮只重连 SSE / 文案承诺「无需重采」「直接下载」 | **重试按阶段真重跑；兜底回输入；文案与动作一致** | 实测点重试 POST 不增加、失败框不动（`docs/50`）|
 | 前端渲染 | `innerHTML` 拼服务端文本 | **`textContent` / DOM 构造** | 潜在 XSS 面；注入用例验证无节点产生（`docs/50`）|
 | SSE 生命周期 | 终态不关闭 | **`S4`/`FAILED` 主动 `close()`** | 重连风暴/悬挂订阅风险（`docs/50`）|
+| SSE 补发 | 客户端已最新也再推一次快照 | **`lastId >= seq` 时不推** | 实测 `Last-Event-ID=3` 仍收到 seq 3（`docs/51`）|
 
 ---
 

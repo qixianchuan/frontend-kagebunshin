@@ -367,8 +367,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         if (ev.seq === job.seq) sentLatest = true;
       }
     }
-    // 只有「补发里没包含当前最新状态」时才补推一次，保证新订阅者立刻有数据
-    if (!sentLatest) writeSse(res, job.seq, snapshot(job));
+    // 只有「补发里没包含当前最新状态」且客户端确实落后时才补推一次。
+    // `lastId >= seq` 说明客户端已是最新（或更新），再推一遍会产生同一个 seq 的重复事件
+    // —— 注释早就写了这条，但原条件漏了 lastId 判断，实测 Last-Event-ID=3 仍会收到 seq=3。
+    if (!sentLatest && lastId < job.seq) writeSse(res, job.seq, snapshot(job));
 
     let set = subscribers.get(job.id);
     if (!set) {
