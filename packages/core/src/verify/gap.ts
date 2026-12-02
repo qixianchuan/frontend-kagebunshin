@@ -56,7 +56,7 @@ export interface DimDiff {
   /** 重建 / 基准；>1 表示重建更多（可能是碎化），<1 表示丢失 */
   ratio: number;
   /** 判定：ok / 丢失 / 偏多 */
-  verdict: "ok" | "missing" | "inflated" | "na";
+  verdict: "ok" | "missing" | "inflated" | "na" | "info";
   note: string;
 }
 
@@ -130,7 +130,10 @@ const PROFILE_JS = `(function(){
     bgImages: bgImages,
     mediaTotal: imgTags + bgImages,
     svg: effCount('svg', 8),
-    path: document.querySelectorAll('path').length,
+    // path 也必须走「真可见」口径（同 svg 的教训）：基准 121 个 path 里 96 个在
+    // 隐藏容器（下拉菜单图标）里，全量计数会把「基准 121 vs 重建 103」误判成「缺 18」，
+    // 实际真可见是 25 vs 25 = 100% 对齐。
+    path: effCount('path', 1),
     interactive: { a: effInteractive('a'), button: effInteractive('button'), input: effInteractive('input') },
     domNodes: domNodes,
     maxDepth: maxDepth,
@@ -228,7 +231,11 @@ export async function diff(opts: DiffOptions): Promise<DiffResult> {
       dim("矢量SVG", base.svg, rebuilt.svg, { inflatedTol: 2 }),
       dim("矢量path", base.path, rebuilt.path, { inflatedTol: 2 }),
       dim("交互", base.interactive.total, rebuilt.interactive.total),
-      dim("DOM节点", base.domNodes, rebuilt.domNodes, { inflatedTol: 3 }),
+      // DOM 节点数：**参考值，不是保真维度**。
+      // 剪枝（剪无绘制空壳）+ flow 收拢都会让它变少，而可见内容反而更全。
+      // 实测：DOM 1569→957（-39%），但文字 97%、SVG/path/交互都对得上。
+      // 标成「丢失」会误导工程师去追一个不存在的问题。改成 info，不进告警。
+      { ...dim("DOM节点", base.domNodes, rebuilt.domNodes, { inflatedTol: 3 }), verdict: "info", note: `参考值（剪枝+收拢会减少；可见内容见其它维度）` },
     ];
 
     const cov = charCoverage(base.text.sample, rebuilt.text.sample);
@@ -238,7 +245,7 @@ export async function diff(opts: DiffOptions): Promise<DiffResult> {
     let wtotal = 0;
     for (const d of dims) {
       const w = weights[d.name] ?? 0;
-      if (w === 0 || d.verdict === "na") continue;
+      if (w === 0 || d.verdict === "na" || d.verdict === "info") continue;
       const score = d.verdict === "inflated" ? 1 : Math.min(1, d.ratio); // 偏多不扣分但不奖励
       wsum += score * w;
       wtotal += w;
