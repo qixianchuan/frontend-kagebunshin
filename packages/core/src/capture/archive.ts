@@ -6,7 +6,7 @@ import { checkAssetUrl } from "../util/urlguard";
 import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
-import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, urlToSitePath } from "./rewrite";
+import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, urlToSitePath, dedupeRelPath } from "./rewrite";
 
 /**
  * 源稿归档（source archive）——「直接扒网站源码」路径。
@@ -301,6 +301,35 @@ async function fetchOne(
   return { ok: false, error: last.error, attempts: maxAttempts };
 }
 
+/**
+ * 把素材写到 `siteDir/rel`，**失败不抛**（返回结果对象）。
+ *
+ * 为什么单独抽出来：一个素材的写盘失败（路径过长、权限、盘满）不该让整次归档中断 ——
+ * 实测 apple 首页因一个非法路径抛 ENOENT，前 250 个已下载素材全部作废。
+ *
+ * `io` 参数只为单测注入（默认用真实 fs）：否则「写失败不中断」这条只能靠读代码。
+ */
+export async function writeAssetSafely(
+  siteDir: string,
+  rel: string,
+  buf: Buffer,
+  io: {
+    mkdir: (p: string, o: { recursive: boolean }) => Promise<unknown>;
+    writeFile: (p: string, b: Buffer) => Promise<unknown>;
+  } = { mkdir, writeFile },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const abs = path.join(siteDir, rel);
+    await io.mkdir(path.dirname(abs), { recursive: true });
+    await io.writeFile(abs, buf);
+    return { ok: true };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    const msg = e instanceof Error ? e.message.slice(0, 100) : String(e);
+    return { ok: false, error: `写盘失败 ${code}: ${msg}` .slice(0, 120) };
+  }
+}
+
 export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const checked = checkCaptureUrl(options.url);
   if (!checked.ok) throw new Error(checked.reason ?? "URL 校验失败");
@@ -367,15 +396,20 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
 
     // 资源在产物里的落盘相对路径：同源按 URL 路径镜像，跨域放 _ext/<host>/ 下防同名冲突
     const siteOrigin = (() => { try { return new URL(finalUrl).origin; } catch { return ""; } })();
+    // 已占用的落盘路径：清洗后不同 URL 可能撞名（如 `/a/b?c.png` 与 `/a/b*c.png` 都变 `a/b_c.png`），
+    // 必须去重，否则后者静默覆盖前者（产物里两张图变一张，无任何报错）
+    const takenPaths = new Set<string>();
     const localRelFor = (absUrl: string): string => {
+      let rel: string;
       try {
         const u = new URL(absUrl);
-        if (u.origin === siteOrigin) return urlToSitePath(absUrl);
-        const host = u.host.replace(/[^a-z0-9.:-]/gi, "_");
-        return `_ext/${host}/${urlToSitePath(absUrl)}`;
+        rel = u.origin === siteOrigin
+          ? urlToSitePath(absUrl)
+          : `_ext/${u.host.replace(/[^a-z0-9.:-]/gi, "_")}/${urlToSitePath(absUrl)}`;
       } catch {
-        return urlToSitePath(absUrl);
+        rel = urlToSitePath(absUrl);
       }
+      return dedupeRelPath(rel, absUrl, takenPaths);
     };
 
     log("扒取渲染后 DOM…");
@@ -480,9 +514,13 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         const r = await fetchOne(t.url, finalUrl, ua);
         if (r.ok && r.buf && r.buf.length > 0) {
           const rel = localRelFor(t.url);
-          const abs = path.join(siteDir, rel);
-          await mkdir(path.dirname(abs), { recursive: true });
-          await writeFile(abs, r.buf);
+          const w = await writeAssetSafely(siteDir, rel, r.buf);
+          if (!w.ok) {
+            // 单个素材写盘失败（路径过长/权限/盘满）不能中断整次归档
+            assets.push({ url: t.url, kind: t.kind, status: "fail", error: w.error });
+            log(`  ⚠ 素材写盘失败（已跳过，不影响其它素材）：${rel} —— ${w.error}`);
+            continue;
+          }
           assets.push({ url: t.url, kind: t.kind, status: "ok", localPath: rel, bytes: r.buf.length });
           // JS：解析内部 import，发现的依赖入队（用该 JS 的 URL 作 base 解析相对路径）
           if (/\.m?js$/i.test(new URL(t.url).pathname) && r.buf.length < 5_000_000) {

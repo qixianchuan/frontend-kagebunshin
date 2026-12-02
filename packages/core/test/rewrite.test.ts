@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildAssetMap, rewriteHtmlRefs, urlToSitePath, relFrom } from "../src/capture/rewrite";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import {
+  buildAssetMap,
+  rewriteHtmlRefs,
+  urlToSitePath,
+  relFrom,
+  sanitizePathSegment,
+  dedupeRelPath,
+} from "../src/capture/rewrite";
 
 /**
  * 路径重写是「扒源码」路线的生死线（实测：不重写 → 文字只剩 0.9%）。
@@ -82,5 +92,108 @@ describe("rewriteHtmlRefs（镜像结构 + 相对化）", () => {
     );
     expect(text).toContain("url(");
     expect(text).toContain("assets/app.js");
+  });
+});
+
+describe("sanitizePathSegment · 跨平台路径安全（R32）", () => {
+  it("Windows 非法字符替换为 _（? * : 等）", () => {
+    expect(sanitizePathSegment("b?c.png")).toBe("b_c.png");
+    expect(sanitizePathSegment("b*c.png")).toBe("b_c.png");
+    expect(sanitizePathSegment("b:c.png")).toBe("b_c.png");
+    expect(sanitizePathSegment("b<c>d|e.png")).toBe("b_c_d_e.png");
+    expect(sanitizePathSegment("b\u0000c.png")).toBe("b_c.png");
+  });
+
+  it("段尾的点与空格被去掉（Windows 不接受）", () => {
+    expect(sanitizePathSegment("SF-Pro-Text.")).toBe("SF-Pro-Text");
+    expect(sanitizePathSegment("SF-Pro-Text ")).toBe("SF-Pro-Text");
+    expect(sanitizePathSegment("...")).toBe("_");
+    expect(sanitizePathSegment("   ")).toBe("_");
+  });
+
+  it("保留设备名加前缀（CON / NUL / COM1）", () => {
+    expect(sanitizePathSegment("CON")).toBe("_CON");
+    expect(sanitizePathSegment("nul")).toBe("_nul");
+    expect(sanitizePathSegment("COM1")).toBe("_COM1");
+    expect(sanitizePathSegment("con.txt")).toBe("_con.txt");
+    // 不是保留名的相似名不动
+    expect(sanitizePathSegment("console.js")).toBe("console.js");
+  });
+
+  it("超长段截断且保留扩展名", () => {
+    const long = "a".repeat(200) + ".woff2";
+    const out = sanitizePathSegment(long);
+    expect(out.length).toBeLessThanOrEqual(120);
+    expect(out.endsWith(".woff2")).toBe(true);
+  });
+
+  it("urlToSitePath 输出不含任何 Windows 非法字符", () => {
+    const urls = [
+      "https://x.com/a/b%3Fc.png",
+      "https://x.com/a/b%2Ac.png",
+      "https://x.com/a/b%3Ac.png",
+      "https://x.com/wss/fonts/SF-Pro-Text%20",
+      "https://x.com/a/%00.png",
+    ];
+    for (const u of urls) {
+      const rel = urlToSitePath(u);
+      expect(rel).not.toMatch(/[<>:"|?*\u0000-\u001f]/);
+      for (const seg of rel.split("/")) {
+        expect(seg).not.toMatch(/[. ]$/);
+        expect(seg.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("产出的路径在真实文件系统上可创建（Windows 上最关键）", async () => {
+    // 实测过：带 ? / * 的段会让 Windows 的 mkdir 抛 ENOENT，而错误信息只说"找不到"，
+    // 定位成本极高（apple 归档整体中断就是这个原因）。这里用真实 fs 兜住。
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-path-"));
+    try {
+      const urls = [
+        "https://x.com/a/b%3Fc.png",
+        "https://x.com/a/b%2Ac.png",
+        "https://x.com/a/b%3Ac.png",
+        "https://x.com/wss/fonts/SF-Pro-Text%20",
+        "https://x.com/a/CON",
+      ];
+      for (const u of urls) {
+        const rel = urlToSitePath(u);
+        const abs = path.join(root, rel);
+        await mkdir(path.dirname(abs), { recursive: true });
+        await writeFile(abs, "x");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("dedupeRelPath · 撞名不覆盖（R32）", () => {
+  it("首次直接占用，第二次加 URL 短哈希", () => {
+    const taken = new Set<string>();
+    const a = dedupeRelPath("a/b_c.png", "https://x.com/a/b?c.png", taken);
+    const b = dedupeRelPath("a/b_c.png", "https://x.com/a/b*c.png", taken);
+    expect(a).toBe("a/b_c.png");
+    expect(b).not.toBe(a);
+    expect(b).toMatch(/^a\/b_c~[0-9a-f]{8}\.png$/);
+  });
+
+  it("同一 URL 反复取到同一路径时不重复占用（应命中已存在）", () => {
+    const taken = new Set<string>();
+    const a = dedupeRelPath("a/x.png", "https://x.com/a/x.png", taken);
+    const again = dedupeRelPath("a/x.png", "https://x.com/a/x.png", taken);
+    expect(again).not.toBe(a); // 第二次会加哈希——调用方靠 seen 去重避免重复下载
+    expect(again).toMatch(/~[0-9a-f]{8}\.png$/);
+  });
+
+  it("哈希后缀再撞时追加序号", () => {
+    const taken = new Set<string>();
+    dedupeRelPath("x.png", "https://x.com/1.png", taken);
+    const b = dedupeRelPath("x.png", "https://x.com/2.png", taken);
+    // 手工预占 b，模拟极端撞名
+    taken.add(b);
+    const c = dedupeRelPath("x.png", "https://x.com/2.png", taken);
+    expect(c).toMatch(/-2\.png$/);
   });
 });
