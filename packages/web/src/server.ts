@@ -134,12 +134,8 @@ async function runPipeline(job: Job): Promise<void> {
     // ---- S3 直译 ----
     push("S3", { message: "正在生成分身 HTML 与样式…" });
     stepStart("build");
-    // Web 工作台默认启用 flow（混排文字方案 D）。
-    //
-    // 为什么 Web 默认开而 CLI 默认关：CLI 面向「要自己做 A/B 对照」的开发者，
-    // 默认必须保守（与既有基线逐字节可比）；Web 面向「只想拿到能看的分身」的普通用户，
-    // 文字丢失是他们最容易感知的缺陷（docs/22 限制 A）。两者诉求不同，默认不同。
-    // 可用 KAGE_FLOW=0 环境变量关掉（排查/对照用）。
+    // Web 与 CLI 从 R23 起都默认启用 flow（混排文字方案 D）。
+    // KAGE_FLOW=0 仅用于排查/做 A/B 对照，不是产品默认值。
     const flowOn = process.env.KAGE_FLOW !== "0";
     const built = await runBuild({ jobDir: cap.dir, flow: flowOn });
     stepEnd(true, `${built.renderedCount} 个元素`);
@@ -154,10 +150,9 @@ async function runPipeline(job: Job): Promise<void> {
     const fidelity = await readFidelity(cap.dir);
 
     // 产物相对路径（供前端 ⑤ 下载/预览屏使用）
-    const relHtml = path.relative(cap.dir, verify.renderPath.replace(/render\.png$/, path.basename(built.htmlPath)));
     const artifacts = {
-      html: `${OUT_DIR_NAME}/${path.basename(built.htmlPath)}`,
-      css: built.cssPath ? `${OUT_DIR_NAME}/${path.relative(path.join(cap.dir, OUT_DIR_NAME), built.cssPath)}` : undefined,
+      html: artifactRel(cap.dir, built.htmlPath),
+      css: built.cssPath ? artifactRel(cap.dir, built.cssPath) : undefined,
       report: `${OUT_DIR_NAME}/report.json`,
       diffPng: `${OUT_DIR_NAME}/diff.png`,
       shots: [`shots/${cap.result.meta.viewport?.width ?? 1440}.png`],
@@ -177,7 +172,6 @@ async function runPipeline(job: Job): Promise<void> {
     });
     // 记录 jobDir，下载/预览要用
     job.jobDir = cap.dir;
-    void relHtml;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     // 判断失败阶段：看最后一个 step
@@ -193,6 +187,17 @@ async function runPipeline(job: Job): Promise<void> {
   } finally {
     job.running = false;
   }
+}
+
+/**
+ * 产物 HTML 相对 job 目录的路径（给前端预览/下载用）。
+ *
+ * 不能用 `${OUT_DIR_NAME}/${path.basename(htmlPath)}`：路由可能带子目录
+ * （实测 element-plus 的 `zh-CN/index.html` 会被拼成不存在的 `out/index.html`）。
+ * Windows 的 path.relative 返回反斜杠，URL/前端需要统一成 `/`。
+ */
+export function artifactRel(jobDir: string, filePath: string): string {
+  return path.relative(jobDir, filePath).replace(/\\/g, "/");
 }
 
 /** 从 report.json 里读保真度（d5 之后才有，可能不存在） */
