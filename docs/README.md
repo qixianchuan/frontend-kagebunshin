@@ -1,6 +1,6 @@
 # 文档索引
 
-> **40 篇文档（01~40）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **41 篇文档（01~41）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -106,67 +106,7 @@
 | [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
 | [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [37](37-第26轮文档提升.md) | 第26轮文档提升：修 docs/README 16513 行污染 + 4 处过时 + 校验器加 2 项 |
-| [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
-
-### D. 当前口径（**会被信以为真，必须与代码一致**）
-
-| 文档 | 一句话 |
-|---|---|
-| **[22-已知限制清单](22-已知限制清单.md)** | **唯一限制总入口**：能做什么/不能做什么、评分怎么读、按模块排障 |
-| [`../README.md`](../README.md) | 项目入口：实现范围、状态、目录、测试 |
-| [`../CHANGELOG.md`](../CHANGELOG.md) | 提交 ↔ 轮次 ↔ 口径变更 |
-
-### B. 设计参考（外部学习）
-
-| 文档 | 一句话 |
-|---|---|
-| [02-参考拆解-仿站小工具](02-参考拆解-仿站小工具V11.1.md) | 参考产品的实物勘验、可吸收设计、必须绕开的坑 |
-| [03-交互规范-从仿站小工具学什么](03-交互规范-从仿站小工具学什么.md) | 交互基因 7 条、坏交互 5 条、状态机、错误文案规范 |
-
-### C. 落地记录（按 D 编号，**每篇都是当时那一轮的实测记录**）
-
-| 文件编号 | D 阶段 | 一句话 | 轮次 |
-|---|---|---|---|
-| [07](07-D1-采集落地记录.md) | D1 | 采集器实测 6 站、5 个坑、已知限制 | 1 |
-| [08](08-D3-直译与评分.md) | D3 | 直译 HTML/CSS、命名规则、还原度口径 | 2 |
-| [09](09-D6-端到端测试记录.md) | D6（早期）| 三个真 bug + 产物健康检查 | 3 |
-| [10](10-D7-端到端测试体系.md) | D7 | 33 单测 + 6 站 E2E + 移动端（**当时的数字，现已 461**） | 4 |
-| [11](11-D8-对齐记录与剪枝.md) | D8 | 文档与代码逐条对齐，修 4 个缺陷，剪枝降 74.6% | 5 |
-| [12](12-D9-多轮CodeReview.md) | D9 | 三轮 review 修 5 个缺陷，单测 56→77（**当时**） | 6 |
-| [13](13-D4-布局推断.md) | D4 | 判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | 7 |
-| [14](14-D2-令牌提取.md) | D2 | OKLCH 颜色聚类、间距栅格判据、字阶规范化 | 8 |
-| [15](15-D10-移动端回归集.md) | D10（移动端）| 移动端并入 e2e、双表基线、宽度口径修复 | 9 |
-| [16](16-CodeReview与分期整改.md) | R1~R4 | Code Review 体检 + 分期整改（转义/协议白名单/静默吞错/令牌接入） | 10 |
-| [17](17-D5-评分升级.md) | D5 | 分区域评分、结构相似度、report.json | 11 |
-| [18](18-iframe采集与不可还原区剔除.md) | — | iframe src 采集、不可还原区剔除（修 2 处错误归因） | 12 |
-| [19](19-内容保真度审计.md) | — | 保真度审计：5 个像素分掩盖的缺陷 + 3 次口径假象 | 13 |
-| [20](20-D6-模板与可读类名.md) | D6 | 五类模板 + 可读类名 + 判定注释 | 14 |
-| [21](21-D10-D12-Web工作台.md) | D10~D12 | Web 工作台 5 屏 + SSE + zip | 15 |
+| [41](41-e2e基线与容差.md) | 第30轮：e2e 基线按 3 次中位更新；容差 5→1.5/4.0；**退化判 FAIL（退出码 1）** |
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 

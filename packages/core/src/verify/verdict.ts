@@ -1,0 +1,146 @@
+/**
+ * e2e 单站判定（纯函数，可单测）。
+ *
+ * 为什么抽出来：原先判定是 `scripts/e2e.ts` 里的内联 if-else 链，改容差/退化规则
+ * **无法用单测锁住**（脚本要跑真站点才能验证，一轮 1.5 分钟且受网络波动影响）。
+ * 抽成纯函数后，规则本身可以被 10 行单测精确约束，脚本只负责收集数据。
+ *
+ * 判定优先级（**从「最能解释原因」到「最笼统」**）：
+ * 1. 移动端失败 → WARN（移动端是次要口径，不单独判 FAIL）
+ * 2. 移动端偏离超容差 → WARN
+ * 3. 命名不符 → FAIL（结构性问题，最能解释分数异常）
+ * 4. 产物引用缺失 → FAIL（同上）
+ * 5. 低于 Gate 1（75 分）→ FAIL（绝对底线）
+ * 6. **桌面退化超容差 → FAIL**（相对基线，见下方说明）
+ * 7. 桌面高于基线超容差 → WARN（不是坏事，但基线过期了，要更新 fixtures）
+ * 8. 其余 → PASS
+ *
+ * ## 关于「退化判 FAIL、提升判 WARN」
+ *
+ * 旧实现是 `Math.abs(delta) > tol → WARN`，有两个问题：
+ * - **退化只 WARN**：真退化（比如 99.2 → 96.0）会让门禁通过，回归集形同虚设。
+ * - **提升也 WARN**：提升不是问题，WARN 会制造噪音，掩盖真正的退化。
+ *
+ * 所以拆成两向：退化超容差 → FAIL（必须修），提升超容差 → WARN（更新基线即可）。
+ * 容差本身由 `fixtures/regression.json` 逐站配置（稳定站 1.5，动态站按实测波动放宽）。
+ */
+
+export type RowStatus = "PASS" | "WARN" | "FAIL" | "ERROR" | "SKIP";
+export type MobileStatus = "PASS" | "WARN" | "ERROR";
+
+/** Gate 1：绝对下限。低于此分无论基线如何都判 FAIL。 */
+export const GATE1_MIN_SCORE = 75;
+
+export interface VerdictInput {
+  /** 桌面分数相对基线的偏差（分）。null = 无基线 */
+  delta: number | null;
+  /** 桌面容差（分）。退化超过它就 FAIL */
+  tolerance: number;
+  /** 产物文件名是否符合预期（`site.expect`） */
+  nameOk: boolean;
+  /** 产物里缺失的引用数（css/js/资源） */
+  missingCount: number;
+  /** 命名不符时的细节（如「期望 index.html，实际 guide.html」），仅用于拼备注 */
+  nameDetail?: string;
+  /** 缺失引用的样例（最多取前 3 个拼备注） */
+  missingSamples?: string[];
+  /** 桌面像素分。null = 未产出 */
+  score: number | null;
+  mobileStatus: MobileStatus;
+  mobileDelta: number | null;
+  mobileTolerance: number;
+  mobileNote?: string;
+}
+
+export interface Verdict {
+  status: RowStatus;
+  note: string;
+  mobileStatus: MobileStatus;
+  mobileNote: string;
+}
+
+const signed = (v: number | null): string => (v === null ? "-" : v > 0 ? `+${v}` : String(v));
+
+export function judgeRow(input: VerdictInput): Verdict {
+  const {
+    delta,
+    tolerance,
+    nameOk,
+    missingCount,
+    score,
+    mobileDelta,
+    mobileTolerance,
+  } = input;
+
+  let mobileStatus: MobileStatus = input.mobileStatus;
+  let mobileNote = input.mobileNote ?? "";
+
+  // ---- 移动端（次要口径：只 WARN，不单独判 FAIL）----
+  if (mobileStatus === "ERROR") {
+    return {
+      status: "WARN",
+      note: mobileNote || "移动端失败",
+      mobileStatus,
+      mobileNote,
+    };
+  }
+  if (mobileDelta !== null && mobileDelta < -mobileTolerance) {
+    mobileStatus = "WARN";
+    mobileNote = `移动端退化 ${signed(mobileDelta)}，超过容差 ${mobileTolerance}`;
+    return { status: "WARN", note: mobileNote, mobileStatus, mobileNote };
+  }
+  if (mobileDelta !== null && mobileDelta > mobileTolerance) {
+    mobileStatus = "WARN";
+    mobileNote = `移动端高于基线 ${signed(mobileDelta)}，超过容差 ${mobileTolerance}（基线过期？）`;
+    return { status: "WARN", note: mobileNote, mobileStatus, mobileNote };
+  }
+
+  // ---- 结构性问题（最能解释分数异常，优先报）----
+  if (!nameOk) {
+    return {
+      status: "FAIL",
+      note: `产物文件名不符${input.nameDetail ? `：${input.nameDetail}` : ""}`,
+      mobileStatus,
+      mobileNote,
+    };
+  }
+  if (missingCount > 0) {
+    const samples = (input.missingSamples ?? []).slice(0, 3).join(", ");
+    return {
+      status: "FAIL",
+      note: `引用缺失 ${missingCount}${samples ? `：${samples}` : ""}`,
+      mobileStatus,
+      mobileNote,
+    };
+  }
+
+  // ---- 绝对底线 ----
+  if (score !== null && score < GATE1_MIN_SCORE) {
+    return {
+      status: "FAIL",
+      note: `低于 Gate 1（${GATE1_MIN_SCORE}）`,
+      mobileStatus,
+      mobileNote,
+    };
+  }
+
+  // ---- 相对基线：两向分开判 ----
+  if (delta !== null && delta < -tolerance) {
+    return {
+      status: "FAIL",
+      note: `退化 ${signed(delta)}，超过容差 ${tolerance}`,
+      mobileStatus,
+      mobileNote,
+    };
+  }
+  if (delta !== null && delta > tolerance) {
+    return {
+      status: "WARN",
+      note: `高于基线 ${signed(delta)}，超过容差 ${tolerance}（基线过期？请更新 fixtures/regression.json）`,
+      mobileStatus,
+      mobileNote,
+    };
+  }
+
+  return { status: "PASS", note: "", mobileStatus, mobileNote };
+}

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "回归集：覆盖不同渲染难点的站点。baseline 为 D4 布局推断后的实测值（flex 模式，桌面 1440）；mobileBaseline 为 out-mobile 产物在 375 视口（people 被 min-width 撑到 1320）的实测值，2026-12-01。",
+  "note": "回归集：覆盖不同渲染难点的站点。baseline / mobileBaseline 为 flow 默认开启（R23 起）后连续 3 次实测的中位数（桌面 1440 / 移动 375），2026-12-02 第 30 轮更新。tolerance 为单站容差：稳定站点 1.5（实测波动 ≤0.1，留 15 倍余量）；people 为 4.0（门户首页广告位双峰：4 次实测 92.6/92.7/95.8/95.9，合法波动 3.3，该站无法检测 <4 分退化，是测量极限而非设计取舍）。判定规则见 packages/core/src/verify/verdict.ts：退化超容差 → FAIL；高于基线超容差 → WARN（基线过期）。",
   "sites": [
     {
       "id": "example",
@@ -8,7 +8,7 @@
       "type": "静态极简",
       "expect": "index.html",
       "baseline": 99.6,
-      "tolerance": 5,
+      "tolerance": 1.5,
       "mobileBaseline": 98.9
     },
     {
@@ -16,18 +16,18 @@
       "url": "https://cn.vuejs.org/",
       "type": "文档站（Vue，Tailwind 类）",
       "expect": "index.html",
-      "baseline": 97.4,
-      "tolerance": 5,
-      "mobileBaseline": 98.4
+      "baseline": 98.8,
+      "tolerance": 1.5,
+      "mobileBaseline": 98.3
     },
     {
       "id": "vuejs-inner",
       "url": "https://cn.vuejs.org/guide/quick-start.html",
       "type": "文档内页（路由命名）",
       "expect": "quick-start.html",
-      "baseline": 98.4,
-      "tolerance": 5,
-      "mobileBaseline": 95.7
+      "baseline": 99.2,
+      "tolerance": 1.5,
+      "mobileBaseline": 97.9
     },
     {
       "id": "apple",
@@ -35,26 +35,26 @@
       "type": "营销站（重图/渐变）",
       "expect": "index.html",
       "baseline": 98.9,
-      "tolerance": 5,
-      "mobileBaseline": 97.0
+      "tolerance": 1.5,
+      "mobileBaseline": 97.1
     },
     {
       "id": "people",
       "url": "http://www.people.com.cn/",
       "type": "门户（9318px 长页）",
       "expect": "index.html",
-      "baseline": 95.9,
-      "tolerance": 5,
-      "mobileBaseline": 95.9
+      "baseline": 95.8,
+      "tolerance": 4.0,
+      "mobileBaseline": 95.7
     },
     {
       "id": "element-plus",
       "url": "https://element-plus.org/zh-CN/",
       "type": "SPA 文档",
       "expect": "zh-CN/index.html",
-      "baseline": 98.0,
-      "tolerance": 5,
-      "mobileBaseline": 98.3
+      "baseline": 98.2,
+      "tolerance": 1.5,
+      "mobileBaseline": 98.9
     }
   ]
 }

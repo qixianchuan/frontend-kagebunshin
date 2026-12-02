@@ -5,6 +5,14 @@ import { capture } from "../packages/core/src/capture/capture";
 import { transpile } from "../packages/core/src/codegen/transpile";
 import { checkRefs } from "../packages/core/src/verify/refs";
 import { verifyJob } from "../packages/core/src/verify/verify";
+import { judgeRow } from "../packages/core/src/verify/verdict";
+
+/**
+ * 默认容差（分）。1.5 的依据：稳定站点 3 次实测波动 ≤0.1，
+ * 1.5 留了 15 倍余量；动态站点（如 people）在 fixtures 里逐站放宽。
+ * **不要改回 5** —— 5 分容差会让 4.7 分的真实退化静默通过（第 30 轮实测过）。
+ */
+const DEFAULT_TOLERANCE = 1.5;
 
 /**
  * E2E 回归：对 fixtures/regression.json 里的每个站点跑
@@ -130,33 +138,26 @@ for (const site of sites) {
     const { missing } = checkRefs(path.join(cap.dir, "out"), out.fileName, cssRel);
     row.cssMissing = missing.length;
 
-    // 判定：桌面与移动端都参与，但桌面优先定性（移动端只做 WARN，不单独判 FAIL）
-    const tol = site.tolerance ?? 5;
-    const mobileTol = site.tolerance ?? 5;
-    if (row.mobileStatus === "ERROR") {
-      row.status = "WARN";
-      row.note = row.mobileNote;
-    } else if (row.mobileDelta !== null && Math.abs(row.mobileDelta) > mobileTol) {
-      row.mobileStatus = "WARN";
-      row.mobileNote = `移动端偏离基线 ${signed(row.mobileDelta)}，超过容差 ${mobileTol}`;
-      row.status = "WARN";
-      row.note = row.mobileNote;
-    } else if (row.delta !== null && Math.abs(row.delta) > tol) {
-      row.status = "WARN";
-      row.note = `偏离基线 ${row.delta > 0 ? "+" : ""}${row.delta}，超过容差 ${tol}`;
-    } else if (!row.nameOk) {
-      row.status = "FAIL";
-      row.note = `命名不符：期望 ${site.expect}，实际 ${row.fileName}`;
-    } else if (missing.length > 0) {
-      row.status = "FAIL";
-      row.note = `引用缺失 ${missing.length}：${missing.slice(0, 3).join(", ")}`;
-    } else if (v.score < 75) {
-      row.status = "FAIL";
-      row.note = `低于 Gate 1（75）`;
-    } else {
-      row.status = "PASS";
-      row.note = "";
-    }
+    // 判定：抽成纯函数 judgeRow（packages/core/src/verify/verdict.ts），
+    // 脚本只收集数据。规则可单测，不用每次跑 1.5 分钟真站点才知道对不对。
+    const tolerance = site.tolerance ?? DEFAULT_TOLERANCE;
+    const verdict = judgeRow({
+      delta: row.delta,
+      tolerance,
+      nameOk: row.nameOk,
+      nameDetail: site.expect ? `期望 ${site.expect}，实际 ${row.fileName}` : undefined,
+      missingCount: missing.length,
+      missingSamples: missing,
+      score: v.score,
+      mobileStatus: row.mobileStatus,
+      mobileDelta: row.mobileDelta,
+      mobileTolerance: tolerance,
+      mobileNote: row.mobileNote,
+    });
+    row.status = verdict.status;
+    row.note = verdict.note;
+    row.mobileStatus = verdict.mobileStatus;
+    row.mobileNote = verdict.mobileNote;
     row.ms = Date.now() - t0;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

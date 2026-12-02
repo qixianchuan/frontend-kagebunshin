@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验八项（对齐 skill 要求 + 本仓库踩过的坑）
+ * ## 校验九项（对齐 skill 要求 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -21,7 +21,7 @@
  * 6. 落地记录的「下一步」若标注了「已完成」，其链接目标存在
  * 7. 文档无异常膨胀（>3000 行 = 疑似重复插入污染）
  * 8. 文档无连续重复行（同一行连续 ≥5 次 = 污染）
- *    （7/8 是第 26 轮加的：实测 docs/README 因反复追加同锚点膨胀到 16513 行）
+ *    （7/8 是第 26 轮加的：实测 docs/README 因反复追加同锚点膨胀到 16513 行）\n * 9. 文档无重复段落（≥4 行完全相同）—— 追加式脚本把整段复制多遍时抓出来\n * 9. 文档无重复段落（≥4 行完全相同）—— 追加式脚本把整段复制多遍时抓出来
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -74,8 +74,8 @@ check("文档内 docs 路径引用有效", () => {
   return "全部有效";
 });
 
-// ---- 2) docs/README.md 索引与目录一一对应 ----
-check("docs 索引与目录一一对应", () => {
+// ---- 2) docs/README.md 索引与目录一一对应（且每篇只登记一次）----
+check("docs 索引与目录一一对应且不重复", () => {
   const idxPath = path.join(DOCS, "README.md");
   if (!existsSync(idxPath)) throw new Error("docs/README.md 不存在");
   const idx = readDoc(idxPath);
@@ -84,7 +84,24 @@ check("docs 索引与目录一一对应", () => {
     .sort();
   const missing = actual.filter((f) => !idx.includes(f));
   if (missing.length) throw new Error(`索引漏登记 ${missing.length} 篇:\n    ${missing.join("\n    ")}`);
-  return `${actual.length} 篇全部登记`;
+  // 重复登记：追加式脚本（s.replace(anchor, anchor+row)）反复执行时会把同一行插多遍，
+  // 「是否包含」查不出来。docs/README 曾因此把 39~41 重复到 27 行（第 30 轮实测）。
+  // 只数**索引表格行**（`| [NN]...` / `| [NN-标题]...`），否则「按角色阅读路径」里的
+  // 合法文件引用也会被算成重复（实测误报 15 篇）。
+  const idxLines = idx.split("\n");
+  const duplicated = actual
+    .map((f) => {
+      const nn = f.slice(0, 2);
+      const rowRe = new RegExp(`^\\|\\s*\\*{0,2}\\s*\\[${nn}[\\]-]`);
+      return [f, idxLines.filter((l) => rowRe.test(l)).length];
+    })
+    .filter(([, n]) => n > 1);
+  if (duplicated.length) {
+    throw new Error(
+      `索引重复登记 ${duplicated.length} 篇:\n    ${duplicated.map(([f, n]) => `${f} ×${n}`).join("\n    ")}`,
+    );
+  }
+  return `${actual.length} 篇全部登记且唯一`;
 });
 
 // ---- 3) 当前口径文档无旧值残留 ----
@@ -236,6 +253,34 @@ check("文档无连续重复行污染", () => {
 // ---- 7) 文件行数异常（>3000 行 = 疑似重复污染）----
 // 实测踩过：docs/README.md 因反复追加同一锚点，指数级重复到 16513 行（1.6MB）。
 // 这类污染人眼扫不出来（前 40 行看起来完全正常），必须靠行数上限兜住。
+// ---- 9) 文档无重复段落（≥4 行完全相同的段落出现 >1 次）----
+// 为什么需要：`s.replace(old, old + new)` 这类追加写法一旦 new 里包含 old，
+// 每次执行都会把整段复制一遍（docs/README 16513 行、docs/22 的限制B 重复 2 次都是这个原因）。
+// 连续重复行检查（第 8 项）抓不到「整段复制但行内容各异」的情况，这项补上。
+check("文档无重复段落（≥4 行完全相同）", () => {
+  const files = [path.join(ROOT, "README.md"), path.join(ROOT, "CHANGELOG.md"), ...readdirSync(DOCS).filter((f) => f.endsWith(".md")).map((f) => path.join(DOCS, f))];
+  const bad = [];
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    const paras = readDoc(f)
+      .split(/\n\s*\n/)
+      .map((p) => p.trim())
+      .filter((p) => p.split("\n").length >= 4);
+    const seen = new Map();
+    for (const p of paras) {
+      const key = p.replace(/\s+/g, " ");
+      const hit = seen.get(key);
+      if (hit) {
+        bad.push(`${path.relative(ROOT, f)} 段落重复：${p.split("\n")[0].slice(0, 60)}`);
+      } else {
+        seen.set(key, true);
+      }
+    }
+  }
+  if (bad.length) throw new Error(`重复段落:\n    ${bad.join("\n    ")}`);
+  return "无 ≥4 行重复段落";
+});
+
 // ---- 输出 ----
 const logDir = path.join(DOCS, "verify");
 mkdirSync(logDir, { recursive: true });
