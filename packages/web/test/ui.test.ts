@@ -1,0 +1,172 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import { chromium, type Browser } from "playwright-core";
+import { serve } from "../../core/src/capture/serve";
+
+/**
+ * Web 工作台前端 UI 测试（真实浏览器，不依赖外网/真实采集）。
+ *
+ * 做法：静态托管 public/，用 addInitScript 把 EventSource 与 /api/jobs 的 fetch 换成桩，
+ * 直接向页面推一个 JobState，验证「渲染 + 交互」。
+ *
+ * 覆盖三类真实缺陷（R41）：
+ * 1. 失败页「重试」原来只重连 SSE，不重新提交任务（点完毫无变化）
+ * 2. 服务端文本用 innerHTML 拼接（XSS 面）
+ * 3. 终态不关闭 EventSource（重连风暴风险）
+ */
+
+type Job = Record<string, unknown>;
+
+const BASE_JOB: Job = {
+  id: "J1",
+  url: "https://bad.test/path",
+  status: "FAILED",
+  seq: 1,
+  message: "失败",
+  steps: [],
+  singlePage: false,
+  failure: {
+    code: "CAPTURE_FAILED",
+    reason: "页面打不开",
+    actionRetry: "检查 URL 是否可公开访问，确认后重新提交",
+    actionFallback: "换一个静态页面试试",
+  },
+};
+
+let browser: Browser | null = null;
+let server: { url: string; close: () => Promise<void> } | null = null;
+let skipReason = "";
+
+beforeAll(async () => {
+  server = await serve(path.resolve(__dirname, "../public"), { port: 0, entry: "index.html" });
+  try {
+    browser = await chromium.launch({ headless: true, channel: "chrome" });
+  } catch (e) {
+    skipReason = `环境缺浏览器：${(e as Error).message.slice(0, 60)}`;
+  }
+});
+
+afterAll(async () => {
+  await browser?.close().catch(() => {});
+  await server?.close().catch(() => {});
+});
+
+/** 打开页面并注入桩；job 会由 FakeES 在订阅时立刻推送 */
+async function openWithJob(job: Job): Promise<import("playwright-core").Page> {
+  const page = await browser!.newPage();
+  await page.addInitScript((payload: Job) => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__fetchCalls = [] as Array<{ url: string }>;
+    w.__esClosed = false;
+
+    const realFetch = window.fetch.bind(window);
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/jobs" && init?.method === "POST") {
+        (w.__fetchCalls as Array<{ url: string }>).push(JSON.parse(String(init.body)) as { url: string });
+        return Promise.resolve({
+          ok: true,
+          status: 201,
+          json: () => Promise.resolve({ id: "J1", status: "S0" }),
+        } as Response);
+      }
+      return realFetch(input, init);
+    }) as typeof window.fetch;
+
+    class FakeES {
+      private listeners: Record<string, (ev: { data: string }) => void> = {};
+      constructor(public url: string) {
+        w.__es = this;
+        setTimeout(() => this.emit(payload), 0);
+      }
+      addEventListener(type: string, cb: (ev: { data: string }) => void): void {
+        this.listeners[type] = cb;
+      }
+      emit(j: Job): void {
+        this.listeners.job?.({ data: JSON.stringify(j) });
+      }
+      close(): void {
+        w.__esClosed = true;
+      }
+    }
+    w.EventSource = FakeES as unknown;
+  }, job);
+  await page.goto(server!.url, { waitUntil: "domcontentloaded" });
+  await page.fill("#url-input", "https://bad.test/path");
+  await page.click("#start-btn");
+  return page;
+}
+
+describe("工作台前端 · 失败交互与安全（R41）", () => {
+  it("CAPTURE_FAILED 点「重试」回输入页、保留 URL、不重复提交", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const page = await openWithJob(BASE_JOB);
+    await page.waitForSelector("#failure-box:not([hidden])");
+    await page.click("#act-retry");
+    await page.waitForTimeout(100);
+    expect(await page.locator("#screen-1").isVisible()).toBe(true);
+    expect(await page.inputValue("#url-input")).toBe("https://bad.test/path");
+    expect(await page.evaluate(`window.__fetchCalls.length`)).toBe(1);
+    await page.close();
+  });
+
+  it("BUILD_FAILED 点「重试」会用同一 URL 重新提交", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const job = { ...BASE_JOB, failure: { ...(BASE_JOB.failure as object), code: "BUILD_FAILED" } };
+    const page = await openWithJob(job);
+    await page.waitForSelector("#failure-box:not([hidden])");
+    await page.click("#act-retry");
+    await page.waitForTimeout(200);
+    const calls = (await page.evaluate(`window.__fetchCalls`)) as Array<{ url: string }>;
+    expect(calls.length).toBe(2);
+    expect(calls[1]!.url).toBe("https://bad.test/path");
+    await page.close();
+  });
+
+  it("终态关闭 EventSource（不留重连）", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const page = await openWithJob(BASE_JOB);
+    await page.waitForSelector("#failure-box:not([hidden])");
+    expect(await page.evaluate(`window.__esClosed`)).toBe(true);
+    await page.close();
+  });
+
+  it("服务端文本按纯文本渲染（不产生 img/script 节点）", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const evil = `<img src=x onerror="window.__xss=1"><script>window.__xss=2<\/script>`;
+    const job = {
+      ...BASE_JOB,
+      status: "S2",
+      failure: undefined,
+      message: evil,
+      steps: [{ step: "capture", ok: false, detail: evil }],
+    };
+    const page = await openWithJob(job);
+    await page.waitForSelector("#screen-3:not([hidden])");
+    const r = (await page.evaluate(`(function(){
+      return {
+        xss: window.__xss === undefined ? null : window.__xss,
+        img: document.querySelectorAll('#step-log img, #capture-cards img').length,
+        script: document.querySelectorAll('#step-log script, #capture-cards script').length,
+        text: document.getElementById('step-log').textContent,
+      };
+    })()`)) as { xss: unknown; img: number; script: number; text: string };
+    expect(r.xss).toBeNull();
+    expect(r.img).toBe(0);
+    expect(r.script).toBe(0);
+    expect(r.text).toContain("<img");
+    await page.close();
+  });
+
+  it("兜底按钮回输入页并清空 URL", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const page = await openWithJob(BASE_JOB);
+    await page.waitForSelector("#failure-box:not([hidden])");
+    await page.click("#act-fallback");
+    await page.waitForTimeout(100);
+    expect(await page.locator("#screen-1").isVisible()).toBe(true);
+    expect(await page.inputValue("#url-input")).toBe("");
+    await page.close();
+  });
+});

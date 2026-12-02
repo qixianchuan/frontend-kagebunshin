@@ -172,7 +172,7 @@ export function createJob(id: string, url: string, now: string = new Date().toIS
  * 而不是笼统「请重试」——笼统的建议等于没建议。
  */
 export function failureFor(stage: "capture" | "build" | "verify", code: string, reason: string): JobState["failure"] {
-  const retry = "检查 URL 是否可公开访问，确认后重试";
+  const retry = "检查 URL 是否可公开访问，确认后重新提交";
   switch (stage) {
     case "capture":
       return {
@@ -185,15 +185,15 @@ export function failureFor(stage: "capture" | "build" | "verify", code: string, 
       return {
         code,
         reason,
-        actionRetry: "重新生成一次（采集数据已保留，无需重采）",
-        actionFallback: "下载采集快照（JSON + 截图），手动检查后反馈",
+        actionRetry: "重新跑一次（会重新采集）",
+        actionFallback: "回到输入页，换一个页面重新开始",
       };
     case "verify":
       return {
         code,
         reason,
-        actionRetry: "重新比对（产物已生成，通常重跑即可）",
-        actionFallback: "跳过评分直接下载产物（产物本身可用）",
+        actionRetry: "重新跑一次（会重新采集）",
+        actionFallback: "回到输入页，换一个更简单的页面重新开始",
       };
   }
 }

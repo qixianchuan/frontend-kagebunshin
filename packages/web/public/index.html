@@ -35,16 +35,16 @@
       <div>✓ 支持：静态站、文档站、企业官网</div>
       <div>✗ 暂不支持：需要登录的页面、强交互应用（表单/购物车）</div>
     </div>
-    <div class="error-box" id="url-error" hidden></div>
+    <div class="error-box" id="url-error" role="alert" hidden></div>
   </section>
 
   <!-- 屏 2：进行中（采集 + 生成合并展示进度，单屏站会跳过屏 3） -->
   <section class="screen" id="screen-2" hidden>
     <h1 id="progress-title">正在采集…</h1>
     <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
-    <p class="sub" id="progress-msg">—</p>
+    <p class="sub" id="progress-msg" aria-live="polite">—</p>
     <ul class="step-log" id="step-log"></ul>
-    <div class="failure" id="failure-box" hidden>
+    <div class="failure" id="failure-box" role="alert" aria-live="assertive" hidden>
       <h3>这一步没成功</h3>
       <p id="failure-reason"></p>
       <div class="failure-actions">

@@ -52,6 +52,7 @@
 | 41 | `feat(第38轮): 产物 head 元信息` | 保真 | `48` | `<html lang>` 照搬源站（可选字段）+ viewport 按采集宽度；e2e 零回归 |
 | 42 | `fix(第39轮): 全仓审计四项修复` | 质量 | `49` | 素材独立复制 / verify 读取边界 / health 无数据语义 / Web 请求体上限 |
 | 43 | `fix(第40轮): Web 产物路径保留子目录` | 缺陷 | `49` | `artifacts.html` 丢 `zh-CN/` 子目录；css 反斜杠进 URL；删死变量 `relHtml` |
+| 44 | `fix(第41轮): 工作台前端交互与安全` | 质量 | `50` | 失败按钮真正重跑 / innerHTML→textContent / 终态关 SSE / 5 条 UI 测试 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -178,6 +179,9 @@
 | `health` 汇总 | 无成功样本 → `avgFidelity=0` | **`null` + `tested`/`failed`** | 不可达 URL 被显示成「平均保真 0%」（`docs/49`）|
 | Web 请求体 | 无上限全量缓冲 | **1 MiB 上限，超限 413** | 2MB 请求体被全量读入（`docs/49`）|
 | Web 产物清单 | `out/${basename(html)}`（丢子目录）；css 保留反斜杠 | **`artifactRel()` 统一 `path.relative` + `/`** | element-plus `out/zh-CN/index.html` 被拼成 `out/index.html`（`docs/49` 附）|
+| 失败出路 | 按钮只重连 SSE / 文案承诺「无需重采」「直接下载」 | **重试按阶段真重跑；兜底回输入；文案与动作一致** | 实测点重试 POST 不增加、失败框不动（`docs/50`）|
+| 前端渲染 | `innerHTML` 拼服务端文本 | **`textContent` / DOM 构造** | 潜在 XSS 面；注入用例验证无节点产生（`docs/50`）|
+| SSE 生命周期 | 终态不关闭 | **`S4`/`FAILED` 主动 `close()`** | 重连风暴/悬挂订阅风险（`docs/50`）|
 
 ---
 

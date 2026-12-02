@@ -15,6 +15,14 @@
   var STATUS_ORDER = ["S0", "S1", "S2", "S3", "S4"];
   var state = { jobId: null, current: null, es: null, skippedScreen3: false };
 
+  /** 建节点并设置文本：所有服务端文本一律走 textContent，不拼 innerHTML */
+  function el(tag, cls, text) {
+    var d = document.createElement(tag);
+    if (cls) d.className = cls;
+    if (text !== undefined && text !== null) d.textContent = String(text);
+    return d;
+  }
+
   /** 把 Sx 映射到「第几屏」 */
   function screenOf(status) {
     switch (status) {
@@ -49,12 +57,13 @@
 
   function renderSteps(job) {
     var ul = $("step-log");
-    ul.innerHTML = "";
+    ul.replaceChildren();
     (job.steps || []).forEach(function (s) {
       var li = document.createElement("li");
       var name = s.step === "capture" ? "采集页面" : s.step === "build" ? "生成分身" : "比对还原度";
       var tail = s.ok === undefined ? "进行中…" : s.ok ? "✓ " + (s.ms || 0) + "ms" : "✗ " + (s.detail || "失败");
-      li.innerHTML = "<span>" + name + "</span><span class='" + (s.ok === false ? "bad" : "ok") + "'>" + tail + "</span>";
+      li.appendChild(el("span", null, name));
+      li.appendChild(el("span", s.ok === false ? "bad" : "ok", tail));
       ul.appendChild(li);
     });
   }
@@ -71,7 +80,7 @@
 
   function renderCaptureCards(job) {
     var box = $("capture-cards");
-    box.innerHTML = "";
+    box.replaceChildren();
     var cards = [
       { k: "状态", v: job.message || "—" },
       { k: "页面类型", v: job.singlePage ? "单屏页" : "多屏页" },
@@ -79,7 +88,10 @@
     cards.forEach(function (c) {
       var d = document.createElement("div");
       d.className = "card";
-      d.innerHTML = "<div class='k'>" + c.k + "</div><div class='v' style='font-size:15px'>" + c.v + "</div>";
+      d.appendChild(el("div", "k", c.k));
+      var v = el("div", "v", c.v);
+      v.style.fontSize = "15px";
+      d.appendChild(v);
       box.appendChild(d);
     });
   }
@@ -92,7 +104,7 @@
 
   function renderScore(job) {
     var row = $("score-row");
-    row.innerHTML = "";
+    row.replaceChildren();
     var s = job.score;
     if (!s) return;
     var items = [
@@ -105,14 +117,15 @@
     items.forEach(function (it) {
       var d = document.createElement("div");
       d.className = "score-badge " + (it.cls || "");
-      d.innerHTML = "<div class='n'>" + it.n + "</div><div class='l'>" + it.l + "</div>";
+      d.appendChild(el("div", "n", it.n));
+      d.appendChild(el("div", "l", it.l));
       row.appendChild(d);
     });
   }
 
   function renderArtifacts(job) {
     var a = $("artifacts");
-    a.innerHTML = "";
+    a.replaceChildren();
     if (!job.artifacts) return;
     if (job.artifacts.html) {
       var link = "/files/" + job.id + "/" + job.artifacts.html;
@@ -132,7 +145,12 @@
     rows.forEach(function (r) {
       if (!r[1]) return;
       var d = document.createElement("div");
-      d.innerHTML = r[0] + "：<a target='_blank' rel='noopener' href='/files/" + job.id + "/" + r[1] + "'>" + r[1] + "</a>";
+      d.appendChild(document.createTextNode(r[0] + "："));
+      var link = el("a", null, r[1]);
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.href = "/files/" + job.id + "/" + r[1];
+      d.appendChild(link);
       a.appendChild(d);
     });
   }
@@ -164,17 +182,25 @@
       renderArtifacts(job);
     }
 
-    if (job.status === "S4") {
-      // 完成后再展示下载屏（用户点「下一步」）
+    // 终态后主动关闭：EventSource 的自动重连在部分浏览器/网络下会形成重连风暴，
+    // 任务已经结束，没有必要保持订阅。
+    if (job.status === "S4" || job.status === "FAILED") closeSse();
+  }
+
+  function closeSse() {
+    if (state.es) {
+      try { state.es.close(); } catch (e) { /* 已关闭 */ }
+      state.es = null;
     }
   }
 
   function startSse(jobId) {
-    if (state.es) state.es.close();
+    closeSse();
     var es = new EventSource("/api/jobs/" + jobId + "/events");
     state.es = es;
     es.addEventListener("job", function (ev) {
-      var job = JSON.parse(ev.data);
+      var job;
+      try { job = JSON.parse(ev.data); } catch (e) { return; }
       render(job);
     });
     es.onerror = function () {
@@ -183,36 +209,60 @@
     };
   }
 
-  // ---------------- 交互绑定 ----------------
+  /** 回到输入屏；url 传值则保留，方便用户改一个字符后重试 */
+  function backToInput(url) {
+    closeSse();
+    showScreen(1);
+    $("url-input").value = url || "";
+    $("url-error").hidden = true;
+    $("failure-box").hidden = true;
+    $("start-btn").disabled = false;
+    $("url-input").focus();
+  }
 
-  $("url-form").addEventListener("submit", async function (e) {
-    e.preventDefault();
-    var url = $("url-input").value.trim();
+  /** 提交任务（表单与「重试」共用） */
+  function submitJob(url) {
     var err = $("url-error");
     err.hidden = true;
     $("start-btn").disabled = true;
-    try {
-      var res = await fetch("/api/jobs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: url }),
-      });
-      var body = await res.json();
-      if (!res.ok) {
+    var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
+    return fetch("/api/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: url }),
+      signal: signal,
+    })
+      .then(function (res) {
+        return res.json().then(function (body) { return { res: res, body: body }; });
+      })
+      .then(function (x) {
+        if (!x.res.ok) {
+          err.hidden = false;
+          err.textContent = x.body.error || "启动失败";
+          $("start-btn").disabled = false;
+          return false;
+        }
+        state.jobId = x.body.id;
+        state.skippedScreen3 = false;
+        showScreen(2);
+        startSse(x.body.id);
+        return true;
+      })
+      .catch(function (ex) {
         err.hidden = false;
-        err.textContent = body.error || "启动失败";
+        err.textContent = ex && ex.name === "TimeoutError"
+          ? "请求超时：本地服务可能未响应"
+          : "网络错误：" + ((ex && ex.message) || ex);
         $("start-btn").disabled = false;
-        return;
-      }
-      state.jobId = body.id;
-      state.skippedScreen3 = false;
-      showScreen(2);
-      startSse(body.id);
-    } catch (ex) {
-      err.hidden = false;
-      err.textContent = "网络错误：" + ex.message;
-      $("start-btn").disabled = false;
-    }
+        return false;
+      });
+  }
+
+  // ---------------- 交互绑定 ----------------
+
+  $("url-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    submitJob($("url-input").value.trim());
   });
 
   $("to-generate").addEventListener("click", function () { showScreen(2); });
@@ -221,21 +271,24 @@
     if (state.current) renderArtifacts(state.current);
   });
   $("new-job").addEventListener("click", function () {
-    if (state.es) state.es.close();
     state = { jobId: null, current: null, es: null, skippedScreen3: false };
-    $("url-input").value = "";
-    $("start-btn").disabled = false;
-    $("step-log").innerHTML = "";
-    showScreen(1);
+    $("step-log").replaceChildren();
+    backToInput("");
   });
   $("act-retry").addEventListener("click", function () {
-    if (state.jobId) {
-      showScreen(2);
-      startSse(state.jobId);
+    var job = state.current;
+    if (!job) return;
+    var code = (job.failure && job.failure.code) || "";
+    // 采集失败：URL 本身可能有问题，回输入页保留 URL 让用户改；
+    // 其它阶段：采集数据/URL 没问题，直接重跑一次
+    if (code.indexOf("CAPTURE_FAILED") === 0 || !job.url) {
+      backToInput(job.url || "");
+    } else {
+      submitJob(job.url);
     }
   });
   $("act-fallback").addEventListener("click", function () {
-    // 出路 2 的通用兜底：回到输入屏，让用户换 URL
+    // 通用兜底：回到输入屏换一个页面（与后端 actionFallback 文案一致）
     $("new-job").click();
   });
 

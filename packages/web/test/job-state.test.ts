@@ -117,14 +117,15 @@ describe("failureFor · 每条出路必须具体（不能笼统「请重试」�
     expect(f.actionFallback).toContain("静态页面");
   });
 
-  it("生成失败说明「无需重采」", () => {
+  it("生成失败的重试说明「会重新采集」（前端确实会重新提交）", () => {
     const f = failureFor("build", "BUILD_FAILED", "直译异常")!;
-    expect(f.actionRetry).toContain("无需重采");
+    expect(f.actionRetry).toContain("重新采集");
+    expect(f.actionFallback).toContain("换一个页面");
   });
 
-  it("比对失败说明「产物本身可用」", () => {
+  it("比对失败的兜底是「回输入页换更简单的页面」（前端不会假装能跳过评分）", () => {
     const f = failureFor("verify", "VERIFY_FAILED", "比对超时")!;
-    expect(f.actionFallback).toContain("产物本身可用");
+    expect(f.actionFallback).toContain("更简单");
   });
 
   it("三种阶段的出路互不相同", () => {
