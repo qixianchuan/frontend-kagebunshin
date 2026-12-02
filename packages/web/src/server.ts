@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { runCapture, runBuild } from "../../core/src/pipeline";
 import { verifyJob } from "../../core/src/verify/verify";

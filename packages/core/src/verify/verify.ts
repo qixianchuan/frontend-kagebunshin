@@ -13,7 +13,6 @@ import { compareToIR, statsFromNodes, statsFromTags } from "./structure";
 import {
   countUnrecoverable,
   findHotspots,
-  type Hotspot,
   type IssueCounts,
   type RegionReport,
   type VerifyReport,

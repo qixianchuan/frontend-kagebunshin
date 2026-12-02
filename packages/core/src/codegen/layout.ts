@@ -140,7 +140,6 @@ const flexPseudoSupported = false;
  * 不能直接用 parseFloat —— `parseFloat("auto")` 是 NaN，NaN 参与比较全是 false，
  * 会让「溢出检查」静默失效（fail-open），这是最危险的错法。
  */
-const px = (v?: string): number => (v && v.endsWith("px") ? parseFloat(v) : 0);
 
 /**
  * 节点下标 → 直子节点下标（文档顺序）。`node.parent` 就是数组下标。

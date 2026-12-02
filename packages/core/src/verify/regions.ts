@@ -84,7 +84,6 @@ export function planRegions(
   const headerNodes = nodes.filter((n) => semanticKind(n) === "header");
   let headerBottom = 0;
   for (const n of headerNodes) {
-    const x = n.rect[0];
     const y = n.rect[1];
     const wNode = n.rect[2];
     const hNode = n.rect[3];

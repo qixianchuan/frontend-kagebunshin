@@ -325,7 +325,7 @@ function offGridName(px: number): string {
 // ---------------------------------------------------------------- 字体
 
 /** 字号 → 语义档位。按字号降序映射，因为设计系统的字阶就是按大小命名的 */
-function typeRole(size: number, rank: number, total: number): string {
+function typeRole(rank: number, total: number): string {
   if (rank === 0) return "display";
   if (rank === total - 1) return "caption";
   // 中间档按 h1~h6 顺延，超出则用 body
@@ -410,7 +410,7 @@ function extractTypography(nodes: KageNode[], minUsage: number): TypographyToken
         : e.lineHeightRaw.endsWith("px")
           ? round(lhNum / e.size, 2)
           : round(lhNum, 2);
-    const baseRole = typeRole(e.size, i, sizes.length);
+    const baseRole = typeRole(i, sizes.length);
     const seen = (roleCount.get(baseRole) ?? 0) + 1;
     roleCount.set(baseRole, seen);
     const role = seen === 1 ? baseRole : `${baseRole}-${seen}`;

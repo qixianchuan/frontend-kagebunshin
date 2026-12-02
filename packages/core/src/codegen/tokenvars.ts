@@ -42,8 +42,6 @@ const SPACING_PROPS = /^(padding|margin|gap|row-gap|column-gap)(-(top|right|bott
 /** 哪些属性吃字号令牌 */
 const FONT_SIZE_PROPS = new Set(["font-size"]);
 
-/** 哪些属性吃行高令牌（行高令牌目前只有比值，与 px 值不等价，暂不替换） */
-const COLOR_PROPS = /^(color|background-color)$|^border-(top|right|bottom|left)-color$/;
 
 const RADIUS_PROPS = /^border-radius$/;
 const SHADOW_PROPS = /^box-shadow$/;

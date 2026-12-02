@@ -721,7 +721,6 @@ export async function transpile(
     return v;
   };
 
-  const px = (v?: string): number => (v && v.endsWith("px") ? parseFloat(v) : 0);
 
   /**
    * 平铺形态的 declsOf 开关，等价于 D4 之前那三个写死的 boolean：
