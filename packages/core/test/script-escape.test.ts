@@ -1,24 +1,66 @@
 import { describe, expect, it } from "vitest";
-import { EXTRACT_SCRIPT } from "../src/capture/script";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 /**
- * EXTRACT_SCRIPT 是 TS 模板字符串，注入浏览器执行。
+ * 模板字符串转义守卫（通用）。
  *
- * ⚠️ 一个真实踩过的巨坑：模板字符串里的 `\s` 会退化成字母 `s`，
- * 于是 `/\s+/g` 变成 `/s+/g`（匹配字母 s，不是空白）——
- * 所有 `'   '.replace(/\s+/g,'')` 失效，空白没被去掉，判据全线失灵。
+ * ⚠️ 真实踩过的巨坑：注入浏览器的脚本写成 TS 模板字符串时，`\s` 会退化成字母 s，
+ * 于是 `/\s+/g` 变成 `/s+/g`（匹配字母 s，不是空白）。实测后果：
+ *   - capture/script.ts：中国政府网 12 个无文字容器被当 flow 容器，像素降 7.8 分
+ *   - capture/archive.ts：srcset 解析被切断
+ *   - scripts/fidelity.ts：文字字数统计空白没去掉
  *
- * 实测后果：中国政府网 12 个「无文字」容器全被当 flow 容器，像素降 7.8 分。
- * 这条测试直接检查**最终字符串**，能抓住这类转义退化（普通单测测功能抓不到，
- * 因为测试里的 `\s` 是 TS 源码级写的，不走模板字符串）。
+ * 普通功能单测抓不到（测试里的 `\s` 是测试文件源码级写的，不走模板字符串）。
+ * 所以这里**静态扫描源码文件**：凡在模板字符串内出现的 `/\s`（单反斜杠）即报错。
+ *
+ * 判据：文件里不应出现 `replace(/\s` / `split(/\s` / `/@import\s` 这类**单反斜杠**
+ * 的转义（那是 TS 源码层的写法，若该处在模板字符串内就会退化）。
  */
-describe("EXTRACT_SCRIPT 模板字符串转义守卫", () => {
-  it("不含退化的 replace(/s+/g)（应为 replace(/\\s+/g)）", () => {
-    // 坏写法：单反斜杠被吃掉，只剩 s
-    expect(EXTRACT_SCRIPT).not.toMatch(/\.replace\(\/s\+/);
-  });
+describe("模板字符串转义守卫（静态扫描）", () => {
+  const root = path.resolve(__dirname, "../../..");
+  const files = [
+    "packages/core/src/capture/script.ts",
+    "packages/core/src/capture/archive.ts",
+    "packages/core/src/verify/gap.ts",
+    "scripts/fidelity.ts",
+  ];
 
-  it("空白正则仍是正确的 \\s", () => {
-    expect(EXTRACT_SCRIPT).toMatch(/\.replace\(\/\\s\+/);
-  });
+  /** 判断给定行是否位于模板字符串内（粗略但够用：统计该行之前未闭合的反引号） */
+  function inTemplateLiteral(lines: string[], lineIdx: number): boolean {
+    let open = false;
+    for (let i = 0; i <= lineIdx; i++) {
+      const line = lines[i]!;
+      // 逐字符扫，跳过转义的反引号
+      for (let j = 0; j < line.length; j++) {
+        if (line[j] === "\\") {
+          j++;
+          continue;
+        }
+        if (line[j] === "`") open = !open;
+      }
+    }
+    return open;
+  }
+
+  for (const rel of files) {
+    it(`${rel}：模板字符串内无退化的单反斜杠正则`, () => {
+      const full = readFileSync(path.join(root, rel), "utf8");
+      const lines = full.split("\n");
+      const violations: string[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        // 模板字符串内的正则（含单反斜杠 \s \d \w \b）——注意排除双反斜杠
+        // 匹配形如 /xxx\s/ 但反斜杠前不是反斜杠
+        const badRe = /(?<!\\)\/[^/\n]*\\[sdwb][^/\n]*\//.test(line);
+        const hasDoubleEscape = /\\\\[sdwb]/.test(line);
+        if (badRe && !hasDoubleEscape && inTemplateLiteral(lines, i)) {
+          violations.push(`  第 ${i + 1} 行: ${line.trim().slice(0, 90)}`);
+        }
+      }
+      if (violations.length) {
+        throw new Error(`模板字符串内有退化的正则转义（应为 \\\\s 而非 \\s）：\n${violations.join("\n")}`);
+      }
+    });
+  }
 });

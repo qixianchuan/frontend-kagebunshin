@@ -185,6 +185,10 @@ export async function transpile(
   jobDir: string,
   options: TranspileOptions = {},
 ): Promise<TranspileResult> {
+  // flow 默认开（R23 起）。**必须在库层兜底**：CLI 走 pipeline（已兜底），
+  // 但库/脚本直接调 transpile() 时 options.flow 是 undefined ——
+  // 若不兜底，直接调用方的 flow 永远关（实测 fidelity/e2e 脚本因此跑的是旧产物）。
+  options = { flow: true, ...options };
   const alertBox = options.alerts ?? new AlertCollector();
   const cssMode = options.css ?? "file";
   const cssDir = options.cssDir ?? "css";

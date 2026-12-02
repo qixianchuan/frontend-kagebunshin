@@ -190,7 +190,7 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
       if (!v) continue;
       if (attr === "srcset") {
         for (const part of v.split(",")) {
-          const u = abs((part.trim().split(/\s+/)[0]) || null);
+          const u = abs((part.trim().split(/\\s+/)[0]) || null);
           if (u) out.push({ url: u, kind: kind });
         }
       } else {

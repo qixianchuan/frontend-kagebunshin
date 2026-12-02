@@ -1118,3 +1118,27 @@ describe("transpile · visibility:hidden 保留（R22）", () => {
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · flow 库层兜底（R26）", () => {
+  it("直接调 transpile 传空 options，flow 也默认开启", async () => {
+    // 这是真 bug 的防护：CLI 走 pipeline 已兜底，但库/脚本直接调 transpile()
+    // 若不兜底，flow 永远关（实测 fidelity/e2e 脚本因此跑了无 flow 的旧逻辑）。
+    const job = await mkdtemp(path.join(os.tmpdir(), "kage-flowdef-"));
+    const fixture = makeFixture();
+    // 造一个有 flow 字段的容器（多段+行内引用+文字够长）
+    fixture.nodes = [
+      { id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 800, 200], style: {} },
+      {
+        id: "n1", parent: 0, depth: 1, tag: "p", rect: [10, 10, 600, 40],
+        style: { "font-size": "16px" },
+        flow: { runs: [{ k: "t", s: "这是一段足够长的说明文字" }, { k: "n", id: "n2" }, { k: "t", s: "后面还有文字" }] },
+      },
+      { id: "n2", parent: 1, depth: 2, tag: "code", rect: [300, 10, 60, 24], style: {}, text: "代码" },
+    ] as never;
+    await writeFile(path.join(job, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(job, {}); // 传空 options
+    expect(r.flow.enabled).toBe(true);
+    expect(r.flow.flowContainers).toBeGreaterThan(0);
+    await rm(job, { recursive: true, force: true });
+  });
+});

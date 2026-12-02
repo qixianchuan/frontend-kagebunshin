@@ -98,7 +98,7 @@ const CONTENT_STATS_JS = `(function(){
   };
   var txt = document.body ? (document.body.innerText || "") : "";
   return {
-    textChars: txt.replace(/\s+/g, "").length,
+    textChars: txt.replace(/\\s+/g, "").length,
     textSample: txt.slice(0, 4000),
     tags: tags,
     docHeight: document.documentElement.scrollHeight
