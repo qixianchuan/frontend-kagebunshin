@@ -88,6 +88,40 @@ export function dedupeRelPath(rel: string, url: string, taken: Set<string>): str
   return out;
 }
 
+/**
+ * 跨域素材的 host 目录名（`_ext/<host>/…`）。
+ *
+ * 不能直接用 `URL.host`：带端口时是 `cdn.example.com:8080`，而 `:` 在 Windows 上
+ * 是 NTFS 备用数据流分隔符 —— 实测 `mkdir('_ext/cdn.example.com:8080')` 直接抛 **ENOENT**
+ * （与 apple 归档崩溃同一错误签名），IPv6 的 `[::1]:8080` 同样失败。
+ *
+ * 规则：只保留字母数字、`.`、`-`；其它连续字符压成 `_`；去掉首尾 `_`。
+ * 端口信息保留为 `_8080` 后缀（不同端口不能混到同一目录，否则同名文件互相覆盖）。
+ */
+export function sanitizeHostSegment(host: string): string {
+  const s = host
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return s || "host";
+}
+
+/**
+ * 素材在归档产物里的落盘相对路径（纯函数）。
+ *
+ * - 同源：按 URL 路径镜像（`assets/app.js`）
+ * - 跨域：放 `_ext/<清洗后的 host>/<路径>`，避免不同站点的同名文件互相覆盖
+ */
+export function assetRelPath(absUrl: string, siteOrigin: string): string {
+  try {
+    const u = new URL(absUrl);
+    if (u.origin === siteOrigin) return urlToSitePath(absUrl);
+    return `_ext/${sanitizeHostSegment(u.host)}/${urlToSitePath(absUrl)}`;
+  } catch {
+    return urlToSitePath(absUrl);
+  }
+}
+
 export function urlToSitePath(absUrl: string): string {
   let p: string;
   try {

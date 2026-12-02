@@ -8,6 +8,8 @@ import {
   urlToSitePath,
   relFrom,
   sanitizePathSegment,
+  sanitizeHostSegment,
+  assetRelPath,
   dedupeRelPath,
 } from "../src/capture/rewrite";
 
@@ -195,5 +197,60 @@ describe("dedupeRelPath · 撞名不覆盖（R32）", () => {
     taken.add(b);
     const c = dedupeRelPath("x.png", "https://x.com/2.png", taken);
     expect(c).toMatch(/-2\.png$/);
+  });
+});
+
+describe("sanitizeHostSegment / assetRelPath · 跨域目录（R33）", () => {
+  it("无端口 host 原样保留（大小写归一）", () => {
+    expect(sanitizeHostSegment("cdn.example.com")).toBe("cdn.example.com");
+    expect(sanitizeHostSegment("CDN.Example.COM")).toBe("cdn.example.com");
+  });
+
+  it("端口变成 _8080（冒号在 Windows 上是 ADS 分隔符）", () => {
+    expect(sanitizeHostSegment("cdn.example.com:8080")).toBe("cdn.example.com_8080");
+    expect(sanitizeHostSegment("localhost:3000")).toBe("localhost_3000");
+  });
+
+  it("IPv6 不含冒号/方括号", () => {
+    const out = sanitizeHostSegment("[::1]:8080");
+    expect(out).not.toMatch(/[\[\]:]/);
+    expect(out.length).toBeGreaterThan(0);
+  });
+
+  it("assetRelPath：同源镜像路径，跨域进 _ext/<host>", () => {
+    const origin = "https://cn.vuejs.org";
+    expect(assetRelPath("https://cn.vuejs.org/assets/app.js", origin)).toBe("assets/app.js");
+    expect(assetRelPath("https://cdn.other.com/lib/x.js", origin)).toBe("_ext/cdn.other.com/lib/x.js");
+  });
+
+  it("assetRelPath：带端口/IPv6 的跨域 host 产出无非法字符", () => {
+    const origin = "https://cn.vuejs.org";
+    for (const u of [
+      "https://cdn.other.com:8443/lib/x.js",
+      "http://[::1]:8080/a.png",
+    ]) {
+      const rel = assetRelPath(u, origin);
+      expect(rel).not.toMatch(/[<>:"|?*\u0000-\u001f]/);
+      expect(rel.startsWith("_ext/")).toBe(true);
+    }
+  });
+
+  it("产出路径在真实文件系统上可创建（带端口/IPv6）", async () => {
+    // 实测过：`_ext/cdn.example.com:8080` 会让 Windows 的 mkdir 抛 ENOENT，
+    // 与 apple 归档崩溃同一错误签名。这条用真实 fs 兜住。
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-host-"));
+    try {
+      for (const u of [
+        "https://cdn.other.com:8443/lib/x.js",
+        "http://[::1]:8080/a.png",
+      ]) {
+        const rel = assetRelPath(u, "https://cn.vuejs.org");
+        const abs = path.join(root, rel);
+        await mkdir(path.dirname(abs), { recursive: true });
+        await writeFile(abs, "x");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

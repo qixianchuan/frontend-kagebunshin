@@ -6,7 +6,7 @@ import { checkAssetUrl } from "../util/urlguard";
 import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
-import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, urlToSitePath, dedupeRelPath } from "./rewrite";
+import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, assetRelPath, dedupeRelPath } from "./rewrite";
 
 /**
  * 源稿归档（source archive）——「直接扒网站源码」路径。
@@ -399,18 +399,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     // 已占用的落盘路径：清洗后不同 URL 可能撞名（如 `/a/b?c.png` 与 `/a/b*c.png` 都变 `a/b_c.png`），
     // 必须去重，否则后者静默覆盖前者（产物里两张图变一张，无任何报错）
     const takenPaths = new Set<string>();
-    const localRelFor = (absUrl: string): string => {
-      let rel: string;
-      try {
-        const u = new URL(absUrl);
-        rel = u.origin === siteOrigin
-          ? urlToSitePath(absUrl)
-          : `_ext/${u.host.replace(/[^a-z0-9.:-]/gi, "_")}/${urlToSitePath(absUrl)}`;
-      } catch {
-        rel = urlToSitePath(absUrl);
-      }
-      return dedupeRelPath(rel, absUrl, takenPaths);
-    };
+    const localRelFor = (absUrl: string): string => dedupeRelPath(assetRelPath(absUrl, siteOrigin), absUrl, takenPaths);
 
     log("扒取渲染后 DOM…");
     // 关键：outerHTML（含 doctype 单补齐）就是「浏览器看到的源码」
