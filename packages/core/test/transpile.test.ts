@@ -1142,3 +1142,39 @@ describe("transpile · flow 库层兜底（R26）", () => {
     await rm(job, { recursive: true, force: true });
   });
 });
+
+describe("transpile · 路径入参安全（R35）", () => {
+  /** 造一个独立任务目录（避免与主套件共享 out/ 互相干扰） */
+  async function freshJob(prefix: string): Promise<string> {
+    const d = await mkdtemp(path.join(os.tmpdir(), prefix));
+    await mkdir(path.join(d, "assets"), { recursive: true });
+    await writeFile(path.join(d, "capture.json"), JSON.stringify(makeFixture()));
+    return d;
+  }
+
+  it("--name 含 ../ 时产物仍落在 out/ 内（不写到任务目录）", async () => {
+    const d = await freshJob("kage-esc-");
+    try {
+      const r = await transpile(d, { fileName: "../../evil.html" });
+      expect(r.fileName).toBe("evil.html");
+      expect(existsSync(path.join(d, "out", "evil.html"))).toBe(true);
+      // 旧实现会写到这里
+      expect(existsSync(path.join(d, "evil.html"))).toBe(false);
+      const manifest = JSON.parse(await readFile(path.join(d, "out", "kage.manifest.json"), "utf8")) as { file: string };
+      expect(manifest.file).toBe("evil.html");
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+
+  it("--css-dir 含 ../ 时清洗为 css（CSS 不写出 out/）", async () => {
+    const d = await freshJob("kage-esc-css-");
+    try {
+      const r = await transpile(d, { cssDir: "../../css", fileName: "index.html" });
+      expect(r.cssPath).toBe(path.join(d, "out", "css", "style.css"));
+      expect(existsSync(path.join(d, "css"))).toBe(false);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+});

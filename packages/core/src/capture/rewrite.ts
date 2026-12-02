@@ -1,6 +1,7 @@
 import path from "node:path";
 import { rewriteCssUrls } from "../util/cssurl";
 import { shortHash } from "../util/hash";
+import { sanitizePathSegment } from "../util/pathsafe";
 
 /**
  * 「扒源码」的引用重写核心（v2：镜像原站目录结构）。
@@ -26,40 +27,9 @@ import { shortHash } from "../util/hash";
  */
 
 /** 把绝对 URL 映射成相对站点根的路径（不含前缀，纯 URL pathname） */
-/**
- * Windows 保留设备名：即使带扩展名也不能作为文件名（CON / NUL / COM1 …）。
- * 命中时加 `_` 前缀（不是给用户看的名字，只是保证可创建）。
- */
-const RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-
-/**
- * 把一个 URL 路径段清洗成**跨平台可创建**的文件/目录名。
- *
- * 为什么必须做（实测，不是防御性猜测）：
- * - `?` `*` 会让 Windows 的 `mkdir` 抛 `ENOENT`（不是"非法字符"而是"找不到"，极难定位）；
- *   apple 首页归档就是因此整体中断（`\wss\fonts\SF-Pro-Text` 一带）。
- * - `:` 在 Windows 上是 NTFS 备用数据流分隔符：`b:c.png` 能"写成功"，
- *   但文件 `b` 里读不到内容 —— 比报错更隐蔽。
- * - 段尾的 `.` / 空格 Windows 不接受；NUL 会让 Node 直接抛 `ERR_INVALID_ARG_VALUE`。
- * - `CON`/`NUL` 等设备名指向设备而非文件。
- *
- * 清洗规则（确定性，可单测）：非法字符→`_`；去掉段尾点/空格；空段→`_`；
- * 保留设备名加 `_` 前缀；超长（>120 字符）截断并附 URL 短哈希，保留扩展名。
- */
-export function sanitizePathSegment(seg: string): string {
-  let s = seg.replace(/[<>:"|?*\u0000-\u001f]/g, "_");
-  s = s.replace(/[. ]+$/g, "");
-  if (s === "") s = "_";
-  if (RESERVED_NAME_RE.test(s)) s = `_${s}`;
-  if (s.length > 120) {
-    const dot = s.lastIndexOf(".");
-    const hasExt = dot > 0 && s.length - dot <= 12;
-    const ext = hasExt ? s.slice(dot) : "";
-    const base = hasExt ? s.slice(0, dot) : s;
-    s = `${base.slice(0, 100)}~${shortHash(s, 8)}${ext}`;
-  }
-  return s;
-}
+// 路径段清洗已下沉到 util/pathsafe（codegen 与 capture 共用同一套规则），
+// 这里保留 re-export，避免既有调用方/测试改动。
+export { sanitizePathSegment } from "../util/pathsafe";
 
 /**
  * 同一路径被不同 URL 命中时，给后来者加 URL 短哈希后缀。

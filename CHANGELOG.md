@@ -46,6 +46,7 @@
 | 35 | `fix(第32轮): 归档路径安全` | 质量 | `43` | URL→路径清洗 + 撞名去重 + 单素材写盘失败不中断（apple 归档崩溃）|
 | 36 | `fix(第33轮): 跨域 host 目录清洗` | 质量 | `43` | `_ext/<host>` 的端口冒号致 ENOENT；新增 `sanitizeHostSegment` / `assetRelPath` |
 | 37 | `fix(第34轮): Web HTTP 层加固` | 质量 | `44` | 12 条 HTTP 测试；坏编码/坏 JSON 返 400；文件服务根收紧到 jobDir |
+| 38 | `fix(第35轮): 构建产物路径安全` | 质量 | `45` | `--name ../../x` 写出 out/；新增 `safeRelPath` / `isInsideDir` 库层兜底 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 

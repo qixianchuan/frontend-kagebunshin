@@ -506,7 +506,7 @@ async function main(): Promise<void> {
   令牌${formatTokensLine(res.tokens)}
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
   素材引用  本地 ${res.localAssetRefs}  远程 ${res.remoteAssetRefs}
-  体积      index.html ${formatBytes(size)}`);
+  体积      ${res.fileName} ${formatBytes(size)}`);
     printAlerts(res.alerts);
     return;
   }

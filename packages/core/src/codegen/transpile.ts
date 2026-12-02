@@ -11,6 +11,7 @@ import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan, type FlowStats } from "./layout";
 import { prunePaintless } from "./prune";
+import { safeRelPath, isInsideDir } from "../util/pathsafe";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
@@ -191,8 +192,11 @@ export async function transpile(
   options = { flow: true, ...options };
   const alertBox = options.alerts ?? new AlertCollector();
   const cssMode = options.css ?? "file";
-  const cssDir = options.cssDir ?? "css";
-  const outDirName = options.outDir ?? `out${options.outSuffix ?? ""}`;
+  // 三个「路径类入参」都来自调用方（CLI --name/--css-dir、脚本 outDir），必须清洗：
+  // 实测 `--name ../../kage-escape-test.html` 把产物写到了 jobs/ 根下（产物目录之外），
+  // 写成 `../../README.md` 就会覆盖项目文件。safeRelPath 丢弃 `..` 段并做跨平台清洗。
+  const cssDir = safeRelPath(options.cssDir ?? "css", "css");
+  const outDirName = safeRelPath(options.outDir ?? `out${options.outSuffix ?? ""}`, "out");
   const selfContained = options.selfContained ?? true;
 
   const capturePath = path.join(jobDir, options.snapshot ?? "capture.json");
@@ -206,7 +210,7 @@ export async function transpile(
   // 文件名要在算路径前缀之前定下来：产物可能落在子目录（如 zh-CN/index.html），
   // 此时相对 out/ 的层级不同，../ 的数量必须跟着变，否则又是一堆 404。
   const route = routeOf(raw.meta.finalUrl);
-  const rawFileName = (options.fileName ?? fileNameForRoute(route, options.rules)).replace(/\\/g, "/");
+  const rawFileName = safeRelPath(options.fileName ?? fileNameForRoute(route, options.rules), "index.html");
   const depth = depthOf(rawFileName);
   const up = "../".repeat(depth);
 
@@ -1143,6 +1147,11 @@ ${body.join("\n")}
 
   const fileName = rawFileName;
   const htmlPath = path.join(outDir, fileName);
+  // 防御纵深：清洗后理论上一定在 outDir 内；这里在**写盘前**再确认，
+  // 避免将来有人绕过 safeRelPath 直接拼路径时把文件写到目录外。
+  if (!isInsideDir(outDir, htmlPath)) {
+    throw new Error(`产物路径越界（拒绝写入）：${fileName}`);
+  }
   await mkdir(path.dirname(htmlPath), { recursive: true });
   await writeFile(htmlPath, html, "utf8");
 
