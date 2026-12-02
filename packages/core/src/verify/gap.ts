@@ -60,6 +60,41 @@ export interface DimDiff {
   note: string;
 }
 
+/** 各维度在「内化完成度」里的权重。文字权重最高（内化的核心是留住可读内容）。 */
+export const COMPLETENESS_WEIGHTS: Record<string, number> = {
+  文字: 4,
+  图文: 1,
+  矢量SVG: 1,
+  矢量path: 0.5,
+  交互: 1,
+  DOM节点: 0, // 参考值，不参与
+};
+
+/**
+ * 从各维度差异算「内化完成度」（0~100，保留 1 位）。
+ *
+ * 计分规则（每条都对应踩过的坑）：
+ * - ok：按 ratio（≤1）
+ * - missing：按 ratio（真丢了，如实扣分）
+ * - inflated：**0.9**（轻扣，不是满分）—— dim 分不清「内容更丰富」和「结构碎化」，
+ *   一律给满分会让碎化掩盖问题（R22 实测：SVG 碎化 3.8 倍被算满分 → 完成度虚高 95.8%）
+ * - na / info：跳过（不参与分母）
+ *
+ * 抽成纯函数是为了可单测（原先是 diff() 内部闭包，无法测）。
+ */
+export function computeCompleteness(dims: DimDiff[]): number {
+  let wsum = 0;
+  let wtotal = 0;
+  for (const d of dims) {
+    const w = COMPLETENESS_WEIGHTS[d.name] ?? 0;
+    if (w === 0 || d.verdict === "na" || d.verdict === "info") continue;
+    const score = d.verdict === "inflated" ? 0.9 : Math.min(1, d.ratio);
+    wsum += score * w;
+    wtotal += w;
+  }
+  return Math.round((wtotal > 0 ? wsum / wtotal : 0) * 1000) / 10;
+}
+
 export interface DiffResult {
   url: string;
   base: PageProfile;
@@ -239,18 +274,7 @@ export async function diff(opts: DiffOptions): Promise<DiffResult> {
     ];
 
     const cov = charCoverage(base.text.sample, rebuilt.text.sample);
-    // 完成度：文字权重最高（内化的核心就是留住可读内容）
-    const weights: Record<string, number> = { 文字: 4, 图文: 1, 矢量SVG: 1, 矢量path: 0.5, 交互: 1, DOM节点: 0 };
-    let wsum = 0;
-    let wtotal = 0;
-    for (const d of dims) {
-      const w = weights[d.name] ?? 0;
-      if (w === 0 || d.verdict === "na" || d.verdict === "info") continue;
-      const score = d.verdict === "inflated" ? 1 : Math.min(1, d.ratio); // 偏多不扣分但不奖励
-      wsum += score * w;
-      wtotal += w;
-    }
-    const completeness = Math.round((wtotal > 0 ? wsum / wtotal : 0) * 1000) / 10;
+    const completeness = computeCompleteness(dims);
 
     const summary: string[] = [];
     const missing = dims.filter((d) => d.verdict === "missing");

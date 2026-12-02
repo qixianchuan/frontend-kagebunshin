@@ -4,7 +4,7 @@ import path from "node:path";
 import { checkCaptureUrl } from "../util/url";
 import { checkAssetUrl } from "../util/urlguard";
 import { iterCssUrls } from "../util/cssurl";
-import { shortHash, makeJobId } from "../util/hash";
+import { makeJobId } from "../util/hash";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, urlToSitePath } from "./rewrite";
 
 /**
@@ -589,26 +589,4 @@ export function extractJsImportRefs(js: string): string[] {
     }
   }
   return out;
-}
-
-function extFromUrl(url: string, contentType?: string): string {
-  try {
-    const p = new URL(url).pathname;
-    const m = p.match(/\.([a-z0-9]{2,5})$/i);
-    if (m) return `.${m[1]!.toLowerCase()}`;
-  } catch {
-    /* ignore */
-  }
-  if (contentType) {
-    if (contentType.includes("css")) return ".css";
-    if (contentType.includes("javascript")) return ".js";
-    if (contentType.includes("woff2")) return ".woff2";
-    if (contentType.includes("woff")) return ".woff";
-    if (contentType.includes("png")) return ".png";
-    if (contentType.includes("jpeg") || contentType.includes("jpg")) return ".jpg";
-    if (contentType.includes("svg")) return ".svg";
-    if (contentType.includes("gif")) return ".gif";
-    if (contentType.includes("webp")) return ".webp";
-  }
-  return ".bin";
 }

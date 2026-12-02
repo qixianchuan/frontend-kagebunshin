@@ -64,9 +64,18 @@ export async function serve(
 
   // 目录穿越防护：解析后的绝对路径必须仍在 root 内
   const safePath = (urlPath: string): string | null => {
-    const decoded = decodeURIComponent(urlPath.split("?")[0]!.split("#")[0]!);
+    // decodeURIComponent 对非法百分号编码（如 `/%`、`/%E0%A4%A`）会抛 URIError，
+    // 不捕获会变成 500（实测踩到）。非法编码应判为「坏请求」→ 返回 null 走 403，
+    // 而不是把内部异常抛给调用方。
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(urlPath.split("?")[0]!.split("#")[0]!);
+    } catch {
+      return null;
+    }
     const rel = decoded.replace(/^\/+/, "");
     const abs = path.resolve(root, rel);
+    // 目录穿越防护：解析后的绝对路径必须仍在 root 内（含 root 本身）
     if (abs !== root && !abs.startsWith(root + path.sep)) return null;
     return abs;
   };

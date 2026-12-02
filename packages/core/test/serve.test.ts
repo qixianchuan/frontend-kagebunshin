@@ -63,6 +63,18 @@ describe("serve", () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it("非法百分号编码返 403（不是 500）", async () => {
+    const root = await mkSite();
+    const h = await serve(root, { port: 0 });
+    // decodeURIComponent 对非法编码会抛 URIError，必须被兜住 → 403 而非 500
+    for (const bad of ["/%", "/%E0%A4%A", "/%zz"]) {
+      const res = await fetch(h.url.slice(0, -1) + bad);
+      expect(res.status).toBe(403);
+    }
+    await h.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
   it("404 对不存在的文件", async () => {
     const root = await mkSite();
     const h = await serve(root, { port: 0 });

@@ -6,9 +6,9 @@ import { archive } from "./capture/archive";
 import { serve } from "./capture/serve";
 import { diff } from "./verify/gap";
 import { health } from "./verify/health";
-import { transpile, type TranspileResult } from "./codegen/transpile";
+import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
-import { CaptureResultSchema, loadCapture, type CaptureResult } from "./ir/schema";
+import { CaptureResultSchema, loadCapture } from "./ir/schema";
 import type { Alert } from "./util/alerts";
 import { parseArgs } from "./util/args";
 import { resolveJobDir } from "./util/jobdir";
@@ -406,12 +406,18 @@ async function main(): Promise<void> {
       sites = cfg.sites;
     }
     const rep = await health({ sites, channel: flags.channel, onProgress: (m) => console.log(`  · ${m}`) });
-    const pad = (x: string | number | null, n: number) => String(x ?? "—").padStart(n);
-    console.log("\n站点".padEnd(15) + "文字".padStart(7) + "字符".padStart(7) + "SVG".padStart(7) + "图片".padStart(7) + "交互".padStart(7) + "保真".padStart(7) + "  缺口");
+    // null（不适用）显示「—」；数字加 %；NaN 也显示「—」（防 ratio 计算异常时输出 NaN%）
+    const cell = (v: number | null): string => (v === null || Number.isNaN(v) ? "—" : `${v}%`);
+    const pad = (s: string, n: number) => s.padStart(n);
+    console.log(
+      "\n站点".padEnd(15) + pad("文字", 7) + pad("字符", 7) + pad("SVG", 7) + pad("图片", 7) + pad("交互", 7) + pad("保真", 7) + "  缺口",
+    );
     console.log("-".repeat(74));
     for (const r of rep.rows) {
       if (r.error) { console.log(r.id.padEnd(15) + " " + r.error); continue; }
-      console.log(r.id.padEnd(15) + pad(r.text + "%", 7) + pad(r.charCoverage + "%", 7) + pad(r.svg === null ? null : r.svg + "%", 7) + pad(r.img === null ? null : r.img + "%", 7) + pad(r.interactive === null ? null : r.interactive + "%", 7) + pad(r.fidelity + "%", 7) + "  " + r.deficits.join(","));
+      console.log(
+        r.id.padEnd(15) + pad(cell(r.text), 7) + pad(cell(r.charCoverage), 7) + pad(cell(r.svg), 7) + pad(cell(r.img), 7) + pad(cell(r.interactive), 7) + pad(cell(r.fidelity), 7) + "  " + r.deficits.join(","),
+      );
     }
     console.log("-".repeat(74));
     console.log(`平均保真 ${rep.avgFidelity}% · 低于阈值 ${rep.belowThreshold} 站`);

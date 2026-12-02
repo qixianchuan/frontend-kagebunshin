@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { charCoverage, dim } from "../src/verify/gap";
+import { charCoverage, dim, computeCompleteness } from "../src/verify/gap";
 
 /**
  * 内化差距对比器的判定逻辑。
@@ -65,5 +65,38 @@ describe("charCoverage", () => {
   });
   it("基准空 → 1（不适用）", () => {
     expect(charCoverage("", "任意")).toBe(1);
+  });
+});
+
+describe("computeCompleteness（内化完成度计分）", () => {
+  const mk = (name: string, ratio: number, verdict: any) => ({ name, base: 100, rebuilt: Math.round(100 * ratio), ratio, verdict, note: "" });
+
+  it("全对齐 = 100", () => {
+    const dims = [mk("文字", 1, "ok"), mk("交互", 1, "ok"), mk("图文", 1, "ok")];
+    expect(computeCompleteness(dims)).toBe(100);
+  });
+
+  it("文字丢失按 ratio 扣分，且文字权重最高（丢一半 → 明显低于 100）", () => {
+    const full = [mk("文字", 1, "ok"), mk("交互", 1, "ok"), mk("图文", 1, "ok")];
+    const half = [mk("文字", 0.5, "missing"), mk("交互", 1, "ok"), mk("图文", 1, "ok")];
+    expect(computeCompleteness(half)).toBeLessThan(computeCompleteness(full));
+    // 文字权重 4，交互+图文各 1 → 总权重 6；文字 0.5 → (0.5*4 + 1 + 1)/6 = 4/6 = 66.7
+    expect(computeCompleteness(half)).toBeCloseTo(66.7, 0);
+  });
+
+  it("inflated 判 0.9 不是满分（碎化必须轻扣，不能被掩盖）", () => {
+    const inflated = [mk("矢量SVG", 3.8, "inflated")];
+    // 单维度 inflated → 0.9 → 90，不是 100
+    expect(computeCompleteness(inflated)).toBe(90);
+  });
+
+  it("na / info 维度不参与（不撑大也不拉低分母）", () => {
+    const dims = [mk("文字", 1, "ok"), mk("图文", 0.1, "info"), mk("矢量SVG", 0.1, "na")];
+    // 只有文字参与 → 100
+    expect(computeCompleteness(dims)).toBe(100);
+  });
+
+  it("空 dims → 0", () => {
+    expect(computeCompleteness([])).toBe(0);
   });
 });

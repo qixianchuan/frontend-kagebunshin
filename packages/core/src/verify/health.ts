@@ -3,7 +3,6 @@ import { transpile } from "../codegen/transpile";
 import { serve } from "../capture/serve";
 import { computeFidelity, type ContentStats } from "./fidelity";
 import { chromium, type Browser } from "playwright-core";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -85,7 +84,6 @@ const HEALTH_STATS_JS = `(function(){
 export interface HealthRow {
   id: string;
   url: string;
-  score: number;
   text: number;
   charCoverage: number;
   svg: number | null;
@@ -136,7 +134,7 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
       try {
         cap = await capture({ url: site.url, channel: opts.channel });
       } catch (e) {
-        rows.push({ id: site.id, url: site.url, score: 0, text: 0, charCoverage: 0, svg: null, img: null, interactive: null, fidelity: 0, deficits: [], error: `采集失败：${e instanceof Error ? e.message.slice(0, 50) : ""}` });
+        rows.push({ id: site.id, url: site.url, text: 0, charCoverage: 0, svg: null, img: null, interactive: null, fidelity: 0, deficits: [], error: `采集失败：${e instanceof Error ? e.message.slice(0, 50) : ""}` });
         continue;
       }
       const built = await transpile(cap.dir, {});
@@ -153,7 +151,8 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
       rows.push({
         id: site.id,
         url: site.url,
-        score: 0, // health 不跑像素（像素要 verifyJob，慢；这里只做内容保真）
+        // 注意：health 只做「内容保真度」，不跑像素分（像素要 verifyJob，慢）。
+        // 要看像素分用 e2e / verifyJob。
         text: Math.round(f.text.ratio * 100),
         charCoverage: Math.round(f.text.charCoverage * 100),
         svg: pct(f.svg),
