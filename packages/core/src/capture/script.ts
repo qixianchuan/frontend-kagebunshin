@@ -458,7 +458,7 @@ export const EXTRACT_SCRIPT = `(() => {
           // 纯空白段：若两侧都是行内元素则无排版意义；但若它位于容器首尾之间的
           // 词间，它其实是有意义的间隔。为保守起见：只跳过「整个容器只有它」的情况，
           // 这里全部保留（保留原始空白，docs/23 §3.4 取舍 3）。
-          if (tv.replace(/\s+/g, '') === '' && tv.length === 0) continue;
+          if (tv.replace(/\\s+/g, '') === '' && tv.length === 0) continue;
           slots.push({ k: 't', s: tv.slice(0, 600), lines: collectLineBoxes(cn2) });
         } else if (cn2.nodeType === 1) {
           slots.push({ k: 'n', el: cn2 });
@@ -475,7 +475,7 @@ export const EXTRACT_SCRIPT = `(() => {
       var textLen = 0;
       for (var si0 = 0; si0 < slots.length; si0++) {
         if (slots[si0].k === 'n') hasInlineRef = true;
-        else if (slots[si0].s) textLen += slots[si0].s.replace(/\s+/g, '').length;
+        else if (slots[si0].s) textLen += slots[si0].s.replace(/\\s+/g, '').length;
       }
       // 三条同时满足才进 flow：
       // 1) 多段（slots>1）
@@ -489,7 +489,7 @@ export const EXTRACT_SCRIPT = `(() => {
       //    按钮间距与箭头图标全丢（实测 vuejs 首页 actions 因此降 0.5 分）。
       var hasPureText = false;
       for (var si1 = 0; si1 < slots.length; si1++) {
-        if (slots[si1].k === 't' && slots[si1].s && slots[si1].s.replace(/\s+/g, '') !== '') { hasPureText = true; break; }
+        if (slots[si1].k === 't' && slots[si1].s && slots[si1].s.replace(/\\s+/g, '') !== '') { hasPureText = true; break; }
       }
       if (slots.length > 1 && hasInlineRef && textLen >= 8 && hasPureText) {
         flowPending.push({ node: node, slots: slots });
@@ -528,7 +528,7 @@ export const EXTRACT_SCRIPT = `(() => {
           // **不丢整个容器**，把它降级成一个文本段（用它的 textContent），
           // 否则整块代码文字会跟着一起消失（实测 vuejs 代码块 470 字全丢就是这个原因）。
           var txt = (slot.el.textContent || '').slice(0, 600);
-          if (txt.replace(/\s+/g, '') !== '') {
+          if (txt.replace(/\\s+/g, '') !== '') {
             runs.push({ k: 't', s: txt });
             runLines.push([]);
           }
