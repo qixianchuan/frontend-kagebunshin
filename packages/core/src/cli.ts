@@ -5,6 +5,7 @@ import { capture } from "./capture/capture";
 import { archive } from "./capture/archive";
 import { serve } from "./capture/serve";
 import { diff } from "./verify/gap";
+import { health } from "./verify/health";
 import { transpile, type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture, type CaptureResult } from "./ir/schema";
@@ -220,6 +221,7 @@ kage — 前端影分身之术 CLI
   kage archive <url> [选项]     扒源码：渲染后 outerHTML + 全部资源原样存档（引用路径重写为本地）
   kage serve <job> [--port]       本地托管归档产物（ES Module 需 HTTP）
   kage diff <基准job> <重建job>    内化差距：扒源码基准 vs 重建产物，量化丢了什么
+  kage health [--url <url>]        全站真实体检：现场原站 vs 产物内容保真度
   kage build [jobs/<id>|latest] 直译成 out/index.html（默认 flex 布局）
   kage build-mobile [jobs/<id>|latest]  移动端直译成 out-mobile/
   kage tokens [jobs/<id>|latest]   提取设计令牌 → design-system.json
@@ -389,6 +391,31 @@ async function main(): Promise<void> {
     console.log(`文字字符覆盖率 ${(r.textCharCoverage * 100).toFixed(1)}%   内化完成度 ${r.completeness}%`);
     console.log("");
     for (const line of r.summary) console.log(`  ${line.startsWith("内化") || line.startsWith("重建") ? "" : "• "}${line}`);
+    return;
+  }
+
+  if (cmd === "health") {
+    // 全站真实体检（现场原站 vs 本地产物的内容保真度）
+    const { readFile } = await import("node:fs/promises");
+    const cfgPath = flags.sites ?? "fixtures/regression.json";
+    let sites: Array<{ id: string; url: string }>;
+    if (flags.url) {
+      sites = [{ id: flags.url.replace(/https?:\/\//, "").slice(0, 20), url: flags.url }];
+    } else {
+      const cfg = JSON.parse(await readFile(cfgPath, "utf8")) as { sites: Array<{ id: string; url: string }> };
+      sites = cfg.sites;
+    }
+    const rep = await health({ sites, channel: flags.channel, onProgress: (m) => console.log(`  · ${m}`) });
+    const pad = (x: string | number | null, n: number) => String(x ?? "—").padStart(n);
+    console.log("\n站点".padEnd(15) + "文字".padStart(7) + "字符".padStart(7) + "SVG".padStart(7) + "图片".padStart(7) + "交互".padStart(7) + "保真".padStart(7) + "  缺口");
+    console.log("-".repeat(74));
+    for (const r of rep.rows) {
+      if (r.error) { console.log(r.id.padEnd(15) + " " + r.error); continue; }
+      console.log(r.id.padEnd(15) + pad(r.text + "%", 7) + pad(r.charCoverage + "%", 7) + pad(r.svg === null ? null : r.svg + "%", 7) + pad(r.img === null ? null : r.img + "%", 7) + pad(r.interactive === null ? null : r.interactive + "%", 7) + pad(r.fidelity + "%", 7) + "  " + r.deficits.join(","));
+    }
+    console.log("-".repeat(74));
+    console.log(`平均保真 ${rep.avgFidelity}% · 低于阈值 ${rep.belowThreshold} 站`);
+    if (rep.warnings.length) for (const w of rep.warnings) console.log(`⚠ ${w}`);
     return;
   }
 
