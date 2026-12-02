@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验六项（对齐 skill 要求）
+ * ## 校验八项（对齐 skill 要求 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -19,6 +19,9 @@
  * 4. README「目录」章节列出的源文件真实存在
  * 5. 文档里的单测数 == `npm test` 实际数
  * 6. 落地记录的「下一步」若标注了「已完成」，其链接目标存在
+ * 7. 文档无异常膨胀（>3000 行 = 疑似重复插入污染）
+ * 8. 文档无连续重复行（同一行连续 ≥5 次 = 污染）
+ *    （7/8 是第 26 轮加的：实测 docs/README 因反复追加同锚点膨胀到 16513 行）
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -191,6 +194,48 @@ check("校订批注的链接目标存在", () => {
   return "全部有效";
 });
 
+// ---- 7) 文件行数异常（>3000 行 = 疑似重复污染）----
+// 实测踩过：docs/README.md 因反复追加同一锚点，指数级重复到 16513 行（1.6MB）。
+// 这类污染人眼扫不出来（前 40 行看起来完全正常），必须靠行数上限兜住。
+check("文档无异常膨胀（>3000 行疑似重复污染）", () => {
+  const files = [path.join(ROOT, "README.md"), path.join(ROOT, "CHANGELOG.md"), ...readdirSync(DOCS).filter((f) => f.endsWith(".md")).map((f) => path.join(DOCS, f))];
+  const bad = [];
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    const n = readDoc(f).split("\n").length;
+    if (n > 3000) bad.push(`${path.relative(ROOT, f)}: ${n} 行`);
+  }
+  if (bad.length) throw new Error(`文件异常膨胀（疑似重复插入）:\n    ${bad.join("\n    ")}`);
+  return `全部 < 3000 行`;
+});
+
+// ---- 8) 文档连续重复行（同一非空行连续 ≥5 次 = 污染）----
+// 与行数上限互补：短文件也可能被局部污染（重复 10 行但总量不大）。
+check("文档无连续重复行污染", () => {
+  const files = [path.join(ROOT, "README.md"), path.join(ROOT, "CHANGELOG.md"), ...readdirSync(DOCS).filter((f) => f.endsWith(".md")).map((f) => path.join(DOCS, f))];
+  const bad = [];
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    const lines = readDoc(f).split("\n");
+    let run = 1;
+    for (let i = 1; i <= lines.length; i++) {
+      const cur = (lines[i] ?? "").trim();
+      const prev = (lines[i - 1] ?? "").trim();
+      if (cur !== "" && cur === prev) {
+        run++;
+        if (run === 5) bad.push(`${path.relative(ROOT, f)} 第 ${i + 1} 行附近连续重复 5 次: ${cur.slice(0, 50)}`);
+      } else {
+        run = 1;
+      }
+    }
+  }
+  if (bad.length) throw new Error(`连续重复行:\n    ${bad.join("\n    ")}`);
+  return "无连续重复 ≥5 次";
+});
+
+// ---- 7) 文件行数异常（>3000 行 = 疑似重复污染）----
+// 实测踩过：docs/README.md 因反复追加同一锚点，指数级重复到 16513 行（1.6MB）。
+// 这类污染人眼扫不出来（前 40 行看起来完全正常），必须靠行数上限兜住。
 // ---- 输出 ----
 const logDir = path.join(DOCS, "verify");
 mkdirSync(logDir, { recursive: true });
