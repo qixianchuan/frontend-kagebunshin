@@ -50,8 +50,6 @@ interface Row {
   ms: number;
   fileName: string;
   nameOk: boolean;
-  healthErrors: number;
-  brokenImgs: number;
   cssMissing: number;
   /** 移动端（out-mobile + 375.png）还原度；采集或构建失败时为 null */
   mobileScore: number | null;
@@ -84,8 +82,6 @@ for (const site of sites) {
     ms: 0,
     fileName: "",
     nameOk: true,
-    healthErrors: 0,
-    brokenImgs: 0,
     cssMissing: 0,
     mobileScore: null,
     mobileDelta: null,
