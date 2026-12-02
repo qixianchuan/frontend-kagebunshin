@@ -154,6 +154,13 @@ export const MetaSchema = z.object({
   httpStatus: z.number().int().optional(),
   /** document.characterSet，用于记录源站编码（GBK 站常见） */
   charset: z.string(),
+  /**
+   * `document.documentElement.lang`（源站声明的语言，如 zh-CN / en / ja）。
+   * 可选：0.1 旧快照没有这个字段，读侧按缺省处理。
+   * 为什么要采集：产物 `<html lang>` 若硬编码 zh-CN，日文/英文站点的字体选择、
+   * 断行规则与屏幕阅读器读音都会错（CJK 汉字在 zh/ja 下字形不同）。
+   */
+  lang: z.string().optional(),
   ua: z.string(),
   dpr: z.number(),
   viewport: z.object({ width: z.number(), height: z.number() }),

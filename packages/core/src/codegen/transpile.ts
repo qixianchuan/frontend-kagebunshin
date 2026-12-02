@@ -1129,10 +1129,16 @@ img{display:block}
     inlineStyle = `<style>\n${rootBlock}${reset}\n</style>`;
   }
 
+  // 语言与布局宽度照搬源站：lang 影响字体选择/断行/屏幕阅读器（CJK 字形随 zh/ja 不同）；
+  // viewport 让手机按「采集宽度」布局再缩放，而不是用默认 980px 把绝对定位的产物挤变形。
+  const htmlLang = esc(raw.meta.lang || "zh-CN");
+  const layoutWidth = Math.max(1, Math.round(raw.meta.viewport.width || 1440));
+
   const html = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=${layoutWidth}">
 <title>${esc(raw.meta.title)} · kage clone</title>
 <!-- 由 前端影分身之术 生成 | Source: ${esc(raw.meta.finalUrl)} | Captured: ${esc(raw.meta.capturedAt)} | 仅供学习/自有项目迁移 -->
 ${headLinks}${inlineStyle}

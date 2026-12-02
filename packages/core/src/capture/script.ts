@@ -577,6 +577,7 @@ export const EXTRACT_SCRIPT = `(() => {
       url: location.href,
       title: document.title,
       charset: document.characterSet || '',
+      lang: (document.documentElement && document.documentElement.lang) || '',
       scrollHeight: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),
       scrollWidth: Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0),
       dpr: window.devicePixelRatio,
@@ -595,6 +596,7 @@ export interface RawExtract {
     url: string;
     title: string;
     charset: string;
+    lang?: string;
     scrollHeight: number;
     scrollWidth: number;
     dpr: number;

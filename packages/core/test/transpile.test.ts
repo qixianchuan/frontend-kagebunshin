@@ -1178,3 +1178,40 @@ describe("transpile · 路径入参安全（R35）", () => {
     }
   });
 });
+
+describe("transpile · head 元信息（R38）", () => {
+  async function build(meta: Record<string, unknown>): Promise<string> {
+    const d = await mkdtemp(path.join(os.tmpdir(), "kage-head-"));
+    const fixture = makeFixture();
+    Object.assign(fixture.meta, meta);
+    await mkdir(path.join(d, "assets"), { recursive: true });
+    await writeFile(path.join(d, "capture.json"), JSON.stringify(fixture));
+    const r = await transpile(d, { css: "inline" });
+    const html = await readFile(r.htmlPath, "utf8");
+    await rm(d, { recursive: true, force: true });
+    return html;
+  }
+
+  it("源站 lang 照搬（en）", async () => {
+    const html = await build({ lang: "en" });
+    expect(html).toContain('<html lang="en">');
+  });
+
+  it("源站没有 lang → 退回 zh-CN（旧快照兼容）", async () => {
+    const html = await build({});
+    expect(html).toContain('<html lang="zh-CN">');
+  });
+
+  it("lang 含引号/尖括号被转义（不能注入属性或标签）", async () => {
+    const html = await build({ lang: '"><script>alert(1)</script>' });
+    expect(html).not.toContain("<script>alert(1)");
+    expect(html).toContain("&quot;&gt;&lt;script&gt;");
+  });
+
+  it("viewport 按采集宽度写（桌面 1440 / 移动 375），手机不会用默认 980 挤变形", async () => {
+    const desktop = await build({});
+    expect(desktop).toContain('<meta name="viewport" content="width=1440">');
+    const mobile = await build({ viewport: { width: 375, height: 812 } });
+    expect(mobile).toContain('<meta name="viewport" content="width=375">');
+  });
+});
