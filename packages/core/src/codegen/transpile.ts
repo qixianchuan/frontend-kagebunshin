@@ -1,4 +1,4 @@
-import { cp, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadCapture, type KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
@@ -242,19 +242,18 @@ export async function transpile(
         /* 目标不存在是常态 */
       }
       try {
-        await link(from, to);
-      } catch {
-        // 硬链接失败常见于跨卷，退回复制；复制再失败就是真问题 ——
-        // 产物会引用一个不存在的文件（破图），必须让人知道，不能静默吞掉。
-        try {
-          await cp(from, to);
-        } catch (err) {
-          alertBox.error(
-            "asset-copy-failed",
-            "素材复制失败，产物会引用不存在的文件（破图）",
-            `${path.basename(a.localPath)}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
-          );
-        }
+        // 必须做**独立复制**，不能用硬链接。
+        // 实测：link(from, to) 后修改 out/assets/x.svg，采集快照 assets/x.svg 会同步变成
+        // 修改后的内容（同一 inode）—— 产物不是"可独立编辑的副本"，反而污染了源快照，
+        // 破坏可重放性。跨卷时 link 本来也会失败，统一 cp 也让行为与平台无关。
+        await cp(from, to);
+      } catch (err) {
+        // 复制失败是真问题 —— 产物会引用不存在的文件（破图），必须让人知道。
+        alertBox.error(
+          "asset-copy-failed",
+          "素材复制失败，产物会引用不存在的文件（破图）",
+          `${path.basename(a.localPath)}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200),
+        );
       }
     }
   }

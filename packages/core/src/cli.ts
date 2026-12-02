@@ -459,7 +459,8 @@ async function main(): Promise<void> {
       );
     }
     console.log("-".repeat(74));
-    console.log(`平均保真 ${rep.avgFidelity}% · 低于阈值 ${rep.belowThreshold} 站`);
+    const avg = rep.avgFidelity === null ? "无成功样本" : `平均保真 ${rep.avgFidelity}%`;
+    console.log(`${avg} · 低于阈值 ${rep.belowThreshold} 站 · 失败 ${rep.failed} 站`);
     if (rep.warnings.length) for (const w of rep.warnings) console.log(`⚠ ${w}`);
     return;
   }

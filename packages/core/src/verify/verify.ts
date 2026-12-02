@@ -5,7 +5,8 @@ import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { chromium, type Browser } from "playwright-core";
-import type { CaptureResult } from "../ir/schema";
+import { loadCapture } from "../ir/schema";
+import { strictRelPath, isInsideDir } from "../util/pathsafe";
 import { checkRefs } from "./refs";
 import { nodesInRegion, planRegions, type Region } from "./regions";
 import { computeScore, gradeOf, weightedVisualSimilarity, type ScoreBreakdown } from "./score";
@@ -98,25 +99,40 @@ export async function verifyJob(
   const options: VerifyOptions =
     typeof channelOrOptions === "string" ? { channel: channelOrOptions } : (channelOrOptions ?? {});
   const channel = options.channel;
-  const outName = options.outDirName ?? "out";
-  const shotName = options.shotName ?? "1440.png";
+  // 这三个值都是「选择已有文件」的路径，必须严格拒绝越界（不像输出文件名可以丢弃 ..）
+  const outName = strictRelPath(options.outDirName ?? "out", "out", "outDirName");
+  const shotName = strictRelPath(options.shotName ?? "1440.png", "1440.png", "shotName");
 
-  const raw = JSON.parse(await readFile(path.join(jobDir, "capture.json"), "utf8")) as CaptureResult;
+  // 与 transpile 共用唯一读入口：JSON 语法 + irVersion + schema 校验 + 旧版本迁移。
+  // 原实现裸 JSON.parse + as，损坏快照会抛看不懂的 SyntaxError，缺 irVersion 还会带病进浏览器。
+  const capturePath = path.join(jobDir, "capture.json");
+  const raw = loadCapture(await readFile(capturePath, "utf8"), capturePath);
   // 产物文件名可配置，优先读清单
   const outDir = path.join(jobDir, outName);
+  if (!isInsideDir(jobDir, outDir)) throw new Error(`产物目录越界（拒绝读取）：${outName}`);
   let htmlPath = path.join(outDir, "index.html");
+  let manifestFile: string | undefined;
   try {
     const manifest = JSON.parse(await readFile(path.join(outDir, "kage.manifest.json"), "utf8")) as {
-      file?: string;
+      file?: unknown;
     };
-    if (manifest.file) htmlPath = path.join(outDir, manifest.file);
+    if (typeof manifest.file === "string" && manifest.file.trim() !== "") manifestFile = manifest.file;
   } catch {
     /* 老产物没有清单，回落到 index.html */
+  }
+  if (manifestFile) {
+    // 清单也在 outDir 外：实测 `file: "../../outside.html"` 会被解析到任务目录外。
+    const safeFile = strictRelPath(manifestFile, "index.html", "manifest.file");
+    htmlPath = path.join(outDir, safeFile);
+    if (!isInsideDir(outDir, htmlPath)) throw new Error(`产物路径越界（拒绝读取）：${manifestFile}`);
   }
   if (!(await stat(htmlPath).catch(() => null))) {
     throw new Error(`找不到产物 HTML：${htmlPath}，先跑 kage build`);
   }
   const originalPath = path.join(jobDir, "shots", shotName);
+  if (!isInsideDir(path.join(jobDir, "shots"), originalPath)) {
+    throw new Error(`截图路径越界（拒绝读取）：${shotName}`);
+  }
   const renderPath = path.join(outDir, "render.png");
   const diffPath = path.join(outDir, "diff.png");
 

@@ -73,3 +73,16 @@ export function isInsideDir(dir: string, p: string): boolean {
   const abs = path.resolve(p);
   return abs === root || abs.startsWith(root + path.sep);
 }
+
+/**
+ * 「选择已有文件」用的严格相对路径：与 safeRelPath 的「丢弃 ..」不同，
+ * 这里**拒绝**绝对路径与 `..`（因为调用方是在选一个已存在的文件，静默改指向另一文件
+ * 比报错更危险）。用于 verifyJob 的 outDirName / shotName / manifest.file。
+ */
+export function strictRelPath(raw: string, fallback: string, label = "路径"): string {
+  const n = (raw ?? "").replace(/\\/g, "/");
+  if (n.startsWith("/") || /^[a-zA-Z]:/.test(n) || n.split("/").includes("..")) {
+    throw new Error(`${label} 不合法（拒绝绝对路径或 .. 越界）：${raw}`);
+  }
+  return safeRelPath(n, fallback);
+}

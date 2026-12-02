@@ -216,9 +216,26 @@ function sendJson(res: ServerResponse, code: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+/** 请求体上限：本地工具也不该被无限缓冲（恶意页面可向 127.0.0.1 POST 大对象） */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+class HttpError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let size = 0;
+  for await (const c of req) {
+    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
+    size += b.length;
+    if (size > MAX_BODY_BYTES) {
+      throw new HttpError(413, `请求体超过 ${MAX_BODY_BYTES} 字节上限`);
+    }
+    chunks.push(b);
+  }
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -424,6 +441,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 export function createWebServer() {
   return createServer((req, res) => {
     handle(req, res).catch((err) => {
+      // 客户端错误（如请求体过大）保持 4xx；只有真正的内部故障才是 500
+      if (err instanceof HttpError) {
+        sendJson(res, err.status, { error: err.message });
+        return;
+      }
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
     });
   });

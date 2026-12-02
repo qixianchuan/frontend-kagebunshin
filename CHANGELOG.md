@@ -50,6 +50,7 @@
 | 39 | `test(第36轮): 转义守卫自动发现` | 质量 | `46` | 硬编码 4 文件 → 按标记发现 6 个 + 防空转断言（补 health.ts 盲区）|
 | 40 | `feat(第37轮): serve 支持构建产物` | 功能 | `47` | `kage serve` 接受 `site/` 或 `out/`；入口读 `archive.meta` / `manifest` |
 | 41 | `feat(第38轮): 产物 head 元信息` | 保真 | `48` | `<html lang>` 照搬源站（可选字段）+ viewport 按采集宽度；e2e 零回归 |
+| 42 | `fix(第39轮): 全仓审计四项修复` | 质量 | `49` | 素材独立复制 / verify 读取边界 / health 无数据语义 / Web 请求体上限 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -171,6 +172,10 @@
 | 转义守卫覆盖 | 硬编码 4 个文件 | **按注入标记自动发现（6 个）+ 防空转断言** | 清单式守卫静默少检查；`health.ts` 曾被漏（`docs/46`）|
 | `kage serve` 产物 | 只认 `<job>/site`，要求 `archive.meta.json` | **`site/` 或 `out/` 均可**；入口读 `archive.meta.htmlRel` / `manifest.file` | build 完 serve 报「缺少 archive.meta.json」（`docs/47`）|
 | 产物 head | `<html lang="zh-CN">` 硬编码、无 viewport | **lang 照搬源站（转义后拼入）+ `<meta name="viewport" content="width=采集宽度">`** | 日文/英文字体与断行偏离、手机默认 980px 挤变形（`docs/48`）|
+| 产物素材 | 优先硬链接（改产物会污染采集快照）| **独立复制 `cp`** | 实测改 `out/assets/x.svg` 后源 `assets/x.svg` 同步变（`docs/49`）|
+| `verifyJob` 输入 | 裸 `JSON.parse + as`；manifest/outDir/shot 直接拼路径 | **`loadCapture` + `strictRelPath` + `isInsideDir`** | manifest `../../outside.html` 被解析到任务目录外（`docs/49`）|
+| `health` 汇总 | 无成功样本 → `avgFidelity=0` | **`null` + `tested`/`failed`** | 不可达 URL 被显示成「平均保真 0%」（`docs/49`）|
+| Web 请求体 | 无上限全量缓冲 | **1 MiB 上限，超限 413** | 2MB 请求体被全量读入（`docs/49`）|
 
 ---
 

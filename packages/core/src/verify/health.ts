@@ -95,11 +95,34 @@ export interface HealthRow {
   error?: string;
 }
 
-export interface HealthReport {
-  rows: HealthRow[];
-  avgFidelity: number;
+export interface HealthSummary {
+  /** 成功样本的平均保真；**没有成功样本时为 null**（不是 0 分） */
+  avgFidelity: number | null;
   belowThreshold: number;
+  tested: number;
+  failed: number;
+}
+
+export interface HealthReport extends HealthSummary {
+  rows: HealthRow[];
   warnings: string[];
+}
+
+/**
+ * 汇总体检结果（纯函数）。
+ *
+ * 关键区分：**「没有测到」≠「测出来 0 分」**。
+ * 旧实现 `ok.length ? avg : 0` 在全部站点不可达时输出「平均保真 0%」，
+ * 让人误以为所有站点都测了且都是 0；实际是 0 个成功样本。
+ */
+export function summarizeHealthRows(rows: HealthRow[], threshold: number): HealthSummary {
+  const ok = rows.filter((r) => !r.error);
+  const failed = rows.length - ok.length;
+  const avgFidelity = ok.length
+    ? Math.round((ok.reduce((a, r) => a + r.fidelity, 0) / ok.length) * 10) / 10
+    : null;
+  const belowThreshold = ok.filter((r) => r.fidelity / 100 < threshold).length;
+  return { avgFidelity, belowThreshold, tested: ok.length, failed };
 }
 
 async function statsOf(browser: Browser, url: string, waitMs = 3500): Promise<ContentStats> {
@@ -142,8 +165,13 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
 
       const srcStats = await statsOf(browser, site.url);
       const h = await serve(path.join(cap.dir, "out"), { port: 0, entry: built.fileName });
-      const tgtStats = await statsOf(browser, h.url + built.fileName);
-      await h.close();
+      let tgtStats: ContentStats;
+      try {
+        tgtStats = await statsOf(browser, h.url + built.fileName);
+      } finally {
+        // statsOf 抛错时也必须关掉临时服务器，否则监听 socket 泄漏到进程结束
+        await h.close();
+      }
 
       const f = computeFidelity(srcStats, tgtStats);
       const pct = (d: { applicable: boolean; ratio: number }): number | null =>
@@ -166,8 +194,5 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
     await browser.close().catch(() => {});
   }
 
-  const ok = rows.filter((r) => !r.error);
-  const avgFidelity = ok.length ? Math.round((ok.reduce((a, r) => a + r.fidelity, 0) / ok.length) * 10) / 10 : 0;
-  const belowThreshold = ok.filter((r) => r.fidelity / 100 < threshold).length;
-  return { rows, avgFidelity, belowThreshold, warnings };
+  return { rows, ...summarizeHealthRows(rows, threshold), warnings };
 }

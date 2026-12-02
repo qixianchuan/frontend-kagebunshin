@@ -131,3 +131,18 @@ describe("GET /files/:id/* 文件服务", () => {
     expect((await get("/files/a/nope.txt")).status).toBe(404);
   });
 });
+
+describe("POST /api/jobs · 请求体上限（审计 R39）", () => {
+  it("2MB 请求体 → 413（旧实现全量读入后才报 URL/JSON 错误）", async () => {
+    const body = JSON.stringify({ url: "https://example.com", pad: "a".repeat(2 * 1024 * 1024) });
+    const r = await post("/api/jobs", body);
+    expect(r.status).toBe(413);
+    const j = (await r.json()) as { error: string };
+    expect(j.error).toContain("上限");
+  });
+
+  it("上限内的小请求仍走正常校验（400，不是 413）", async () => {
+    const r = await post("/api/jobs", JSON.stringify({ url: "x", pad: "a".repeat(1024) }));
+    expect(r.status).toBe(400);
+  });
+});

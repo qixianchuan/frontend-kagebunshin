@@ -1215,3 +1215,21 @@ describe("transpile · head 元信息（R38）", () => {
     expect(mobile).toContain('<meta name="viewport" content="width=375">');
   });
 });
+
+describe("transpile · 产物素材独立性（审计 R39）", () => {
+  it("编辑 out/assets 不污染采集快照（旧实现硬链接会同步改源文件）", async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), "kage-independent-"));
+    try {
+      await mkdir(path.join(d, "assets"), { recursive: true });
+      await writeFile(path.join(d, "assets", "a1.png"), "ORIGINAL");
+      await writeFile(path.join(d, "assets", "a2.png"), "ICON");
+      await writeFile(path.join(d, "capture.json"), JSON.stringify(makeFixture()));
+      const r = await transpile(d, {});
+      const outAsset = path.join(path.dirname(r.htmlPath), "assets", "a1.png");
+      await writeFile(outAsset, "MUTATED");
+      expect(await readFile(path.join(d, "assets", "a1.png"), "utf8")).toBe("ORIGINAL");
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+});
