@@ -109,3 +109,28 @@ describe("judgeRow · 移动端（次要口径）", () => {
     expect(v.mobileNote).toBe("");
   });
 });
+
+describe("judgeRow · 素材我方失败（外部 404 不算）", () => {
+  it("我方失败 1/14 → WARN（少量，可能是瞬时抖动）", () => {
+    const v = run({ assetOurs: 1, assetTotal: 14 });
+    expect(v.status).toBe("WARN");
+    expect(v.note).toContain("素材我方失败 1/14");
+  });
+
+  it("我方失败占比 >20% 且 ≥3 个 → FAIL（大面积下载故障）", () => {
+    const v = run({ assetOurs: 5, assetTotal: 10 });
+    expect(v.status).toBe("FAIL");
+    expect(v.note).toContain("50%");
+  });
+
+  it("只有 2 个我方失败即使占比高 → WARN（不误判为下载层整体故障）", () => {
+    // 2/5 = 40%，但绝对数少，更可能是偶发；判 WARN 让人看一眼而不是拦住
+    const v = run({ assetOurs: 2, assetTotal: 5 });
+    expect(v.status).toBe("WARN");
+  });
+
+  it("我方 0 失败 → PASS（apple 的 9 个源站 404 不计入）", () => {
+    const v = run({ assetOurs: 0, assetTotal: 176 });
+    expect(v.status).toBe("PASS");
+  });
+});

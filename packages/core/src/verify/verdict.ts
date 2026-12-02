@@ -10,10 +10,11 @@
  * 2. 移动端偏离超容差 → WARN
  * 3. 命名不符 → FAIL（结构性问题，最能解释分数异常）
  * 4. 产物引用缺失 → FAIL（同上）
- * 5. 低于 Gate 1（75 分）→ FAIL（绝对底线）
- * 6. **桌面退化超容差 → FAIL**（相对基线，见下方说明）
- * 7. 桌面高于基线超容差 → WARN（不是坏事，但基线过期了，要更新 fixtures）
- * 8. 其余 → PASS
+ * 5. **我方素材下载失败** → 大面积 FAIL / 少量 WARN（源站 404 不算，见 util/asset-error.ts）
+ * 6. 低于 Gate 1（75 分）→ FAIL（绝对底线）
+ * 7. **桌面退化超容差 → FAIL**（相对基线，见下方说明）
+ * 8. 桌面高于基线超容差 → WARN（不是坏事，但基线过期了，要更新 fixtures）
+ * 9. 其余 → PASS
  *
  * ## 关于「退化判 FAIL、提升判 WARN」
  *
@@ -44,6 +45,13 @@ export interface VerdictInput {
   nameDetail?: string;
   /** 缺失引用的样例（最多取前 3 个拼备注） */
   missingSamples?: string[];
+  /**
+   * 「我方」素材失败数（下载超时/连接重置/未分类）。
+   * 不含源站 404/403 —— 那是源站自身的问题，计入会让门禁永远红着（见 util/asset-error.ts）。
+   */
+  assetOurs?: number;
+  /** 素材总数（算失败比例用） */
+  assetTotal?: number;
   /** 桌面像素分。null = 未产出 */
   score: number | null;
   mobileStatus: MobileStatus;
@@ -109,6 +117,33 @@ export function judgeRow(input: VerdictInput): Verdict {
     return {
       status: "FAIL",
       note: `引用缺失 ${missingCount}${samples ? `：${samples}` : ""}`,
+      mobileStatus,
+      mobileNote,
+    };
+  }
+
+  // ---- 我方素材下载失败（不是源站 404，是我们自己的下载层）----
+  //
+  // 为什么不把「所有失败」都算进来：apple 有 9 个源站 404 的 legacy 字体，
+  // 计入会让这台站点永远红着，门禁变成噪音。而实测 vuejs-inner 的字体是
+  // 「aborted due to timeout」——我方超时，重试一次就能救回来，救不回来说明下载层退化。
+  //
+  // 阈值：≥3 个且占比 >20% 判 FAIL（大范围下载故障）；1 个以上判 WARN（可能是瞬时抖动）。
+  const ours = input.assetOurs ?? 0;
+  const assetTotal = input.assetTotal ?? 0;
+  if (ours > 0 && assetTotal > 0) {
+    const ratio = ours / assetTotal;
+    if (ours >= 3 && ratio > 0.2) {
+      return {
+        status: "FAIL",
+        note: `素材我方失败 ${ours}/${assetTotal}（${Math.round(ratio * 100)}%，下载超时/网络异常）`,
+        mobileStatus,
+        mobileNote,
+      };
+    }
+    return {
+      status: "WARN",
+      note: `素材我方失败 ${ours}/${assetTotal}（下载超时/网络，重试后仍失败）`,
       mobileStatus,
       mobileNote,
     };

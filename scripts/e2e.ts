@@ -6,6 +6,7 @@ import { transpile } from "../packages/core/src/codegen/transpile";
 import { checkRefs } from "../packages/core/src/verify/refs";
 import { verifyJob } from "../packages/core/src/verify/verify";
 import { judgeRow } from "../packages/core/src/verify/verdict";
+import { summarizeAssetFails } from "../packages/core/src/util/asset-error";
 
 /**
  * 默认容差（分）。1.5 的依据：稳定站点 3 次实测波动 ≤0.1，
@@ -42,6 +43,10 @@ interface Row {
   nodes: number;
   assets: number;
   assetFail: number;
+  /** 我方素材失败（超时/网络/未分类）；源站 404 不计入 */
+  assetOurs: number;
+  /** 源站自身失败的素材数（404/403，不是我方缺陷） */
+  assetExternal: number;
   ms: number;
   fileName: string;
   nameOk: boolean;
@@ -74,6 +79,8 @@ for (const site of sites) {
     nodes: 0,
     assets: 0,
     assetFail: 0,
+    assetOurs: 0,
+    assetExternal: 0,
     ms: 0,
     fileName: "",
     nameOk: true,
@@ -98,7 +105,11 @@ for (const site of sites) {
     const out = await transpile(cap.dir);
     row.nodes = cap.result.stats.nodeCount;
     row.assets = cap.result.assets.length;
-    row.assetFail = cap.result.assets.filter((a) => a.status === "fail").length;
+    // 素材失败分类：只有「我方」失败参与判定（源站 404 不计，见 util/asset-error.ts）
+    const assetStats = summarizeAssetFails(cap.result.assets);
+    row.assetFail = assetStats.failed;
+    row.assetOurs = assetStats.ours;
+    row.assetExternal = assetStats.external;
     row.fileName = out.fileName;
     row.nameOk = !site.expect || out.fileName === site.expect;
 
@@ -148,6 +159,8 @@ for (const site of sites) {
       nameDetail: site.expect ? `期望 ${site.expect}，实际 ${row.fileName}` : undefined,
       missingCount: missing.length,
       missingSamples: missing,
+      assetOurs: row.assetOurs,
+      assetTotal: row.assets,
       score: v.score,
       mobileStatus: row.mobileStatus,
       mobileDelta: row.mobileDelta,
@@ -182,13 +195,13 @@ for (const site of sites) {
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
 const signed = (v: number | null) => (v === null ? "-" : (v > 0 ? "+" : "") + v);
 
-console.log(`\n${"=".repeat(134)}`);
+console.log(`\n${"=".repeat(138)}`);
 console.log("桌面 1440");
 console.log(
   pad("站点", 15) + pad("分数", 7) + pad("基线", 7) + pad("Δ", 7) + pad("节点", 7) +
-  pad("素材", 6) + pad("失败", 6) + pad("耗时", 9) + pad("文件", 20) + pad("状态", 7) + "备注",
+  pad("素材", 6) + pad("失败外/内", 10) + pad("耗时", 9) + pad("文件", 20) + pad("状态", 7) + "备注",
 );
-console.log("-".repeat(134));
+console.log("-".repeat(138));
 for (const r of rows) {
   console.log(
     pad(r.id, 15) +
@@ -197,7 +210,8 @@ for (const r of rows) {
       pad(signed(r.delta), 7) +
       pad(r.nodes, 7) +
       pad(r.assets, 6) +
-      pad(r.assetFail, 6) +
+      // 「外/内」：外=源站 404（不算我们的缺陷）；内=我方下载失败（参与判定）
+      pad(`${r.assetExternal}/${r.assetOurs}`, 10) +
       pad(`${r.ms}ms`, 9) +
       pad(r.fileName || "-", 20) +
       pad(r.status, 7) +

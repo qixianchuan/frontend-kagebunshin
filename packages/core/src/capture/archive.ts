@@ -3,6 +3,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { checkCaptureUrl } from "../util/url";
 import { checkAssetUrl } from "../util/urlguard";
+import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, urlToSitePath } from "./rewrite";
@@ -245,15 +246,13 @@ function cssResourceRefs(cssText: string, cssBaseUrl: string): string[] {
   return urls;
 }
 
-/** 单个资源下载（带 SSRF 防护、超时、失败降级） */
-async function fetchOne(
+/** 单次下载尝试（带 SSRF 防护、超时） */
+async function fetchAttempt(
   url: string,
   referer: string,
   ua: string,
-  timeoutMs = 15000,
+  timeoutMs: number,
 ): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string }> {
-  const guard = checkAssetUrl(url);
-  if (!guard.ok) return { ok: false, error: guard.reason ?? "目标地址被拒绝" };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -270,6 +269,36 @@ async function fetchOne(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 单个资源下载（带 SSRF 防护、超时、**瞬时失败重试一次**、失败降级）。
+ *
+ * 为什么要有重试：原先一次 15s 超时就永久记 fail —— 实测 vuejs-inner 的
+ * `inter-italic-latin.woff2` 因一次超时被记成失败，字体回退导致细微像素差异，
+ * 而 e2e 表里只显示「失败 1」，看不出是我们自己的问题。
+ *
+ * 只对**瞬时**失败重试（超时/连接重置/5xx）。源站 404/403 重试是浪费请求，
+ * SSRF 拦截更是必须立刻放弃 —— 分类见 `util/asset-error.ts`。
+ */
+async function fetchOne(
+  url: string,
+  referer: string,
+  ua: string,
+  timeoutMs = 15000,
+): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number }> {
+  const guard = checkAssetUrl(url);
+  if (!guard.ok) return { ok: false, error: guard.reason ?? "目标地址被拒绝", attempts: 0 };
+  const maxAttempts = 2;
+  let last: { ok: boolean; error?: string } = { ok: false, error: "未执行" };
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const r = await fetchAttempt(url, referer, ua, timeoutMs);
+    if (r.ok) return { ...r, attempts: attempt };
+    last = r;
+    if (!isRetryableAssetError(r.error)) return { ...r, attempts: attempt };
+    if (attempt < maxAttempts) await new Promise((res) => setTimeout(res, 300 * attempt));
+  }
+  return { ok: false, error: last.error, attempts: maxAttempts };
 }
 
 export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
