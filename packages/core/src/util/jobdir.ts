@@ -33,9 +33,15 @@ export async function resolveJobDir(
 
   const asPath = input.replace(/\\/g, "/");
   const s = await stat(asPath).catch(() => null);
-  if (!s?.isDirectory()) return path.join(outRoot, asPath);
-  if (!(await hasSnapshot(asPath))) {
-    throw new Error(`${asPath} 缺少 ${required}（该任务采集失败或未完成，无法直译）`);
+  // 不是目录：当作 job 名（如 `build 20261201-xxx`），拼到 outRoot 下。
+  // **必须校验拼接后是否真的是目录** —— 原实现直接 `return path.join(outRoot, asPath)`，
+  // 不存在的 job 被原样返回，下游 readFile 才抛一个和真实原因无关的 ENOENT（实测坑）。
+  const dir = s?.isDirectory() ? asPath : path.join(outRoot, asPath);
+  if (!(await stat(dir).catch(() => null))?.isDirectory()) {
+    throw new Error(`任务目录不存在：${dir}（检查 job 名是否正确，或先跑 capture / archive）`);
   }
-  return asPath;
+  if (!(await hasSnapshot(dir))) {
+    throw new Error(`${dir} 缺少 ${required}（该任务采集失败或未完成，无法继续）`);
+  }
+  return dir;
 }

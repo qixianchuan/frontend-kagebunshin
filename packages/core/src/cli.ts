@@ -343,7 +343,19 @@ async function main(): Promise<void> {
       const jobDir = await resolveJobDir(jobArg, flags.out ?? "jobs", "archive.meta.json");
       siteDir = path.join(jobDir, "site");
     }
-    const port = flags.port ? Number(flags.port) : 8080;
+    // 站点根必须存在 —— 否则服务会白起、用户打开是 404（实测坑：不存在的 job 也照启动）
+    const { existsSync } = await import("node:fs");
+    if (!existsSync(siteDir)) {
+      throw new Error(
+        `站点根不存在：${siteDir}\n` +
+          `  · 若是归档产物，先跑：kage archive <url>（产物在 <job>/site/）\n` +
+          `  · 检查 job 名/路径是否正确，或该 job 未成功采集`,
+      );
+    }
+    const port = flags.port === undefined ? 8080 : Number(flags.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`--port 必须是 0~65535 的整数，收到：${flags.port}`);
+    }
     const entry = flags.entry ?? "index.html";
     const h = await serve(siteDir, { port, entry });
     console.log(`\n✔ 已在本地托管归档产物`);
@@ -370,9 +382,21 @@ async function main(): Promise<void> {
       throw new Error("用法：kage diff <基准job(archive产物)> <重建job> [--base-html guide/xx.html] [--rebuilt-entry xx.html]");
     }
     const baseDir = path.join(await resolveJobDir(baseJob, flags.out ?? "jobs", "archive.meta.json"), "site");
-    const baseMeta = JSON.parse(
-      await (await import("node:fs/promises")).readFile(path.join(path.dirname(baseDir), "archive.meta.json"), "utf8"),
-    ) as { htmlRel?: string };
+    const { existsSync } = await import("node:fs");
+    const { readFile: rf } = await import("node:fs/promises");
+    const baseMetaPath = path.join(path.dirname(baseDir), "archive.meta.json");
+    if (!existsSync(baseMetaPath)) {
+      throw new Error(
+        `基准 job 不存在或不是归档产物：${baseMetaPath}\n` +
+          `  · 先跑：kage archive <url>（生成 <job>/site/ + archive.meta.json）`,
+      );
+    }
+    let baseMeta: { htmlRel?: string };
+    try {
+      baseMeta = JSON.parse(await rf(baseMetaPath, "utf8")) as { htmlRel?: string };
+    } catch (e) {
+      throw new Error(`基准 archive.meta.json 解析失败（文件损坏？）：${baseMetaPath} —— ${e instanceof Error ? e.message : ""}`);
+    }
     const rebuiltDir = path.join(await resolveJobDir(rebuiltJob, flags.out ?? "jobs", "capture.json"), flags["rebuilt-sub"] ?? "out");
     const baseHtmlRel = flags["base-html"] ?? baseMeta.htmlRel ?? "index.html";
     const rebuiltEntry = flags["rebuilt-entry"] ?? "index.html";
@@ -402,7 +426,14 @@ async function main(): Promise<void> {
     if (flags.url) {
       sites = [{ id: flags.url.replace(/https?:\/\//, "").slice(0, 20), url: flags.url }];
     } else {
-      const cfg = JSON.parse(await readFile(cfgPath, "utf8")) as { sites: Array<{ id: string; url: string }> };
+      const { existsSync } = await import("node:fs");
+      if (!existsSync(cfgPath)) throw new Error(`站点配置文件不存在：${cfgPath}（可用 --sites <file> 指定，或 --url <url> 测单站）`);
+      let cfg: { sites: Array<{ id: string; url: string }> };
+      try {
+        cfg = JSON.parse(await readFile(cfgPath, "utf8")) as { sites: Array<{ id: string; url: string }> };
+      } catch (e) {
+        throw new Error(`站点配置 ${cfgPath} 解析失败（不是合法 JSON？）：${e instanceof Error ? e.message : ""}`);
+      }
       sites = cfg.sites;
     }
     const rep = await health({ sites, channel: flags.channel, onProgress: (m) => console.log(`  · ${m}`) });

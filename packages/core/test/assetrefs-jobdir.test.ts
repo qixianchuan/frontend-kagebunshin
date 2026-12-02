@@ -87,4 +87,18 @@ describe("resolveJobDir", () => {
       /先跑一次 capture/,
     );
   });
+
+  it("【R29】指定不存在的 job 名报「任务目录不存在」，而不是下游 ENOENT", async () => {
+    // 关键回归：原实现对「不是目录的输入」直接 return path.join(outRoot, input)，不校验存在性，
+    // 于是 build/tokens/serve/diff 全在被原样返回的死路径上抛 ENOENT。
+    await expect(resolveJobDir("does-not-exist", root, "capture.json")).rejects.toThrow(
+      /任务目录不存在/,
+    );
+  });
+
+  it("【R29】指定不存在的绝对路径同样报「任务目录不存在」", async () => {
+    await expect(
+      resolveJobDir(path.join(root, "ghost-job"), root, "capture.json"),
+    ).rejects.toThrow(/任务目录不存在/);
+  });
 });

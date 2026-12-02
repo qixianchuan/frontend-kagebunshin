@@ -1,6 +1,6 @@
 # 文档索引
 
-> **39 篇文档（01~39）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **40 篇文档（01~40）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -105,17 +105,33 @@
 | [37](37-第26轮文档提升.md) | 第26轮文档提升：修 docs/README 16513 行污染 + 4 处过时 + 校验器加 2 项 |
 | [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [37](37-第26轮文档提升.md) | 第26轮文档提升：修 docs/README 16513 行污染 + 4 处过时 + 校验器加 2 项 |
 | [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [38](38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）；新浪缺口归因为懒加载 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 | [39](39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 把 noUnusedLocals/Parameters 固化进 tsconfig（死代码进不来）|
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
+| [40](40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性 —— `resolveJobDir` 一个 bug 修复让 build/tokens/serve/diff 全受益 |
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 
