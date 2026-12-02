@@ -235,3 +235,46 @@ describe("EXTRACT_SCRIPT · flow 流式容器识别（R19 / docs/23 §3.5 T1）"
     expect(p.text).toBe("只有一段纯文字");
   });
 });
+
+describe("EXTRACT_SCRIPT · 代码块进 flow（R21 / 补 470 字缺失）", () => {
+  it("pre>code>span 结构被识别为 flow，且文字不丢", async () => {
+    // 模拟 vuejs 代码块：pre(overflow:auto) > code(white-space:pre) > span 高亮 token
+    const html = `<body>
+      <pre style="overflow:auto;width:600px"><code style="white-space:pre;display:block"><span>npm create vue@latest</span>
+<span>cd my-vue-app</span></code></pre>
+    </body>`;
+    const nodes = await extract(html);
+    const code = nodes.find((n) => n.tag === "code");
+    expect(code).toBeDefined();
+    expect(code!.flow).toBeDefined();
+    const flow = code!.flow as { runs: Array<{ k: string; s?: string; t?: string }> };
+    // 至少有两个 run（否则 slots.length>1 不成立）
+    expect(flow.runs.length).toBeGreaterThan(1);
+    // 关键：文字必须能拿到（要么在 k:'t' 的 s，要么在 k:'n' 的 t）
+    const allText = flow.runs.map((r) => r.s ?? r.t ?? "").join("");
+    expect(allText).toContain("npm create vue@latest");
+    expect(allText).toContain("cd my-vue-app");
+  });
+
+  it("k:'n' 子元素带完整文字（含嵌套 span），避免内联渲染丢字", async () => {
+    const html = `<body><p style="width:400px">前缀<span>外层<span>内层文字</span></span>后缀</p></body>`;
+    const nodes = await extract(html);
+    const p = nodes.find((n) => n.tag === "p");
+    const flow = p!.flow as { runs: Array<{ k: string; id?: string; t?: string }> };
+    const nRun = flow.runs.find((r) => r.k === "n");
+    expect(nRun).toBeDefined();
+    // t 必须包含嵌套的文字（因为内联渲染不递归）
+    expect(nRun!.t).toContain("内层文字");
+  });
+
+  it("多段容器即使无行盒也建 flow（lines 不是前提）", async () => {
+    // 代码块的文本段常是空白/换行，Range 无行盒。早期版本要求 anyLines 才建 flow，
+    // 导致代码块全丢 —— 这条钉住「lines 不是前提，有 2 段以上就建」。
+    // 用 code>span+文本 结构（至少 2 个 slot，且文本段是空白）
+    const html = `<body><pre style="width:400px;overflow:auto"><code style="white-space:pre">  <span>token</span>  <span>token2</span></code></pre></body>`;
+    const nodes = await extract(html);
+    const code = nodes.find((n) => n.tag === "code");
+    expect(code).toBeDefined();
+    expect(code!.flow).toBeDefined(); // 必须有 flow
+  });
+});

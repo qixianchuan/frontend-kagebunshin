@@ -170,29 +170,62 @@ export const EXTRACT_SCRIPT = `(() => {
    */
   const isFlowContainer = (el, cs, w, directText) => {
     if (w <= 0) return false;
-    if (!directText) return false;
+    if (!directText && !el.textContent) return false;
     var d = cs.display;
-    if (d !== 'block' && d !== 'list-item') return false;
-    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') return false;
+
+    // 代码（inline code / 无 CSS 的 pre>code）：display 可能是 inline/inline-block。
+    // 它们同样是「行内多段文字」，值得走 flow（否则行内代码文字会丢）。
+    // 注意：普通段落仍只认 block/list-item —— inline 的 <a>/<span> 不该被当容器。
+    var wsEarly = cs.whiteSpace || '';
+    var isPreWs = wsEarly.indexOf('pre') === 0 || wsEarly === 'break-spaces';
+    if (isPreWs) {
+      if (d !== 'block' && d !== 'list-item' && d !== 'inline' && d !== 'inline-block') return false;
+    } else {
+      if (d !== 'block' && d !== 'list-item') return false;
+    }
+    // ⚠️ inline 的 pre-white-space 元素里，只认 <code>，不认任意 <span>。
+    // 实测踩过：放宽到 inline 后，VuePress 里 70 个 white-space:pre 的 span（高亮 token）
+    // 全被当流式容器，容器数从 37 暴涨到 110，全是碎片。span 的高亮 token 由父 code
+    // 的 flow 内联输出即可，不该自己再当容器。
+    if ((d === 'inline' || d === 'inline-block') && el.tagName.toLowerCase() !== 'code') {
+      return false;
+    }
     if (cs.transform && cs.transform !== 'none') return false;
     if (cs.float && cs.float !== 'none') return false;
     if (cs.columnCount && cs.columnCount !== 'auto') return false;
-    // 子孙必须是 inline 或文本，不能有 absolute/fixed/float/transform
+
+    // 代码块模式（pre 系 white-space）：<pre>/<code> 的 white-space 是 pre，
+    // 且 overflow 通常是 auto（代码块本身可横向滚动）。
+    //
+    // 为什么单独开一条通道：原判据要求 overflow:visible + 子孙全 inline，
+    // 把代码块全排除了 —— 实测 vuejs 内页因此丢了 **470 字**（终端输出/命令片段），
+    // 是全页文字缺失的最大单一来源。
+    //
+    // 代码块的安全性论证：它的内部就是 pre>code>span(高亮 token)，全是文本流，
+    // 不存在「绝对定位跑出流」的风险；overflow:auto 也不会裁掉内容（内容在 DOM 里，
+    // 只是需要滚动）。所以对 pre 系容器：允许 overflow 非 visible、允许 block 子孙，
+    // 但仍禁止 absolute/fixed/transform/float（那些才是真的会跑出流）。
+    var isPre = cs.whiteSpace.indexOf('pre') === 0 || cs.whiteSpace === 'break-spaces';
+
+    if (!isPre) {
+      // 普通段落：保持原判据（overflow 必须 visible）
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') return false;
+    }
+
     var kids = el.querySelectorAll('*');
     for (var i = 0; i < kids.length; i++) {
       var k = kids[i];
       var kcs = getComputedStyle(k);
-      if (kcs.display === 'none') continue; // 不可见的后代不影响排版
+      if (kcs.display === 'none') continue;
       if (kcs.position === 'absolute' || kcs.position === 'fixed') return false;
       if (kcs.float && kcs.float !== 'none') return false;
       if (kcs.transform && kcs.transform !== 'none') return false;
       if (kcs.columns && kcs.columnCount && kcs.columnCount !== 'auto') return false;
-      // inline 系列之外的一律排除（block 子元素会打断流）
-      var kd = kcs.display;
-      if (kd.indexOf('inline') !== 0) {
-        // 例外：none 已在上方 continue；其余 block/flex/grid/table 都算打断流
-        return false;
+      if (!isPre) {
+        // 普通段落：子孙必须是 inline（block 会打断流）
+        if (kcs.display.indexOf('inline') !== 0) return false;
       }
+      // pre 模式：允许 block 子孙（pre>code 是 block），其余限制已在上面挡住
     }
     return true;
   };
@@ -431,7 +464,6 @@ export const EXTRACT_SCRIPT = `(() => {
     var fp = flowPending[fi];
     var runs = [];
     var runLines = [];
-    var ok = true;
     for (var si = 0; si < fp.slots.length; si++) {
       var slot = fp.slots[si];
       if (slot.k === 't') {
@@ -439,15 +471,29 @@ export const EXTRACT_SCRIPT = `(() => {
         runLines.push(slot.lines || []);
       } else {
         var cid = elementIndexMap.get(slot.el);
-        if (cid === undefined) { ok = false; break; } // 子元素被剪（display:none 等），放弃该容器
-        runs.push({ k: 'n', id: 'n' + cid });
+        if (cid !== undefined) {
+          // 带上该子元素的完整文字（含嵌套 span 的文字）：渲染端内联输出时要用。
+          // 否则 <code><span><span>tok</span></span></code> 这种，内联到最外层 span 时
+          // 只有直接 text（空），嵌套层的文字就丢了 —— 代码块高亮正是这种结构。
+          var subText = (slot.el.textContent || '').slice(0, 800);
+          runs.push({ k: 'n', id: 'n' + cid, t: subText });
+        } else {
+          // 子元素没被 walk 到（如 display:contents 的包裹层、或被剪的空壳）：
+          // **不丢整个容器**，把它降级成一个文本段（用它的 textContent），
+          // 否则整块代码文字会跟着一起消失（实测 vuejs 代码块 470 字全丢就是这个原因）。
+          var txt = (slot.el.textContent || '').slice(0, 600);
+          if (txt.replace(/\s+/g, '') !== '') {
+            runs.push({ k: 't', s: txt });
+            runLines.push([]);
+          }
+        }
       }
     }
-    // 只保留「至少有一个文本段拿到了行盒」的容器——完全没行盒的容器，
-    // 说明 Range 在这个容器上失效，采了也校验不了，不如不采（不制造虚假覆盖率）
-    var anyLines = false;
-    for (var li = 0; li < runLines.length; li++) { if (runLines[li].length > 0) { anyLines = true; break; } }
-    if (ok && runs.length > 1 && anyLines) {
+    // lines 只是「对账参考数据」，**不是渲染的前提**。
+    // 早期版本要求 anyLines 才建 flow，导致代码块（文本段是空白/换行，Range 无行盒）
+    // 全被丢掉 —— 但它们的文字恰恰最需要保留。改成：只要有 2 段以上就建 flow，
+    // lines 为空照建（校验端遇到空 lines 自然跳过行数对账即可）。
+    if (runs.length > 1) {
       fp.node.flow = { runs: runs, lines: runLines };
     }
   }

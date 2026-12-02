@@ -45,7 +45,9 @@ export type RiskKind = z.infer<typeof RiskKindSchema>;
  */
 export const FlowRunSchema = z.union([
   z.object({ k: z.literal("t"), s: z.string().max(600) }),
-  z.object({ k: z.literal("n"), id: z.string() }),
+  // k:'n' 行内子元素引用。t 是它的完整文字（含嵌套 span 的文字），
+  // 供渲染端内联输出时使用 —— 因为内联渲染不递归，光有 id 拿不到嵌套层的文字。
+  z.object({ k: z.literal("n"), id: z.string(), t: z.string().max(800).optional() }),
 ]);
 export type FlowRun = z.infer<typeof FlowRunSchema>;
 

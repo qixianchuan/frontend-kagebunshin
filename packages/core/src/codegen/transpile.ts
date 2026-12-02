@@ -809,9 +809,20 @@ export async function transpile(
     } else {
       baseStyle.push("position:absolute", `left:${Math.round((x - origin[0]) * 10) / 10}px`, `top:${Math.round((y - origin[1]) * 10) / 10}px`, `width:${w}px`);
     }
-    // 换行交给浏览器：white-space 用 normal（除非原站明确 nowrap）
+    // white-space 决定「换行怎么算」，是 flow 最关键的排版参数：
+    // - 普通段落：用 normal（交给浏览器按容器宽度断行）
+    // - 代码块：**必须保留 pre / pre-wrap**，否则换行被吞、代码挤成一行（实测会全乱）
+    // - 原站明确 nowrap 就照发
+    //
+    // 实测教训：v3 之前无条件把非 normal 的 white-space 都覆盖成 normal，
+    // 只处理了「!= normal 就不发」的情况——代码块因此丢了换行，视觉完全错。
     const ws = node.style["white-space"];
-    if (!ws || ws === "normal") baseStyle.push("white-space:normal");
+    if (!ws) {
+      baseStyle.push("white-space:normal");
+    } else {
+      // 原值照发（pre / pre-wrap / pre-line / nowrap 都要保留）
+      baseStyle.push(`white-space:${ws}`);
+    }
     baseStyle.push(...filtered);
     rules.push(`${comment}.${cls}{${baseStyle.join(";")}}`);
 
@@ -830,7 +841,11 @@ export async function transpile(
         const childTag = renderTagOf(child);
         const childExtra = renderExtraAttrs(child);
         const childMeta = (child.cls ? ` data-cls="${esc(child.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(child.tag)}"`;
-        innerParts.push(`<${childTag} class="${childCls}"${childMeta}${childExtra}>${esc(child.text ?? "")}</${childTag}>`);
+        // 优先用 run.t（采集端带的完整文字，含嵌套 span 的文字）；没有才用 child.text。
+        // 代码块高亮是 <code><span><span>tok</span></span></code>，内联渲染不递归，
+        // 只用 child.text 会拿到空串、整块代码文字消失（实测踩过）。
+        const inlineText = run.t !== undefined ? run.t : (child.text ?? "");
+        innerParts.push(`<${childTag} class="${childCls}"${childMeta}${childExtra}>${esc(inlineText)}</${childTag}>`);
       }
     }
     const meta = (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"` + ` data-flow="${esc(node.id)}"`;
