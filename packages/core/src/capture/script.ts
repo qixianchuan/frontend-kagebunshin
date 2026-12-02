@@ -168,8 +168,15 @@ export const EXTRACT_SCRIPT = `(() => {
    * 这里是注入脚本的字符串版（不能 import），那边是 TS 版。用同一组表驱动用例钉住，
    * 防两份漂移（docs/23 §3.5 T2）。
    */
-  const isFlowContainer = (el, cs, w, directText) => {
+  const isFlowContainer = (el, cs, w, h, directText) => {
     if (w <= 0) return false;
+    // 高度必须 > 0（允许 1px 容差）。
+    //
+    // 为什么必须加：flow 渲染只发 width、不发 height（让内容自然撑开，否则换行被裁）。
+    // 但「高度为 0 的折叠菜单」（靠 :hover 展开、初始 h=0）一旦成为 flow 容器，
+    // 内容会把 0 高度撑开 → 隐藏的二级菜单全展开 → 布局崩、像素降。
+    // 实测 people.com.cn 因此降 0.3 分：11 个 h=0 的导航子菜单被当 flow 容器。
+    if (h <= 1) return false;
     if (!directText && !el.textContent) return false;
     var d = cs.display;
 
@@ -221,6 +228,9 @@ export const EXTRACT_SCRIPT = `(() => {
       if (kcs.float && kcs.float !== 'none') return false;
       if (kcs.transform && kcs.transform !== 'none') return false;
       if (kcs.columns && kcs.columnCount && kcs.columnCount !== 'auto') return false;
+      // 渐变文字（background-clip:text + 渐变背景）是视觉特效，flow 内联渲染会丢渐变/错位。
+      // 这类容器宁可走原绝对定位（保留特效），不冒 flow 的风险。
+      if ((kcs.webkitBackgroundClip === 'text' || kcs.backgroundClip === 'text') && kcs.backgroundImage && kcs.backgroundImage !== 'none') return false;
       if (!isPre) {
         // 普通段落：子孙必须是 inline（block 会打断流）
         if (kcs.display.indexOf('inline') !== 0) return false;
@@ -437,7 +447,7 @@ export const EXTRACT_SCRIPT = `(() => {
     elementIndexMap.set(el, myIdx);
 
     // 流式容器：构建 runs 占位（行内子元素的 idx 要等它们被 walk 才有，故先占位）
-    if (!visuallyHidden && isFlowContainer(el, cs, w, directText)) {
+    if (!visuallyHidden && isFlowContainer(el, cs, w, h, directText)) {
       // 每项自带 lines，避免「k:n 不占 lines 位」导致的索引错位（实测踩过）
       var slots = [];      // {k:'t', s, lines} 或 {k:'n', el}
       for (var ci2 = 0; ci2 < el.childNodes.length; ci2++) {
@@ -454,7 +464,34 @@ export const EXTRACT_SCRIPT = `(() => {
           slots.push({ k: 'n', el: cn2 });
         }
       }
-      if (slots.length > 1) { // 单段纯文本不算混排，走原 text 路径即可
+      // 必须**真的含行内元素引用**（k:'n'）才算混排。
+      //
+      // 为什么：flow 的全部价值是「文字与行内元素（a/code/span）交错时，用绝对定位矩形
+      // 拼不回来」。如果容器里只有纯文本段（哪怕是多段），原 text 路径就能完整还原，
+      // 走 flow 只会引入风险（宽度/行高微差）。
+      // 实测 people.com.cn 的导航 span（党政/要闻/互动，h=55 w=67，纯 2 字）被当 flow
+      // 容器后像素降 0.3 分 —— 它们本来就没丢字，不该进 flow。
+      var hasInlineRef = false;
+      var textLen = 0;
+      for (var si0 = 0; si0 < slots.length; si0++) {
+        if (slots[si0].k === 'n') hasInlineRef = true;
+        else if (slots[si0].s) textLen += slots[si0].s.replace(/\s+/g, '').length;
+      }
+      // 三条同时满足才进 flow：
+      // 1) 多段（slots>1）
+      // 2) 含行内元素引用（纯文本多段原 text 路径就能还原）
+      // 3) **文字够多**（≥8 字）。短容器（如导航「党政」「要闻」+下拉箭头，2 字）flow 无收益，
+      //    原绝对定位已能精确还原，走 flow 只引入宽度/行高微差风险（实测 people 降 0.3 分）。
+      //    8 字是经验值：正文段落普遍远超，导航项普遍在 2~6 字。
+      // 4) 必须含**纯文本段**（k:'t' 非空）。全是行内元素引用（如按钮组
+      //    <p class=actions>[快速上手][安装][Vue2安全更新]</p>）的容器不走 flow：
+      //    它的语义是「横向排一组按钮」，靠 flex/间距；flow 会把它变成行内串联，
+      //    按钮间距与箭头图标全丢（实测 vuejs 首页 actions 因此降 0.5 分）。
+      var hasPureText = false;
+      for (var si1 = 0; si1 < slots.length; si1++) {
+        if (slots[si1].k === 't' && slots[si1].s && slots[si1].s.replace(/\s+/g, '') !== '') { hasPureText = true; break; }
+      }
+      if (slots.length > 1 && hasInlineRef && textLen >= 8 && hasPureText) {
         flowPending.push({ node: node, slots: slots });
       }
     }

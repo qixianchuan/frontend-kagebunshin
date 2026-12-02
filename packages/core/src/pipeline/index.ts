@@ -38,7 +38,13 @@ export interface BuildRequest {
   layout?: "flex" | "absolute";
   /** 是否令牌化，默认 false */
   tokens?: boolean;
-  /** 是否启用 flow 流式渲染（混排文字方案 D），默认 false */
+  /**
+   * 是否启用 flow 流式渲染（混排文字方案 D），**默认 true**（R23 起）。
+   *
+   * 翻默认的依据（全 6 站 flow 开 vs 关实测）：零降分、vuejs 内页 +1.0 分且文字 +61.9%、
+   * 其余站点持平但有文字增益。判据已收敛到「只处理真正会丢字的多段长文本容器」，
+   * 排除了按钮组/导航短文本/渐变特效文字等风险场景。
+   */
   flow?: boolean;
   /** 读哪个快照，默认 capture.json */
   snapshot?: string;
@@ -73,7 +79,7 @@ export function toTranspileOptions(req: BuildRequest): TranspileOptions {
     ...(req.outSuffix === undefined ? {} : { outSuffix: req.outSuffix }),
     layout: req.layout ?? "flex",
     tokens: req.tokens ?? false,
-    flow: req.flow ?? false,
+    flow: req.flow ?? true,
   };
 }
 

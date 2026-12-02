@@ -205,7 +205,7 @@ describe("EXTRACT_SCRIPT · flow 流式容器识别（R19 / docs/23 §3.5 T1）"
 
   it("行内子元素被引用为 k:'n' 且 id 指向真实节点", async () => {
     const nodes = await extract(
-      `<body><p style="width:400px">文字<a href="/x">链接</a></p></body>`,
+      `<body><p style="width:400px">这是一段足够长的说明文字<a href="/x">链接</a>后面还有更多内容</p></body>`,
     );
     const p = findFlow(nodes, "p")!;
     const flow = p.flow as { runs: Array<{ k: string; id?: string }> };
@@ -240,8 +240,8 @@ describe("EXTRACT_SCRIPT · 代码块进 flow（R21 / 补 470 字缺失）", () 
   it("pre>code>span 结构被识别为 flow，且文字不丢", async () => {
     // 模拟 vuejs 代码块：pre(overflow:auto) > code(white-space:pre) > span 高亮 token
     const html = `<body>
-      <pre style="overflow:auto;width:600px"><code style="white-space:pre;display:block"><span>npm create vue@latest</span>
-<span>cd my-vue-app</span></code></pre>
+      <pre style="overflow:auto;width:600px"><code style="white-space:pre;display:block">运行下面命令创建项目：<span>npm create vue@latest</span>
+然后进入目录：<span>cd my-vue-app</span></code></pre>
     </body>`;
     const nodes = await extract(html);
     const code = nodes.find((n) => n.tag === "code");
@@ -257,7 +257,7 @@ describe("EXTRACT_SCRIPT · 代码块进 flow（R21 / 补 470 字缺失）", () 
   });
 
   it("k:'n' 子元素带完整文字（含嵌套 span），避免内联渲染丢字", async () => {
-    const html = `<body><p style="width:400px">前缀<span>外层<span>内层文字</span></span>后缀</p></body>`;
+    const html = `<body><p style="width:400px">这是一段比较长的前缀文字<span>外层<span>内层文字</span></span>后面还有后缀文字</p></body>`;
     const nodes = await extract(html);
     const p = nodes.find((n) => n.tag === "p");
     const flow = p!.flow as { runs: Array<{ k: string; id?: string; t?: string }> };
@@ -271,7 +271,7 @@ describe("EXTRACT_SCRIPT · 代码块进 flow（R21 / 补 470 字缺失）", () 
     // 代码块的文本段常是空白/换行，Range 无行盒。早期版本要求 anyLines 才建 flow，
     // 导致代码块全丢 —— 这条钉住「lines 不是前提，有 2 段以上就建」。
     // 用 code>span+文本 结构（至少 2 个 slot，且文本段是空白）
-    const html = `<body><pre style="width:400px;overflow:auto"><code style="white-space:pre">  <span>token</span>  <span>token2</span></code></pre></body>`;
+    const html = `<body><pre style="width:400px;overflow:auto"><code style="white-space:pre">这是一段代码文字 <span>token</span> 中间还有更多文字 <span>token2</span> 结尾文字</code></pre></body>`;
     const nodes = await extract(html);
     const code = nodes.find((n) => n.tag === "code");
     expect(code).toBeDefined();
@@ -299,5 +299,24 @@ describe("EXTRACT_SCRIPT · visibility:hidden 节点标记（R22）", () => {
     );
     const texts = nodes.map((n) => n.text).filter(Boolean);
     expect(texts.join("")).not.toContain("完全不显示");
+  });
+});
+
+describe("EXTRACT_SCRIPT · flow 容器高度门槛（R23）", () => {
+  it("高度为 0 的隐藏折叠菜单不当 flow 容器（否则会被内容撑开、布局崩）", async () => {
+    // 模拟 people.com.cn：hover 展开的二级菜单，初始 height:0
+    const nodes = await extract(
+      `<body><div style="width:200px;height:0;overflow:hidden">二级菜单<a href="/a">项1</a>项2</div></body>`,
+    );
+    const div = nodes.find((n) => n.tag === "div" && n.flow);
+    expect(div).toBeUndefined(); // 高度 0 → 不建 flow
+  });
+
+  it("正常高度的混排容器仍建 flow", async () => {
+    const nodes = await extract(
+      `<body><p style="width:400px">这是一段足够长的正文文字<a href="/a">中间链接</a>后面还有更多的文字内容</p></body>`,
+    );
+    const p = nodes.find((n) => n.tag === "p");
+    expect(p!.flow).toBeDefined();
   });
 });

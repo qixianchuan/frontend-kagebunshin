@@ -55,9 +55,9 @@ function parseTokens(value: string | undefined): boolean {
   throw new Error(`--tokens 只接受 true 或 false，收到：${value}`);
 }
 
-/** `--flow` 同样是布尔开关，语义与 --tokens 一致（默认关，先 A/B 验证再翻默认） */
+/** `--flow` 布尔开关：**默认开启**（R23 起）。`--flow false` 可关闭（做 A/B 对照/排查用）。 */
 function parseFlow(value: string | undefined): boolean {
-  if (value === undefined) return false;
+  if (value === undefined) return true;
   if (value === "true" || value === "") return true;
   if (value === "false") return false;
   throw new Error(`--flow 只接受 true 或 false，收到：${value}`);
@@ -236,8 +236,8 @@ kage — 前端影分身之术 CLI
   --name <file>      输出文件名，如 aboutus.html（默认按路由：/ → index.html，/about → about.html）
   --layout <mode>    布局：flex（默认，把等距对齐的兄弟还原成 flex + gap，推断不通自动回落）
                           | absolute（D3 旧行为，全平铺绝对定位；用于 A/B 对照与回退）
-  --flow             混排文字流式渲染（默认关）。开启后 <p>文字<code>代码</code></p> 这类
-                     混排段落不再丢字（vuejs 内页文字保留率 60%→89%）
+  --flow             混排文字流式渲染（**默认开**，R23 起）。<p>文字<code>代码</code></p>
+                     这类混排段落不再丢字；--flow false 可关闭（A/B 对照用）
   --tokens           设计令牌化：padding-top:16px → var(--space-4)（默认关）
   --no-verify        仅采集+直译，不做比对
 

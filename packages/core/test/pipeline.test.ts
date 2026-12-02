@@ -100,3 +100,14 @@ describe("BuildRequest 类型契约", () => {
     expect(toTranspileOptions(b).layout).toBe("absolute");
   });
 });
+
+describe("toTranspileOptions · flow 默认值（R23）", () => {
+  it("不传 flow 时默认为 true（R23 起默认开启）", () => {
+    const opts = toTranspileOptions({ jobDir: "jobs/x" });
+    expect(opts.flow).toBe(true);
+  });
+  it("显式传 flow:false 仍能关闭（A/B 对照用）", () => {
+    const opts = toTranspileOptions({ jobDir: "jobs/x", flow: false });
+    expect(opts.flow).toBe(false);
+  });
+});
