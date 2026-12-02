@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { collectNodeAssetRefs } from "../src/capture/assetrefs";
 import type { KageNode } from "../src/ir/schema";
-import { resolveJobDir } from "../src/util/jobdir";
+import { resolveJobDir, resolveServeDir } from "../src/util/jobdir";
 
 function node(patch: Partial<KageNode> & Pick<KageNode, "id">): KageNode {
   return {
@@ -100,5 +100,40 @@ describe("resolveJobDir", () => {
     await expect(
       resolveJobDir(path.join(root, "ghost-job"), root, "capture.json"),
     ).rejects.toThrow(/任务目录不存在/);
+  });
+});
+
+describe("resolveServeDir · serve 专用解析（R37）", () => {
+  it("latest 选择最新的「有 site/ 或 out/」的任务，跳过空壳", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "serve-dir-"));
+    try {
+      await mkdir(path.join(root, "20260101-a", "out"), { recursive: true });
+      await writeFile(path.join(root, "20260101-a", "out", "index.html"), "a");
+      // 更新的空壳（只有 shots/），不应被选中
+      await mkdir(path.join(root, "20260102-b", "shots"), { recursive: true });
+      const dir = await resolveServeDir("latest", root);
+      expect(dir.endsWith("20260101-a")).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("显式任务没有 site/ 也没有 out/ → 报可行动错误", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "serve-dir2-"));
+    try {
+      await mkdir(path.join(root, "job-x", "shots"), { recursive: true });
+      await expect(resolveServeDir("job-x", root)).rejects.toThrow(/没有可托管的产物/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("不存在的任务 → 报「任务目录不存在」", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "serve-dir3-"));
+    try {
+      await expect(resolveServeDir("nope", root)).rejects.toThrow(/任务目录不存在/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -45,3 +45,43 @@ export async function resolveJobDir(
   }
   return dir;
 }
+
+/**
+ * `kage serve` 专用的任务解析：接受「有 site/」或「有 out/」的任务。
+ *
+ * 为什么不复用 resolveJobDir：它按「必须有某个快照文件」筛选（capture.json / archive.meta.json），
+ * 而 serve 只关心**有没有可托管的目录**。实测 `kage build` 完再 `serve <job>` 会报
+ * 「缺少 archive.meta.json」，但 out/index.html 明明存在。
+ */
+export async function resolveServeDir(input: string | undefined, outRoot = "jobs"): Promise<string> {
+  const isDirAt = async (p: string): Promise<boolean> =>
+    (await stat(p).catch(() => null))?.isDirectory() ?? false;
+  const hasTarget = async (dir: string): Promise<boolean> =>
+    (await isDirAt(path.join(dir, "site"))) || (await isDirAt(path.join(dir, "out")));
+
+  if (!input || input === "latest") {
+    const entries = await readdir(outRoot, { withFileTypes: true }).catch(() => []);
+    const names = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+    for (let i = names.length - 1; i >= 0; i--) {
+      const name = names[i];
+      if (!name) continue;
+      const dir = path.join(outRoot, name);
+      if (await hasTarget(dir)) return dir;
+    }
+    throw new Error(`产物目录 ${outRoot} 里没有可托管的任务（需要 site/ 或 out/），先跑一次 capture / build / archive`);
+  }
+
+  const asPath = input.replace(/\\/g, "/");
+  const dir = (await isDirAt(asPath)) ? asPath : path.join(outRoot, asPath);
+  if (!(await isDirAt(dir))) {
+    throw new Error(`任务目录不存在：${dir}（检查 job 名是否正确）`);
+  }
+  if (!(await hasTarget(dir))) {
+    throw new Error(
+      `${dir} 没有可托管的产物（需要 site/ 或 out/）\n` +
+        `  · 归档副本：kage archive <url>（生成 site/）\n` +
+        `  · 构建产物：kage build <job>（生成 out/）`,
+    );
+  }
+  return dir;
+}

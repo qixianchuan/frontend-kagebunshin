@@ -11,7 +11,8 @@ import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture } from "./ir/schema";
 import type { Alert } from "./util/alerts";
 import { parseArgs } from "./util/args";
-import { resolveJobDir } from "./util/jobdir";
+import { resolveJobDir, resolveServeDir } from "./util/jobdir";
+import { pickServeTarget } from "./util/serve-target";
 import { checkCaptureUrl } from "./util/url";
 import { verifyJob } from "./verify/verify";
 import type { VerifyReport } from "./verify/report";
@@ -335,31 +336,38 @@ async function main(): Promise<void> {
     // 托管归档产物（ES Module 必须走 HTTP，见 serve.ts 顶部说明）
     const jobArg = rest[0];
     if (!jobArg) throw new Error("用法：kage serve <jobDir|latest> [--port 8080]");
-    // 归档产物站点根是 <job>/site；兼容直接传 site 目录
-    let siteDir: string;
-    if (jobArg.endsWith("site") || jobArg.endsWith("site/") || jobArg.endsWith("site\\")) {
-      siteDir = jobArg;
-    } else {
-      const jobDir = await resolveJobDir(jobArg, flags.out ?? "jobs", "archive.meta.json");
-      siteDir = path.join(jobDir, "site");
+    const { existsSync, statSync, readFileSync } = await import("node:fs");
+    // 兼容直接传 site/out 目录（旧用法）
+    const asDir = jobArg.replace(/\\/g, "/").replace(/\/+$/, "");
+    const target = asDir.endsWith("/site") || asDir.endsWith("/out")
+      ? { root: jobArg, entry: flags.entry ?? "index.html", kind: asDir.endsWith("/site") ? "site" as const : "out" as const }
+      : pickServeTarget(
+          await resolveServeDir(jobArg, flags.out ?? "jobs"),
+          {
+            isDir: (p) => existsSync(p) && statSync(p).isDirectory(),
+            readFile: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
+          },
+          flags.entry,
+        );
+    if (!target) {
+      throw new Error(
+        `该任务没有可托管的产物（需要 site/ 或 out/）\n` +
+          `  · 归档副本：kage archive <url>（产物在 <job>/site/）\n` +
+          `  · 构建产物：kage build <job>（产物在 <job>/out/）`,
+      );
     }
     // 站点根必须存在 —— 否则服务会白起、用户打开是 404（实测坑：不存在的 job 也照启动）
-    const { existsSync } = await import("node:fs");
-    if (!existsSync(siteDir)) {
-      throw new Error(
-        `站点根不存在：${siteDir}\n` +
-          `  · 若是归档产物，先跑：kage archive <url>（产物在 <job>/site/）\n` +
-          `  · 检查 job 名/路径是否正确，或该 job 未成功采集`,
-      );
+    if (!existsSync(target.root)) {
+      throw new Error(`站点根不存在：${target.root}`);
     }
     const port = flags.port === undefined ? 8080 : Number(flags.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`--port 必须是 0~65535 的整数，收到：${flags.port}`);
     }
-    const entry = flags.entry ?? "index.html";
-    const h = await serve(siteDir, { port, entry });
-    console.log(`\n✔ 已在本地托管归档产物`);
-    console.log(`  站点根  ${siteDir}`);
+    const h = await serve(target.root, { port, entry: target.entry });
+    console.log(`\n✔ 已在本地托管${target.kind === "site" ? "归档副本" : "构建产物"}`);
+    console.log(`  站点根  ${target.root}`);
+    console.log(`  入口    ${target.entry}`);
     console.log(`  访问    ${h.url}`);
     console.log(`  停止    Ctrl+C\n`);
     // 阻塞：让服务常驻直到用户 Ctrl+C

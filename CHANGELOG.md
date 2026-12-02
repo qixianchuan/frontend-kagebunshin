@@ -48,6 +48,7 @@
 | 37 | `fix(第34轮): Web HTTP 层加固` | 质量 | `44` | 12 条 HTTP 测试；坏编码/坏 JSON 返 400；文件服务根收紧到 jobDir |
 | 38 | `fix(第35轮): 构建产物路径安全` | 质量 | `45` | `--name ../../x` 写出 out/；新增 `safeRelPath` / `isInsideDir` 库层兜底 |
 | 39 | `test(第36轮): 转义守卫自动发现` | 质量 | `46` | 硬编码 4 文件 → 按标记发现 6 个 + 防空转断言（补 health.ts 盲区）|
+| 40 | `feat(第37轮): serve 支持构建产物` | 功能 | `47` | `kage serve` 接受 `site/` 或 `out/`；入口读 `archive.meta` / `manifest` |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -167,6 +168,7 @@
 | Web 文件服务根 | `JOBS_ROOT`（所有任务的公共根）| **`jobDir`（本任务目录）** | 编码的 `../` 可跨任务读（`docs/44`）|
 | 构建产物路径 | `path.join(outDir, 调用方入参)` 零校验 | **`safeRelPath` 丢 `..` 段 + 逐段清洗 + 写盘前 `isInsideDir` 守卫** | `--name ../../x` 可覆盖项目文件（`docs/45`）|
 | 转义守卫覆盖 | 硬编码 4 个文件 | **按注入标记自动发现（6 个）+ 防空转断言** | 清单式守卫静默少检查；`health.ts` 曾被漏（`docs/46`）|
+| `kage serve` 产物 | 只认 `<job>/site`，要求 `archive.meta.json` | **`site/` 或 `out/` 均可**；入口读 `archive.meta.htmlRel` / `manifest.file` | build 完 serve 报「缺少 archive.meta.json」（`docs/47`）|
 
 ---
 
