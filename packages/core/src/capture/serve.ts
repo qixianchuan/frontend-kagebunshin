@@ -57,7 +57,23 @@ export async function serve(
   const server = createServer(async (req, res) => {
     try {
       let urlPath = req.url ?? "/";
-      if (urlPath === "/" || urlPath === "") urlPath = "/" + entry;
+      if (urlPath === "/" || urlPath === "") {
+        // 根路径访问：**entry 在子目录时必须 302**，不能把内容直接在 `/` 下返回（R62）。
+        //
+        // 实测（element-plus 归档，entry = `zh-CN/index.html`）：
+        //   在 `/` 下直接返回该 HTML → 页面里 `../assets/x.js` 被按 `/` 解析成
+        //   `//assets/x.js`（协议相对，指向主机 `assets`）→ 全部资源 404，
+        //   页面 title 变成「404 | Element Plus」。
+        //   浏览器地址栏是 `/`，但内容来自 `zh-CN/`，两边层级对不上 —— 相对路径必然错。
+        //
+        // 302 到 `/${entry}` 后，地址栏层级与内容位置一致，相对路径才成立。
+        if (entry.includes("/")) {
+          res.writeHead(302, { location: "/" + entry });
+          res.end();
+          return;
+        }
+        urlPath = "/" + entry;
+      }
       let filePath = safePath(urlPath);
 
       // 根路径找不到 index.html 时，尝试目录下第一个 .html

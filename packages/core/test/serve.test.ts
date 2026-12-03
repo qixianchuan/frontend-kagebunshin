@@ -84,3 +84,39 @@ describe("serve", () => {
     await rm(root, { recursive: true, force: true });
   });
 });
+
+describe("serve · 子目录入口必须 302（R62）", () => {
+  it("entry = zh-CN/index.html 时，访问 / 应 302 到 /zh-CN/index.html", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-nested-"));
+    try {
+      await mkdir(path.join(root, "zh-CN"), { recursive: true });
+      await writeFile(path.join(root, "zh-CN", "index.html"), "<h1>nested</h1>");
+      const h = await serve(root, { port: 0, entry: "zh-CN/index.html" });
+      const r = await fetch(h.url, { redirect: "manual" });
+      // 关键：不能 200 直接返回内容 —— 那会让页面里的 ../assets/ 按 / 解析成 //assets/
+      expect(r.status).toBe(302);
+      expect(r.headers.get("location")).toBe("/zh-CN/index.html");
+      // 跟随跳转后能拿到内容
+      const r2 = await fetch(h.url);
+      expect(r2.status).toBe(200);
+      expect(await r2.text()).toContain("nested");
+      await h.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("entry = index.html（根级）时，访问 / 不应 302，直接 200", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-root-"));
+    try {
+      await writeFile(path.join(root, "index.html"), "<h1>root</h1>");
+      const h = await serve(root, { port: 0, entry: "index.html" });
+      const r = await fetch(h.url, { redirect: "manual" });
+      expect(r.status).toBe(200);
+      expect(await r.text()).toContain("root");
+      await h.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
