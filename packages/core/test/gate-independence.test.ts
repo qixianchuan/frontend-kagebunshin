@@ -96,3 +96,39 @@ describe("错误页判定只能有一份（R58）", () => {
     }
   });
 });
+describe("浏览器启动参数只能有一份（R61）", () => {
+  it("capture/archive 不得各自定义 DEFAULT_ARGS / launchBrowser", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const offenders: string[] = [];
+    for (const f of ["capture/capture.ts", "capture/archive.ts"]) {
+      const raw = readFileSync(path.resolve(__dirname, "../src", f), "utf8");
+      const code = raw
+        .split("\n")
+        .filter((l) => {
+          const t = l.trim();
+          return !(t.startsWith("//") || t.startsWith("*") || t.startsWith("/*"));
+        })
+        .join("\n");
+      if (/const\s+DEFAULT_ARGS\b/.test(code)) offenders.push(f + ": DEFAULT_ARGS");
+      if (/async\s+function\s+launchBrowser\b/.test(code)) offenders.push(f + ": launchBrowser");
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("两处都引用共享的 capture/launch", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    for (const f of ["capture/capture.ts", "capture/archive.ts"]) {
+      const src = readFileSync(path.resolve(__dirname, "../src", f), "utf8");
+      expect(src).toMatch(/from\s+["']\.\/launch["']/);
+    }
+  });
+
+  it("共享参数里不含反节流旗标（R53 实测对 rAF 无效，加了是假理由）", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const src = readFileSync(path.resolve(__dirname, "../src/capture/launch.ts"), "utf8");
+    const m = /DEFAULT_LAUNCH_ARGS = \[([\s\S]*?)\]/.exec(src);
+    const argsBlock = m ? m[1] : "";
+    expect(argsBlock).not.toMatch(/disable-background-timer-throttling/);
+    expect(argsBlock).not.toMatch(/disable-renderer-backgrounding/);
+  });
+});

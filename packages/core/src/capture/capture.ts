@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser, type BrowserContext } from "playwright-core";
+import { type Browser, type BrowserContext } from "playwright-core";
 import {
   KAGE_IR_VERSION,
   type CaptureResult,
@@ -12,6 +12,7 @@ import { checkCaptureUrl } from "../util/url";
 import { checkAssetUrl } from "../util/urlguard";
 import { downloadAssets } from "./assets";
 import { autoScrollFully as autoScroll } from "../util/scroll";
+import { launchBrowser } from "./launch";
 import { isErrorStatus, errorStatusLabel } from "../util/page-status";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
@@ -43,33 +44,8 @@ export interface CaptureOutput {
   alerts: readonly Alert[];
 }
 
-const DEFAULT_ARGS = [
-  "--hide-scrollbars",
-  "--font-render-hinting=none",
-  "--disable-lcd-text",
-  "--force-device-scale-factor=1",
-  "--disable-dev-shm-usage",
-  "--disable-blink-features=AutomationControlled",
-];
-
 const NO_ANIM_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}`;
 
-async function launchBrowser(channel?: string): Promise<Browser> {
-  const candidates = channel ? [channel] : ["chrome", "msedge", ""];
-  const errors: string[] = [];
-  for (const c of candidates) {
-    try {
-      return await chromium.launch({
-        headless: true,
-        args: DEFAULT_ARGS,
-        ...(c ? { channel: c } : {}),
-      });
-    } catch (err) {
-      errors.push(`${c || "bundled"}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
-    }
-  }
-  throw new Error(`无法启动浏览器：\n  ${errors.join("\n  ")}`);
-}
 
 
 export async function capture(options: CaptureOptions): Promise<CaptureOutput> {

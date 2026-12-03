@@ -1,4 +1,4 @@
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { type Browser, type BrowserContext, type Page } from "playwright-core";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { checkCaptureUrl } from "../util/url";
@@ -7,6 +7,7 @@ import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
 import { autoScrollFully } from "../util/scroll";
+import { launchBrowser } from "./launch";
 import { errorStatusWarning } from "../util/page-status";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath } from "./rewrite";
 
@@ -95,15 +96,6 @@ export interface ArchiveResult {
   warnings: string[];
 }
 
-const DEFAULT_ARGS = [
-  "--hide-scrollbars",
-  "--font-render-hinting=none",
-  "--disable-lcd-text",
-  "--force-device-scale-factor=1",
-  "--disable-dev-shm-usage",
-  "--disable-blink-features=AutomationControlled",
-];
-
 
 /**
  * 预热 SPA 路由 chunk：点几个站内导航链接，强制触发路由懒加载。
@@ -148,18 +140,6 @@ async function warmRouteChunks(page: Page): Promise<void> {
   }
 }
 
-async function launchBrowser(channel?: string): Promise<Browser> {
-  const candidates = channel ? [channel] : ["chrome", "msedge", ""];
-  const errors: string[] = [];
-  for (const c of candidates) {
-    try {
-      return await chromium.launch({ headless: true, args: DEFAULT_ARGS, ...(c ? { channel: c } : {}) });
-    } catch (err) {
-      errors.push(`${c || "bundled"}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
-    }
-  }
-  throw new Error(`无法启动浏览器：\n  ${errors.join("\n  ")}`);
-}
 
 /** 页面滚到底触发懒加载，再回顶 */
 /**
