@@ -69,9 +69,18 @@ function emit(job: Job): void {
   }
 }
 
-/** 对外的任务快照（去掉内部字段） */
+/**
+ * 对外的任务快照（去掉内部字段）。
+ *
+ * `jobDir` 也曾泄漏过（R47 实测）：它是服务器上的**绝对路径**，既不属于 `JobState`
+ * 契约，也把磁盘布局暴露给了任何能访问页面的进程/页面。这里显式剔除，
+ * 保留 `events`/`running` 原有的剔除逻辑。
+ */
 function snapshot(job: Job): JobState {
-  const { events: _e, running: _r, ...rest } = job;
+  const { events: _e, running: _r, jobDir: _d, ...rest } = job;
+  void _e;
+  void _r;
+  void _d;
   return rest as JobState;
 }
 

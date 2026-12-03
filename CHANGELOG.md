@@ -58,6 +58,7 @@
 | 47 | `fix(第44轮): 产物 URL 协议白名单` | 安全 | `53` | `javascript:`/`vbscript:`/`data:text/html` 被原样写入产物 href；新增 `util/urlattr.ts` |
 | 48 | `fix(第45轮): verify 判定口径` | 缺陷 | `54` | 移动端 WARN 降级桌面 FAIL（假绿）；checkRefs 不剥 query（假红）|
 | 49 | `fix(第46轮): util 生成器与 IR 环检测` | 缺陷 | `55` | `iterCssUrls` 共用模块级正则导致交错迭代串扰；`loadCapture` 增 parent 环检测（原递归爆栈）|
+| 50 | `fix(第47轮): /api/jobs 不泄漏 jobDir` | 安全 | `56` | `snapshot()` 只剔 events/running，把服务器绝对路径 jobDir 外发 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -193,6 +194,7 @@
 | e2e 判定 | 移动端分支提前 return WARN | **移动端只记备注；status=max(桌面,移动端)** | 桌面 50 分 + 移动端退化被判 WARN（放过 FAIL，`docs/54`）|
 | CSS url 解析 | 生成器共用模块级正则 | **每个迭代器各自 `new RegExp`** | 两个生成器交错消费产出重复/丢失（`docs/55`）|
 | IR 读入 | 不校验 `parent` 环 | **`loadCapture` 迭代式环检测** | 自环导致 transpile `Maximum call stack`（`docs/55`）|
+| 任务快照字段 | `...rest` 默认外发（含 `jobDir` 绝对路径）| **显式剔除 `jobDir`** | `/api/jobs` 暴露服务器磁盘路径（`docs/56`）|
 
 ---
 

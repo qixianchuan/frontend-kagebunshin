@@ -181,3 +181,27 @@ describe("GET /files/:id/* · MIME 与 CLI 预览一致（R43，自包含）", (
     }
   });
 });
+
+describe("GET /api/jobs · 不泄漏内部字段（R47）", () => {
+  it("响应里没有 jobDir 绝对路径", async () => {
+    const mod = await import("../src/server");
+    const jobs2 = mod.__getJobs() as Map<string, unknown>;
+    jobs2.set("leak", {
+      id: "leak", url: "https://x", status: "S4", seq: 1,
+      createdAt: "", updatedAt: "", message: "", steps: [], events: [], running: false,
+      jobDir: "C://Users//ASUS//Desktop//secret-job-dir",
+    });
+    try {
+      const r = await get("/api/jobs");
+      const body = await r.text();
+      expect(body).not.toContain("jobDir");
+      expect(body).not.toContain("secret-job-dir");
+      // 详情接口同样不能漏
+      const d = await (await get("/api/jobs/leak")).text();
+      expect(d).not.toContain("jobDir");
+      expect(d).not.toContain("secret-job-dir");
+    } finally {
+      jobs2.delete("leak");
+    }
+  });
+});
