@@ -218,6 +218,42 @@ export type CaptureResult = z.infer<typeof CaptureResultSchema>;
  *
  * 迁移是纯函数式的「读侧宽容」：**不改写磁盘上的旧文件**，历史留痕不动。
  */
+/**
+ * 校验 `parent` 指针无环。
+ *
+ * 为什么必须查（实测）：`parent` 是「数组下标」的松约束，IR 又是可手改/可跨进程传的中间产物。
+ * 一个自环（`node.parent === 自己的下标`）让 `transpile` 的真实递归爆栈：
+ *   RangeError: Maximum call stack size exceeded
+ * 报错完全看不出是「数据有环」，而真实采集永远产出树。所以在**读入口**一次性拦掉，
+ * 错误信息直接指到具体节点。
+ *
+ * 用迭代而非递归，避免检查本身在大图上爆栈。
+ */
+function assertNoParentCycle(data: CaptureResult, sourceLabel: string): void {
+  const nodes = data.nodes;
+  const state = new Uint8Array(nodes.length); // 0=未访问 1=在栈上 2=已完成
+  for (let i = 0; i < nodes.length; i++) {
+    if (state[i] === 2) continue;
+    const chain: number[] = [];
+    let cur: number | null = i;
+    while (cur !== null && cur >= 0 && cur < nodes.length && state[cur] === 0) {
+      state[cur] = 1;
+      chain.push(cur);
+      cur = nodes[cur]!.parent;
+    }
+    // cur 落在「在栈上」的节点 → 形成环
+    if (cur !== null && cur >= 0 && cur < nodes.length && state[cur] === 1) {
+      const at = chain.indexOf(cur);
+      const cycle = chain.slice(at >= 0 ? at : 0).concat(cur);
+      throw new Error(
+        `${sourceLabel} 的节点 parent 存在环：${cycle.join(" → ")}（parent 必须是数组下标且不能成环；` +
+          `真实采集不会产生环，请检查是否手改了 capture.json）`,
+      );
+    }
+    for (const k of chain) state[k] = 2;
+  }
+}
+
 export function loadCapture(rawJson: string, sourceLabel = "capture.json"): CaptureResult {
   let data: unknown;
   try {
@@ -244,6 +280,7 @@ export function loadCapture(rawJson: string, sourceLabel = "capture.json"): Capt
   }
 
   const parsed = CaptureResultSchema.safeParse(data);
+  if (parsed.success) assertNoParentCycle(parsed.data, sourceLabel);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
     const where = first?.path?.join(".") ?? "?";

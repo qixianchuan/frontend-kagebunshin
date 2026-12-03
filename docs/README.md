@@ -1,6 +1,6 @@
 # 文档索引
 
-> **54 篇文档（01~54）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **55 篇文档（01~55）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -120,6 +120,7 @@
 | [52](52-批次1-capture-code-review.md) | 批次1/5：capture 模块审查；MIME 表两处维护收敛到 `util/mime.ts`（Web 预览缺 15 项）|
 | [53](53-批次2-codegen-code-review.md) | 批次2/5：codegen 审查；产物 `href` 未做协议白名单（`javascript:` 点开即执行）→ `util/urlattr.ts` |
 | [54](54-批次3-verify-code-review.md) | 批次3/5：verify 审查；移动端 WARN 把桌面 FAIL 降级（假绿）+ checkRefs 不剥 query（假红）|
+| [55](55-批次4-util-ir-code-review.md) | 批次4/5：util+ir 审查；`iterCssUrls` 生成器共用正则串扰 + `loadCapture` 不查 parent 环（transpile 爆栈）|
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 

@@ -57,6 +57,7 @@
 | 46 | `refactor(第43轮): MIME 单一来源` | 缺陷 | `52` | Web 预览 MIME 缺 15 项（webp/gif/avif/ttf/mp4/wasm）；收敛到 `util/mime.ts` |
 | 47 | `fix(第44轮): 产物 URL 协议白名单` | 安全 | `53` | `javascript:`/`vbscript:`/`data:text/html` 被原样写入产物 href；新增 `util/urlattr.ts` |
 | 48 | `fix(第45轮): verify 判定口径` | 缺陷 | `54` | 移动端 WARN 降级桌面 FAIL（假绿）；checkRefs 不剥 query（假红）|
+| 49 | `fix(第46轮): util 生成器与 IR 环检测` | 缺陷 | `55` | `iterCssUrls` 共用模块级正则导致交错迭代串扰；`loadCapture` 增 parent 环检测（原递归爆栈）|
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -190,6 +191,8 @@
 | MIME 表 | `capture/serve.ts` 24 项、`web/server.ts` 9 项 | **`util/mime.ts` 单一来源 + `contentTypeFor()`** | Web 预览下 webp/gif/avif 变 octet-stream（`docs/52`）|
 | 产物 URL 属性 | `esc()` 后原样写入，不校验协议 | **`isSafeLinkHref` / `isSafeResourceSrc` 白名单 + 归一化** | `javascript:` 链接点开即执行（`docs/53`）|
 | e2e 判定 | 移动端分支提前 return WARN | **移动端只记备注；status=max(桌面,移动端)** | 桌面 50 分 + 移动端退化被判 WARN（放过 FAIL，`docs/54`）|
+| CSS url 解析 | 生成器共用模块级正则 | **每个迭代器各自 `new RegExp`** | 两个生成器交错消费产出重复/丢失（`docs/55`）|
+| IR 读入 | 不校验 `parent` 环 | **`loadCapture` 迭代式环检测** | 自环导致 transpile `Maximum call stack`（`docs/55`）|
 
 ---
 

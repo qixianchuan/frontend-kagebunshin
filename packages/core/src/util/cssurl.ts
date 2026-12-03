@@ -22,11 +22,16 @@ const URL_RE = /url\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi;
  * 后者用 rewriteCssUrls，不必自己再拼一遍正则。
  */
 export function* iterCssUrls(value: string): Generator<string> {
-  // lastIndex 是模块级正则的共享状态，每次遍历前必须重置，
-  // 否则并发/嵌套调用会读到上一次的游标（真踩过：第二次遍历少一半结果）。
-  URL_RE.lastIndex = 0;
+  // 必须用**本地**正则实例，不能共用模块级 URL_RE。
+  //
+  // 实测缺陷（R46）：生成器是惰性的，`yield` 会把控制权交还调用方；若期间另一个
+  // 迭代器重置并推进了同一个模块级正则的 lastIndex，两个迭代器会互相踩游标。
+  // 实测交错消费 "url(a) url(b) url(c) url(d)" 与 "url(x) url(y)"，得到
+  //   g1: a b a b c d（重复），g2: 一个都没有
+  // 正则实例很便宜，每个生成器各自 new 一个即可彻底消除共享状态。
+  const re = new RegExp(URL_RE.source, URL_RE.flags);
   let m: RegExpExecArray | null;
-  while ((m = URL_RE.exec(value)) !== null) {
+  while ((m = re.exec(value)) !== null) {
     const inner = (m[2] ?? "").trim();
     if (inner) yield inner;
   }
