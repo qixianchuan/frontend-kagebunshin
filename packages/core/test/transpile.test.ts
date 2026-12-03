@@ -1233,3 +1233,42 @@ describe("transpile · 产物素材独立性（审计 R39）", () => {
     }
   });
 });
+
+describe("transpile · 产物 URL 协议白名单（R44）", () => {
+  async function buildWith(nodes: unknown[]): Promise<string> {
+    const d = await mkdtemp(path.join(os.tmpdir(), "kage-href-"));
+    const fx = makeFixture();
+    (fx as unknown as { nodes: unknown[] }).nodes = nodes;
+    await mkdir(path.join(d, "assets"), { recursive: true });
+    await writeFile(path.join(d, "capture.json"), JSON.stringify(fx));
+    const r = await transpile(d, { css: "inline" });
+    const html = await readFile(r.htmlPath, "utf8");
+    await rm(d, { recursive: true, force: true });
+    return html;
+  }
+  const n = (i: number, patch: Record<string, unknown>) => ({
+    id: `n${i}`, parent: null, depth: 0, tag: "a", rect: [0, i * 30, 100, 20], style: {}, ...patch,
+  });
+
+  it("javascript: href 不进入产物，a 降级为 div", async () => {
+    const html = await buildWith([n(0, { href: "javascript:alert(1)", text: "x" })]);
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toMatch(/<a [^>]*>x<\/a>/);
+  });
+
+  it("前导空白的 javascript: 同样被拦（浏览器会忽略空白）", async () => {
+    const html = await buildWith([n(0, { href: "  javascript:alert(1)", text: "x" })]);
+    expect(html.toLowerCase()).not.toContain("javascript:");
+  });
+
+  it("正常 https 链接保留并可点击", async () => {
+    const html = await buildWith([n(0, { href: "https://example.com/a", text: "y" })]);
+    expect(html).toContain('href="https://example.com/a"');
+    expect(html).toMatch(/<a [^>]*>y<\/a>/);
+  });
+
+  it("data:text/html 的 img src 不进入产物", async () => {
+    const html = await buildWith([n(0, { tag: "img", src: "data:text/html,<script>alert(1)</script>" })]);
+    expect(html).not.toContain("data:text/html");
+  });
+});

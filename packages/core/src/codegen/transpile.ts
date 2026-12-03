@@ -12,6 +12,7 @@ import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan, type FlowStats } from "./layout";
 import { prunePaintless } from "./prune";
 import { safeRelPath, isInsideDir } from "../util/pathsafe";
+import { isSafeLinkHref, isSafeResourceSrc } from "../util/urlattr";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
@@ -470,7 +471,7 @@ export async function transpile(
   const renderTagOf = (node: KageNode): string => {
     const t = node.tag.toLowerCase();
     // a 必须有 href 才有意义（无 href 的 a 是锚点占位，保持 div 更安全）
-    if (t === "a") return node.href ? "a" : "div";
+    if (t === "a") return node.href && isSafeLinkHref(node.href) ? "a" : "div";
     // svg / path：只有拿到了形状数据才值得输出真标签，否则空 svg 反而多一层
     if (t === "svg") return "svg";
     if (t === "path") return node.d ? "path" : "div";
@@ -516,6 +517,9 @@ export async function transpile(
   const renderExtraAttrs = (node: KageNode): string => {
     const t = node.tag.toLowerCase();
     if (t === "a" && node.href) {
+      // 协议白名单：javascript:/vbscript:/data:text/html 点击即执行脚本，
+      // 直接写进产物等于把后门带进用户自己的站点（实测可复现）。
+      if (!isSafeLinkHref(node.href)) return "";
       return ` href="${esc(node.href)}" rel="noopener noreferrer"`;
     }
     // SVG：viewBox 决定坐标系，d 决定形状。两者都从采集的 IR 来。
@@ -934,7 +938,7 @@ export async function transpile(
   // width 实际是 0，照扣会让整棵子树偏移 1px）。
   const innerOrigin: [number, number] = [x + realBorder(node, "left"), y + realBorder(node, "top")];
 
-  if (node.tag === "img" && node.src) {
+  if (node.tag === "img" && node.src && isSafeResourceSrc(node.src, "img")) {
     const local = htmlAssetMap.get(node.src);
     const src = local ?? node.src;
     if (local) localRefs++;
@@ -962,7 +966,7 @@ export async function transpile(
   // 是用户在浏览器里打开产物时才由浏览器发起。这与 downloadAssets
   // 的 fetch 是两回事（那个是 Node 侧主动请求，必须拦）。
   // 若在此处也拦，会把「用户自己网页里本来就有的 iframe」误伤掉。
-  if (node.tag === "iframe" && (node.src || node.srcdoc)) {
+  if (node.tag === "iframe" && (node.srcdoc || (node.src && isSafeResourceSrc(node.src, "iframe")))) {
     const style = emitStyle(
       { mode: "absolute", left: x - origin[0], top: y - origin[1] },
       { w, h },
