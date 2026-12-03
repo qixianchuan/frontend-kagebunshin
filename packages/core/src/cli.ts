@@ -7,6 +7,7 @@ import { serve } from "./capture/serve";
 import { diff } from "./verify/gap";
 import { health } from "./verify/health";
 import { assessFeasibility } from "./verify/feasibility";
+import { analyzeRebuildPlan, renderRebuildMarkdown } from "./plan/rebuild-plan";
 import { isErrorStatus, errorStatusLabel } from "./util/page-status";
 import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
@@ -245,6 +246,8 @@ kage — 前端影分身之术 CLI
                      这类混排段落不再丢字；--flow false 可关闭（A/B 对照用）
   --tokens           设计令牌化：padding-top:16px → var(--space-4)（默认关）
   --no-verify        仅采集+直译，不做比对
+
+  kage plan <jobDir>  生成改造蓝图 REBUILD.md（骨架/组件/令牌/局限，给 AI 做组件化）
 
 示例：
   npm run kage -- all https://example.com
@@ -535,6 +538,44 @@ async function main(): Promise<void> {
     if (ds.typography.length) {
       console.log(`  字阶      ${ds.typography.map((t) => `${t.role}:${t.size}`).join(" ")}`);
     }
+    return;
+  }
+
+  if (cmd === "plan") {
+    // 改造蓝图：把「一堆等宽 div」整理成「AI 能读的组件清单」。
+    // 输入只有本地快照 + 可选的设计令牌，不依赖任何外部服务（对比 dify 那类方案）。
+    const dir = await resolveJob(rest[0], flags.out, "capture.json");
+    const capPath = path.join(dir, "capture.json");
+    const raw = loadCapture(await readFile(capPath, "utf8"), capPath);
+
+    // 设计系统：优先复用已有的 design-system.json（kage tokens 的产物），否则现场提取
+    let ds = null;
+    try {
+      ds = JSON.parse(await readFile(path.join(dir, "design-system.json"), "utf8"));
+    } catch {
+      ds = extractDesignSystem(raw.nodes, { source: raw.meta.finalUrl });
+    }
+    // 产物是否真的用了 var(--*)？直接看 css 里有没有
+    let tokensEnabled = false;
+    try {
+      const css = await readFile(path.join(dir, "out", "css", "style.css"), "utf8");
+      tokensEnabled = /var\(--/.test(css);
+    } catch {
+      /* 无 CSS（inline 模式）或未构建 */
+    }
+
+    const plan = analyzeRebuildPlan(raw, ds);
+    const md = renderRebuildMarkdown(plan, tokensEnabled);
+    const outPath = path.join(dir, "REBUILD.md");
+    await writeFile(outPath, md, "utf8");
+
+    console.log(`\n✔ 改造蓝图  ${outPath}`);
+    console.log(`  源站      ${plan.sourceUrl}`);
+    console.log(`  页面      ${plan.page.width}×${plan.page.height}  节点 ${plan.nodeCount}（${plan.evidence.withClass} 个带原站类名）`);
+    console.log(`  骨架      ${plan.skeleton.length} 个区块`);
+    console.log(`  组件候选  ${plan.components.length} 组${plan.components.length ? `（Top：${plan.components.slice(0, 3).map((c) => `${c.name}×${c.count}`).join(" / ")}）` : ""}`);
+    console.log(`  令牌      ${tokensEnabled ? "产物已启用 var(--*)" : "未启用（可跑 kage build <job> --tokens）"}`);
+    console.log(`  已知局限  ${plan.limitations.length} 条（见文档第四节）`);
     return;
   }
 

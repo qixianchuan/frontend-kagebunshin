@@ -72,6 +72,7 @@
 | 61 | `fix(第57轮): 归档产物健康检查与 MIME` | 缺陷 | `67` | `check-output` 从未扫 `site/`；修末段无扩展名致 MIME 错、空 src 假破图 |
 | 62 | `fix(第58轮): 错误页判定共享化` | 缺陷 | `68` | `archive` 抓 404 页不告警（归档 71KB 错误页）；判定收敛 `util/page-status.ts` |
 | 63 | `fix(第59轮): 任务表 LRU + 磁盘回退` | 缺陷 | `69` | `jobs` 内存表只增不删且重启即空（磁盘产物全 404）；加 LRU（只淘汰终态）+ 带 id 校验的磁盘回退 |
+| 64 | `feat(第60轮): kage plan 改造蓝图` | 功能 | `70` | 把产物整理成 AI 可读的组件清单（骨架/组件/令牌/局限），纯本地；修 4 个判断错误 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -219,6 +220,7 @@
 | 归档产物健康 | `check-output` 只扫 `out/`，14 个 `site/` 从未检查 | **覆盖 `site/`（走 http，非 file://）** | 归档 MIME 错误长期无人发现（`docs/67`）|
 | 错误页判定 | capture 记风险、archive 完全不告警 | **收敛 `util/page-status.ts` + CLI 标题行醒目提示** | archive 把 404 页当成功产物（`docs/68`）|
 | 任务表内存 | `jobs` 只增不删（~100KB/任务）| **LRU=100，只淘汰终态** | 长期运行内存持续增长（`docs/69`）|
+| 可维护性 | 产物只有 `.box-N`，看不出复用结构 | **`kage plan` 产出骨架/组件/令牌/局限清单** | 复制后不知从哪下手改（`docs/70`）|
 | 重启后产物 | `jobs` 内存空 → `/files`、`/download` 全 404 | **磁盘回退 + `JOB_ID_RE` 形状校验** | 磁盘产物还在却打不开（`docs/69`）|
 | 可做性 | 跑完才知道能不能做 | **采集后判定 poor/caution/good + 建议** | 纯 Canvas 站跑完才发现白做（`docs/62`）|
 | 确定性 | 无门守护 | **`determinismCheck`，e2e 已开，pass=false 直接红** | 一次参数改动可悄悄破坏确定性（`docs/61`）|
