@@ -51,6 +51,56 @@ interface Job extends JobState {
 
 const jobs = new Map<string, Job>();
 
+/**
+ * 内存任务表上限（R59）。
+ *
+ * 原来 `jobs` 只增不删：每次 `POST /api/jobs` 都塞一份任务对象，里面带
+ * 最多 500 条 SSE 事件缓冲（每次 emit 都是一份新快照）。实测每个任务约 100KB，
+ * 长期运行的本地服务会一直涨。
+ *
+ * 保留最近 MAX_JOBS 个；淘汰时**只淘汰终态任务**（正在跑的不能删，否则 SSE 与
+ * 状态机会指向不存在的对象）。终态数不足时宁可暂时超限，也不误杀运行中的任务。
+ */
+const MAX_JOBS = 100;
+
+function evictOldJobs(): void {
+  if (jobs.size <= MAX_JOBS) return;
+  // 按创建时间升序，淘汰最旧的终态任务
+  const candidates = [...jobs.values()]
+    .filter((j) => isTerminal(j.status))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const j of candidates) {
+    if (jobs.size <= MAX_JOBS) break;
+    jobs.delete(j.id);
+    subscribers.delete(j.id);
+  }
+}
+
+/** 真实 job id 的形状：14 位数字 + '-' + 8 位十六进制（含 makeJobId 的产出） */
+const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
+
+/**
+ * 解析任务目录：**先查内存表，查不到回退到磁盘**（R59）。
+ *
+ * 为什么必须回退：`jobs` 是纯内存表，**服务一重启就空了**，而磁盘上的
+ * `jobs/<id>/` 与产物还在。原来重启后 `/files/:id/*` 与 `/api/jobs/:id/download`
+ * 一律 404，用户之前生成的东西全部打不开 —— 这是使用体验上的硬伤。
+ *
+ * 安全：id 必须先过 `JOB_ID_RE`（严格形状），否则 `../../etc` 之类的 id
+ * 会拼出任意路径；再过「目录存在且是目录」的检查。
+ */
+function resolveJobDir(id: string): string | null {
+  const fromMem = jobs.get(id)?.jobDir;
+  if (fromMem) return fromMem;
+  if (!JOB_ID_RE.test(id)) return null;
+  const dir = path.join(JOBS_ROOT, id);
+  try {
+    return statSync(dir).isDirectory() ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
 function makeJobId(): string {
   const d = new Date();
   const pad = (n: number, w = 2) => String(n).padStart(w, "0");
@@ -324,6 +374,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const job: Job = { ...createJob(id, checked.href), events: [], running: false };
     job.jobDir = path.join(JOBS_ROOT, id);
     jobs.set(id, job);
+    evictOldJobs();
     emit(job);
     // 异步启动，不阻塞响应
     void runPipeline(job);
@@ -388,9 +439,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   // ---- GET /files/:id/* 产物文件（预览 + 素材） ----
   const mFile = /^\/files\/([^/]+)\/(.+)$/.exec(p);
   if (mFile) {
-    const job = jobs.get(mFile[1]!);
-    if (!job) return sendJson(res, 404, { error: "任务不存在" });
-    const jobDir = job.jobDir ?? path.join(JOBS_ROOT, job.id);
+    const jobDir = resolveJobDir(mFile[1]!);
+    if (!jobDir) return sendJson(res, 404, { error: "任务不存在" });
     const rel = decodePathComponent(mFile[2]!);
     if (rel === null) return sendJson(res, 400, { error: "路径编码不合法" });
     const filePath = safeResolve(jobDir, rel);
@@ -401,16 +451,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   // ---- GET /api/jobs/:id/download 下载 zip ----
   const mDl = /^\/api\/jobs\/([^/]+)\/download$/.exec(p);
   if (req.method === "GET" && mDl) {
-    const job = jobs.get(mDl[1]!);
-    if (!job) return sendJson(res, 404, { error: "任务不存在" });
-    const jobDir = job.jobDir ?? path.join(JOBS_ROOT, job.id);
+    const jobDir = resolveJobDir(mDl[1]!);
+    if (!jobDir) return sendJson(res, 404, { error: "任务不存在" });
     const outDir = path.join(jobDir, OUT_DIR_NAME);
     if (!existsSync(outDir)) return sendJson(res, 409, { error: "产物尚未生成" });
     const { zipDir } = await import("./zip.js");
     const buf = await zipDir(outDir);
     res.writeHead(200, {
       "content-type": "application/zip",
-      "content-disposition": `attachment; filename="kage-${job.id}.zip"`,
+      "content-disposition": `attachment; filename="kage-${mDl[1]}.zip"`,
       "content-length": String(buf.length),
     });
     res.end(buf);
@@ -456,6 +505,14 @@ export function createWebServer() {
 }
 
 /** 供测试读取任务表 */
+export function __getSubscribers(): Map<string, Set<unknown>> {
+  return subscribers as unknown as Map<string, Set<unknown>>;
+}
+
+export function __evictForTest(): void {
+  evictOldJobs();
+}
+
 export function __getJobs(): Map<string, Job> {
   return jobs;
 }
