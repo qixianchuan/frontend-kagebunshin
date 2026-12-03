@@ -7,7 +7,7 @@ import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
 import { autoScrollFully } from "../util/scroll";
-import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, assetRelPath, dedupeRelPath } from "./rewrite";
+import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath } from "./rewrite";
 
 /**
  * 源稿归档（source archive）——「直接扒网站源码」路径。
@@ -32,8 +32,11 @@ import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, assetRelPath, dedupeRel
  *
  * - 只处理「渲染后 DOM」（outerHTML），不做 SSR/反爬对抗
  * - 资源本地化：CSS 里的 url() / <img|link|script> 的引用，能下的下到 assets/
- * - **不改写 HTML 里的引用路径**（第一版先保证「扒到、存下来」，路径重写留到下一步）
- *   —— 这一步是「先学会扒」，不是「一步做到完美」
+ * - 资源引用（src / link href / srcset / CSS url()）改写成相对路径
+ * - **导航链接（`<a href>`）也改写**：已归档的资产 → 相对路径；同源但没归档的页面 →
+ *   指回原站绝对 URL（单页归档不可能含全站，指回原站是唯一可用解）。见 rewrite.ts `rewriteAnchorHrefs`。
+ *   ⚠ 这条是 R56 补的：此前完全不碰 `<a href>`，导致产物里 42 个绝对路径链接在 file:// 下全是死链，
+ *   而报告却显示「引用重写」一切正常。
  */
 
 export interface ArchiveOptions {
@@ -77,6 +80,12 @@ export interface ArchiveResult {
     totalRefs: number;
     /** 其中「本想抓但下载失败」的引用数（会变成破图） */
     failedDownload: number;
+    /** 导航链接（<a href>）总数 */
+    anchors: number;
+    /** 其中改成相对路径（产物内可打开）的数量 */
+    anchorsLocalized: number;
+    /** 其中同源但未归档、已指回原站的绝对 URL 数量 */
+    anchorsToOrigin: number;
   };
   /** 站点根目录（产物里镜像原站结构的位置），kage serve 指向它 */
   siteDir: string;
@@ -566,6 +575,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const rw = rewriteHtmlRefs(outer, finalUrl, htmlRel, assetMap, failedUrlSet);
     totalRefs += rw.totalRefs;
     failedDownload += rw.failedDownload;
+    // 导航链接单独一遍（它走「指回原站」而非「下载」，与资源引用是两套逻辑）
+    const anchorRw = rewriteAnchorHrefs(rw.text, finalUrl, htmlRel, assetMap);
+    rw.text = anchorRw.text;
 
     // 逐个重写 external CSS 里的 url()（base = 该 CSS 原站 URL，相对化基准 = 它的本地路径）
     let cssFilesRewritten = 0;
@@ -610,7 +622,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           siteRoot: "site",
           assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
           warnings,
-          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload },
+          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload, anchors: anchorRw.total, anchorsLocalized: anchorRw.localized, anchorsToOrigin: anchorRw.toOrigin },
           note: "outerHTML（渲染后）+ 资源按原站目录结构镜像到 site/ + 引用相对化",
         },
         null,
@@ -629,7 +641,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       inlineStyleCount: inlineStyles.length,
       assets,
       meta: { url: checked.href, finalUrl, title, httpStatus, htmlBytes: Buffer.byteLength(outer, "utf8") },
-      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload },
+      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload, anchors: anchorRw.total, anchorsLocalized: anchorRw.localized, anchorsToOrigin: anchorRw.toOrigin },
       siteDir,
       htmlRel,
       warnings,

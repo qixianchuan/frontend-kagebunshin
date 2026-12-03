@@ -346,6 +346,11 @@ async function main(): Promise<void> {
     console.log(
       `  引用重写 共扫 ${rw.totalRefs} 处 → 本地化 ${rw.htmlRewritten} / 保留远程 ${rw.htmlKeptRemote}${failNote}   CSS 文件 ${rw.cssFilesRewritten}`,
     );
+    const anchorNote =
+      rw.anchorsToOrigin > 0
+        ? `（其中 ${rw.anchorsToOrigin} 处同源页面未归档，已指回原站）`
+        : "";
+    console.log(`  导航链接 ${rw.anchors} 处 → 产物内可打开 ${rw.anchorsLocalized} / 指回原站 ${rw.anchorsToOrigin}${anchorNote}`);
     console.log(`  本地预览：npm run kage -- serve ${path.basename(out.dir)}（ES Module 需 HTTP，file:// 会被 CORS 拦）`);
     if (out.warnings.length) {
       console.log(`\n⚠ 提示 ${out.warnings.length} 条：`);

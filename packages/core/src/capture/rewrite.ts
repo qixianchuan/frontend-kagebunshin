@@ -275,6 +275,81 @@ export function rewriteHtmlRefs(
 }
 
 /**
+ * 重写 `<a href>` —— 导航链接。
+ *
+ * ## 为什么必须单独处理（R56 实测）
+ *
+ * 归档是**单页**产物：只下载当前页，不含全站其它页面。原来的实现完全不碰 `<a href>`，
+ * 于是 `<a href="/guide/quick-start.html">` 原样留在产物里 —— 双击打开（`file://`）时
+ * 浏览器把它解析成 `file:///guide/quick-start.html`，**指向文件系统根目录，100% 死链**。
+ * 实测 vuejs 归档里这样的绝对路径 href 有 42 个，而报告一个字没提。
+ *
+ * ## 三种情况的处理
+ *
+ * | 情况 | 处理 |
+ * |---|---|
+ * | 指向已下载的资产（在 assetMap 里）| 改成相对路径（产物内可打开）|
+ * | 同源但没归档的页面（`/tutorial/`）| **改写成原站绝对 URL** —— 单页归档不可能包含全站，指回原站是唯一可用解 |
+ * | 本来就是外链 / 锚点 / 伪协议 | 原样保留 |
+ *
+ * 为什么不"保持原样"：保持原样等于留死链，且报告会显示"全部本地化成功"，
+ * 而实际点一下就是 404 —— 比明着报错更糟。
+ */
+export interface AnchorRewrite {
+  text: string;
+  /** 指向已下载资产、改成相对路径的数量 */
+  localized: number;
+  /** 同源但未归档、改写成原站绝对 URL 的数量 */
+  toOrigin: number;
+  /** 外链/锚点/伪协议，原样保留的数量 */
+  kept: number;
+  total: number;
+}
+
+export function rewriteAnchorHrefs(
+  html: string,
+  docUrl: string,
+  docLocalRel: string,
+  map: Map<string, string>,
+): AnchorRewrite {
+  let localized = 0;
+  let toOrigin = 0;
+  let kept = 0;
+  let total = 0;
+
+  // total 的定义：**所有** <a href>（含锚点/伪协议），保证「分项之和 == total」
+  const out = html.replace(/(<a\b[^>]*?)(\s)(href)="([^"]*)"/gi, (full, pre: string, sp: string, attr: string, val: string) => {
+    total++;
+    const abs = toAbsolute(val, docUrl);
+    if (!abs) {
+      kept++; // 锚点 / data: / javascript: 等，本就不该动
+      return full;
+    }
+    const target = lookup(abs, map);
+    if (target) {
+      localized++;
+      return `${pre}${sp}${attr}="${relFrom(docLocalRel, target)}"`;
+    }
+    // 区分同源与跨源：只有**同源但没归档**才叫「指回原站」；
+    // 跨源外链本来就该保持外链，算作 kept（否则统计会虚报「指回原站」的数量）。
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(abs).origin === new URL(docUrl).origin;
+    } catch {
+      sameOrigin = false;
+    }
+    if (sameOrigin) {
+      toOrigin++;
+      return `${pre}${sp}${attr}="${abs}"`;
+    }
+    kept++;
+    return `${pre}${sp}${attr}="${abs}"`;
+  });
+
+  return { text: out, localized, toOrigin, kept, total };
+}
+
+/**
  * 重写一段 CSS 文本里的 url() 与 @import。
  *
  * @param cssUrl      该 CSS 在原站的 URL
