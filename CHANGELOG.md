@@ -61,6 +61,7 @@
 | 50 | `fix(第47轮): /api/jobs 不泄漏 jobDir` | 安全 | `56` | `snapshot()` 只剔 events/running，把服务器绝对路径 jobDir 外发 |
 | 51 | `fix(第48轮): 令牌命名唯一性 + 编排字段` | 缺陷 | `57` | 5 档圆角/阴影被钳成 xl 重名 → 下游丢令牌；pipeline 补 3 个转发字段 |
 | 52 | `fix(第49轮): 有值开关不吞位置参数` | 缺陷 | `58` | `--settle <url>` 把 URL 吃成值后报「缺少 URL」，错误信息误导 |
+| 53 | `docs(第50轮): UI 组件库选型调研` | 文档 | `59` | Ant Design / HeroUI 概念与现状、本项目匹配分析、接与不接的判据与路线 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 

@@ -46,7 +46,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（58 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（59 篇怎么读）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -106,6 +106,7 @@
 | [docs/56-批次5-web-scripts-code-review.md](docs/56-批次5-web-scripts-code-review.md) | 批次5/5：web+scripts 审查；修 `/api/jobs` 泄漏 `jobDir`；五批共修 6 个缺陷 | v1 |
 | [docs/57-批次6-distill-pipeline-code-review.md](docs/57-批次6-distill-pipeline-code-review.md) | 批次6/7：distill+pipeline 审查；修圆角/阴影令牌重名 + 编排层字段缺口 | v1 |
 | [docs/58-批次7-cli-script-code-review.md](docs/58-批次7-cli-script-code-review.md) | 批次7/7：cli+script 审查；修有值开关吞参数；七批共 8 个缺陷 | v1 |
+| [docs/59-UI组件库选型调研.md](docs/59-UI组件库选型调研.md) | 第50轮调研：Ant Design / HeroUI 概念、事实卡片、本项目匹配分析与决策路线 | v1 |
 | [docs/42-素材失败分类与重试.md](docs/42-素材失败分类与重试.md) | 第31轮：素材失败分外部/我方，瞬时失败重试 1 次，我方失败纳入门禁 | v1 |
 | [docs/41-e2e基线与容差.md](docs/41-e2e基线与容差.md) | 第30轮：e2e 基线更中位 + 容差收紧（1.5/4.0）+ 退化判 FAIL | v1 |
 | [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
