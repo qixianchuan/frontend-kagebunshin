@@ -12,6 +12,7 @@ import { checkCaptureUrl } from "../util/url";
 import { checkAssetUrl } from "../util/urlguard";
 import { downloadAssets } from "./assets";
 import { autoScrollFully as autoScroll } from "../util/scroll";
+import { isErrorStatus, errorStatusLabel } from "../util/page-status";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
 
@@ -274,10 +275,12 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     };
     await writeFile(path.join(dir, "capture-mobile.json"), JSON.stringify(mobileCapture), "utf8");
 
-    if (httpStatus >= 400) {
+    // 错误页判定收敛到 util/page-status（与 archive 共用，R58）。
+    // 原来这里是内联的 `httpStatus >= 400`，archive 那边则完全没有 —— 两处漂移。
+    if (isErrorStatus(httpStatus)) {
       raw.risks.push({
         kind: "http-error",
-        message: `页面返回 HTTP ${httpStatus}，这可能是一个错误页，分身内容不是你想要的那个页面`,
+        message: `页面返回 HTTP ${httpStatus}（${errorStatusLabel(httpStatus)}），这可能是一个错误页，分身内容不是你想要的那个页面`,
       });
     }
 

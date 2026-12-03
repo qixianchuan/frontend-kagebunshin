@@ -67,3 +67,32 @@ describe("滚动实现只能有一份（R54）", () => {
     expect(src).toMatch(/page\.evaluate\(\s*PROBE\s*\)/);
   });
 });
+
+describe("错误页判定只能有一份（R58）", () => {
+  it("capture/ 与 archive 不得各自硬编码 4xx 判定", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const offenders: string[] = [];
+    for (const f of ["capture/capture.ts", "capture/archive.ts"]) {
+      const raw = readFileSync(path.resolve(__dirname, "../src", f), "utf8");
+      // ⚠ 必须先剔注释行：注释里写「原来是 httpStatus >= 400」是说明，不是判定
+      // （本项目在 gate-independence 上已因「注释被误伤」踩过两次）。
+      const code = raw
+        .split("\n")
+        .filter((l) => {
+          const t = l.trim();
+          return !(t.startsWith("//") || t.startsWith("*") || t.startsWith("/*"));
+        })
+        .join("\n");
+      if (/httpStatus\s*>=\s*400/.test(code)) offenders.push(f);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("两个模块都引用了共享判定 util/page-status", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    for (const f of ["capture/capture.ts", "capture/archive.ts"]) {
+      const src = readFileSync(path.resolve(__dirname, "../src", f), "utf8");
+      expect(src).toMatch(/from\s+["']\.\.\/util\/page-status["']/);
+    }
+  });
+});

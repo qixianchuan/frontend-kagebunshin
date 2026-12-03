@@ -70,6 +70,7 @@
 | 59 | `fix(第55轮): 引用重写报告口径` | 缺陷 | `65` | 报告缺「共扫多少引用」；混在 keptRemote 里的「下载失败会破图」未单列 |
 | 60 | `fix(第56轮): 导航链接死链` | 缺陷 | `66` | `archive` 从不重写 `<a href>`，154 链接 149 个 file:// 死链；改为已归档→相对、同源未归档→指回原站 |
 | 61 | `fix(第57轮): 归档产物健康检查与 MIME` | 缺陷 | `67` | `check-output` 从未扫 `site/`；修末段无扩展名致 MIME 错、空 src 假破图 |
+| 62 | `fix(第58轮): 错误页判定共享化` | 缺陷 | `68` | `archive` 抓 404 页不告警（归档 71KB 错误页）；判定收敛 `util/page-status.ts` |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -215,6 +216,7 @@
 | archive 引用报告 | 只报「本地化/远程」，无总数、失败混在远程里 | **加 `totalRefs` + 单列 `failedDownload`** | 14 个资产下载失败时报告看不出异常（`docs/65`）|
 | 归档导航链接 | `<a href>` 完全不重写 → `file://` 下全死链 | **已归档→相对；同源未归档→指回原站；如实统计** | vuejs 归档 149/154 链接死链（`docs/66`）|
 | 归档产物健康 | `check-output` 只扫 `out/`，14 个 `site/` 从未检查 | **覆盖 `site/`（走 http，非 file://）** | 归档 MIME 错误长期无人发现（`docs/67`）|
+| 错误页判定 | capture 记风险、archive 完全不告警 | **收敛 `util/page-status.ts` + CLI 标题行醒目提示** | archive 把 404 页当成功产物（`docs/68`）|
 | 可做性 | 跑完才知道能不能做 | **采集后判定 poor/caution/good + 建议** | 纯 Canvas 站跑完才发现白做（`docs/62`）|
 | 确定性 | 无门守护 | **`determinismCheck`，e2e 已开，pass=false 直接红** | 一次参数改动可悄悄破坏确定性（`docs/61`）|
 | 门独立性 | `verify/health.ts` import `codegen/transpile` | **改走 `pipeline.runBuild` + 结构断言守门** | 门用生产者验证生产者（`docs/61`）|

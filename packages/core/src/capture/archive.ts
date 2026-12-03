@@ -7,6 +7,7 @@ import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
 import { autoScrollFully } from "../util/scroll";
+import { errorStatusWarning } from "../util/page-status";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath } from "./rewrite";
 
 /**
@@ -405,6 +406,13 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const finalUrl = page.url(); // 稍后预热会改 URL，故先用变量固定（见下）
     const title = await page.title().catch(() => "");
     const httpStatus = resp?.status();
+    // 错误页必须当场告警（与 capture 对齐，R58）。
+    // 实测：抓一个 404 地址会「成功」归档 71KB 的 404 页，而 warning 里一个字不提，
+    // 用户以为任务成功了。这个判据在 util/page-status.ts，两条路线共用。
+    {
+      const statusWarn = errorStatusWarning(httpStatus, { tool: "archive", finalUrl });
+      if (statusWarn) warnings.push(statusWarn);
+    }
 
     // 资源在产物里的落盘相对路径：同源按 URL 路径镜像，跨域放 _ext/<host>/ 下防同名冲突
     const siteOrigin = (() => { try { return new URL(finalUrl).origin; } catch { return ""; } })();

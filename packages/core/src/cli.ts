@@ -7,6 +7,7 @@ import { serve } from "./capture/serve";
 import { diff } from "./verify/gap";
 import { health } from "./verify/health";
 import { assessFeasibility } from "./verify/feasibility";
+import { isErrorStatus, errorStatusLabel } from "./util/page-status";
 import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture } from "./ir/schema";
@@ -334,8 +335,12 @@ async function main(): Promise<void> {
       ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
-    console.log(`\n✔ 源稿归档 → ${out.htmlPath}`);
-    console.log(`  标题 ${out.meta.title}   HTTP ${out.meta.httpStatus ?? "-"}   HTML ${(out.meta.htmlBytes / 1024).toFixed(0)}KB`);
+    // 错误页要在标题行就点破，而不是埋在 warning 列表里（R58）。
+    // 实测：抓 404 地址会「成功」归档 71KB 的 404 页，用户看到「✔ 源稿归档」以为完成了。
+    const isErr = isErrorStatus(out.meta.httpStatus);
+    console.log(`\n${isErr ? "⚠" : "✔"} 源稿归档 → ${out.htmlPath}${isErr ? "   ← 注意：这是错误页" : ""}`);
+    const errSuffix = isErr ? `  ${errorStatusLabel(out.meta.httpStatus)}` : "";
+    console.log(`  标题 ${out.meta.title}   HTTP ${out.meta.httpStatus ?? "-"}${errSuffix}   HTML ${(out.meta.htmlBytes / 1024).toFixed(0)}KB`);
     const okA = out.assets.filter((a) => a.status === "ok").length;
     const failA = out.assets.filter((a) => a.status === "fail").length;
     console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);
