@@ -1,6 +1,6 @@
 # 文档索引
 
-> **57 篇文档（01~57）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **58 篇文档（01~58）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -123,6 +123,7 @@
 | [55](55-批次4-util-ir-code-review.md) | 批次4/5：util+ir 审查；`iterCssUrls` 生成器共用正则串扰 + `loadCapture` 不查 parent 环（transpile 爆栈）|
 | [56](56-批次5-web-scripts-code-review.md) | 批次5/5：web+scripts 审查；`/api/jobs` 泄漏服务器绝对路径 `jobDir`；五批总账 |
 | [57](57-批次6-distill-pipeline-code-review.md) | 批次6/7：distill+pipeline 审查；圆角/阴影令牌命名撞车致下游丢令牌；编排层补 3 个转发字段 |
+| [58](58-批次7-cli-script-code-review.md) | 批次7/7：cli+script+index 审查；有值开关吞位置参数（`--settle <url>` 报错误导）；七批总账 |
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 

@@ -44,3 +44,35 @@ describe("parseArgs", () => {
     expect(r.rest).toEqual(["https://a.com/x?y=1"]);
   });
 });
+
+describe("parseArgs · 有值开关不吞位置参数（R49）", () => {
+  it("--settle 后面是 URL：URL 归位置参数，settle 标 true（交给 parseMs 报错）", () => {
+    const r = parseArgs(["capture", "--settle", "https://example.com"]);
+    expect(r.rest).toEqual(["https://example.com"]);
+    expect(r.flags.settle).toBe("true");
+  });
+
+  it("正常用法：--settle 700 仍能取到值", () => {
+    const r = parseArgs(["capture", "https://example.com", "--settle", "700"]);
+    expect(r.rest).toEqual(["https://example.com"]);
+    expect(r.flags.settle).toBe("700");
+  });
+
+  it("--port 8080 / --name x.html 取值不受影响", () => {
+    expect(parseArgs(["serve", "j", "--port", "8080"]).flags.port).toBe("8080");
+    expect(parseArgs(["build", "j", "--name", "x.html"]).flags.name).toBe("x.html");
+  });
+
+  it("布尔开关（--no-verify / --flow / --tokens）不吞 URL", () => {
+    for (const flag of ["no-verify", "flow", "tokens"]) {
+      const r = parseArgs(["capture", `--${flag}`, "https://e.com"]);
+      expect(r.rest).toEqual(["https://e.com"]);
+      expect(r.flags[flag]).toBe("true");
+    }
+  });
+
+  it("未知开关保持旧行为（向后兼容）", () => {
+    const r = parseArgs(["x", "--weird", "v"]);
+    expect(r.flags.weird).toBe("v");
+  });
+});

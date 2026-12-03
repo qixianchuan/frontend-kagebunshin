@@ -46,7 +46,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（57 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（58 篇怎么读）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -105,6 +105,7 @@
 | [docs/55-批次4-util-ir-code-review.md](docs/55-批次4-util-ir-code-review.md) | 批次4/5：util+ir 审查；修 `iterCssUrls` 并发串扰 + `parent` 环检测 | v1 |
 | [docs/56-批次5-web-scripts-code-review.md](docs/56-批次5-web-scripts-code-review.md) | 批次5/5：web+scripts 审查；修 `/api/jobs` 泄漏 `jobDir`；五批共修 6 个缺陷 | v1 |
 | [docs/57-批次6-distill-pipeline-code-review.md](docs/57-批次6-distill-pipeline-code-review.md) | 批次6/7：distill+pipeline 审查；修圆角/阴影令牌重名 + 编排层字段缺口 | v1 |
+| [docs/58-批次7-cli-script-code-review.md](docs/58-批次7-cli-script-code-review.md) | 批次7/7：cli+script 审查；修有值开关吞参数；七批共 8 个缺陷 | v1 |
 | [docs/42-素材失败分类与重试.md](docs/42-素材失败分类与重试.md) | 第31轮：素材失败分外部/我方，瞬时失败重试 1 次，我方失败纳入门禁 | v1 |
 | [docs/41-e2e基线与容差.md](docs/41-e2e基线与容差.md) | 第30轮：e2e 基线更中位 + 容差收紧（1.5/4.0）+ 退化判 FAIL | v1 |
 | [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
@@ -184,7 +185,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 681 个单测（49 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类）
+npm test                    # 686 个单测（49 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（粘 URL → 采集 → 生成 → 评分 → 下载 zip）http://127.0.0.1:5173
@@ -328,7 +329,7 @@ docs/                       规划与落地记录
 
 ### 质量保障
 
-- **681 个单测**（49 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/模板/状态机/flow/路径重写/serve 安全/内化差距
+- **686 个单测**（49 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/模板/状态机/flow/路径重写/serve 安全/内化差距
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
