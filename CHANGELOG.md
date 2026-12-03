@@ -64,6 +64,7 @@
 | 53 | `docs(第50轮): UI 组件库选型调研` | 文档 | `59` | Ant Design / HeroUI 概念与现状、本项目匹配分析、接与不接的判据与路线 |
 | 54 | `docs(第51轮): website-rebuild 资产评估` | 文档 | `60` | 外部复刻方法论对照：门的 10 种失效模式命中 3 条 + 门 import 生产者架构问题；4 项吸收建议 |
 | 55 | `feat(第51轮): 门可信度三项加固 + 口径登记` | 质量 | `60`/`61` | report 加 measuredAt；verifyJob 加 determinismCheck（e2e 已开）；修 health 门-生产者耦合；新增口径边界文档 |
+| 56 | `feat(第52轮): 绿灯新鲜度 + 可做性预判` | 质量 | `62` | `check-output` 只扫新鲜产物（跳过 369 陈旧）；采集后判可做性 poor/caution/good 并在 CLI 输出 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -203,6 +204,8 @@
 | 圆角/阴影令牌命名 | `Math.min(idx,3)` 钳到 `xl` → 重名 | **超出预设档位用数值/序号命名** | 5 档令牌只剩 4 个变量（`docs/57`）|
 | 参数解析 | 有值开关「下一个不是 `--` 就吞」 | **`VALUE_FLAGS`：不吞 `--`/URL，缺值交命令层报错** | `--settle <url>` 报「缺少 URL」（`docs/58`）|
 | 报告可追溯 | 无「门在哪测的」记录 | **`report.measuredAt`（视口/文档高/settle/不可还原占比）** | 残差无法归类（`docs/61`）|
+| 产物健康检查范围 | 全扫 371 个历史产物 | **只扫新鲜产物（`--all` 可全扫）** | 旧产物绿灯稀释当前代码证明力（`docs/62`）|
+| 可做性 | 跑完才知道能不能做 | **采集后判定 poor/caution/good + 建议** | 纯 Canvas 站跑完才发现白做（`docs/62`）|
 | 确定性 | 无门守护 | **`determinismCheck`，e2e 已开，pass=false 直接红** | 一次参数改动可悄悄破坏确定性（`docs/61`）|
 | 门独立性 | `verify/health.ts` import `codegen/transpile` | **改走 `pipeline.runBuild` + 结构断言守门** | 门用生产者验证生产者（`docs/61`）|
 

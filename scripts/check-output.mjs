@@ -1,13 +1,21 @@
-import { readdirSync, existsSync, readFileSync } from "node:fs";
+import { readdirSync, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { pickRecentJobs } from "./lib/pick-recent-jobs.mjs";
 
 /**
- * 产物健康检查：把每个 job 的产物在真实浏览器里打开，
+ * 产物健康检查：把 job 的产物在真实浏览器里打开，
  * 统计 console 错误、失败请求、破图。
  *
- * 用法：node scripts/check-output.mjs
+ * 用法：node scripts/check-output.mjs [--all] [--recent N]
+ *   （默认只扫最近产物；--all 全扫，用于人工盘点）
  * 退出码：有失败请求时为 1（可接 CI）
+ *
+ * ## 为什么默认不全扫（R52）
+ *
+ * 实测 jobs/ 下有 371 个带 out/ 的产物，横跨几个月与多个代码版本。
+ * 全扫时「全部 OK」混着旧版 transpile 的产物，对当前代码的证明力被稀释。
+ * 详见 scripts/lib/pick-recent-jobs.mjs 的头注释。
  */
 const browser = await chromium.launch({
   headless: true,
@@ -15,9 +23,43 @@ const browser = await chromium.launch({
   channel: "chrome",
 });
 
-const jobs = readdirSync("jobs")
+// —— 产物清单与新鲜度筛选 ——
+const argv = process.argv.slice(2);
+const scanAll = argv.includes("--all");
+const recentIdx = argv.indexOf("--recent");
+const recentCount = recentIdx >= 0 ? Number(argv[recentIdx + 1]) : 5;
+
+/** 产物入口 mtime：entry 文件优先，否则退回 out/ 目录 mtime */
+function artifactMtime(jobDir) {
+  const outDir = path.join("jobs", jobDir, "out");
+  let entry = "index.html";
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(outDir, "kage.manifest.json"), "utf8"));
+    if (manifest.file) entry = manifest.file;
+  } catch {
+    /* 老产物回落 index.html */
+  }
+  try {
+    return statSync(path.join(outDir, entry)).mtimeMs;
+  } catch {
+    try {
+      return statSync(outDir).mtimeMs;
+    } catch {
+      return NaN;
+    }
+  }
+}
+
+const allJobDirs = readdirSync("jobs")
   .filter((d) => existsSync(path.join("jobs", d, "out")))
   .sort();
+
+const picked = pickRecentJobs(
+  allJobDirs.map((id) => ({ id, mtimeMs: artifactMtime(id) })),
+  { all: scanAll, recentCount: Number.isFinite(recentCount) ? recentCount : 5 },
+);
+console.log(`产物清单：${picked.reason}`);
+const jobs = picked.picked;
 
 let bad = 0;
 let skipped = 0;
@@ -102,4 +144,5 @@ for (const job of jobs) {
 }
 await browser.close();
 console.log(`\n汇总：BAD ${bad} / SKIP ${skipped}（SKIP 不计失败）`);
+console.log(`范围：${picked.reason}`);
 process.exit(bad > 0 ? 1 : 0);

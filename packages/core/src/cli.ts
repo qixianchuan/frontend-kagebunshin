@@ -6,6 +6,7 @@ import { archive } from "./capture/archive";
 import { serve } from "./capture/serve";
 import { diff } from "./verify/gap";
 import { health } from "./verify/health";
+import { assessFeasibility } from "./verify/feasibility";
 import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture } from "./ir/schema";
@@ -289,6 +290,21 @@ async function summarizeCapture(dir: string): Promise<void> {
   风险      ${riskText}
   耗时      total ${r.meta.timings.total ?? 0}ms
   产物      ${dir}   capture.json ${formatBytes(jsonSize)}`);
+
+  // 可做性预判：采集后立刻告诉用户「这份克隆能做到什么程度」。
+  // 为什么放在采集之后而不是开工之前：纯 Canvas 站的 URL 往往看不出，
+  // 而 capture.json 里的 canvas/iframe 面积占比是硬证据（recon-and-rating §1「先证否架构假设」）。
+  printFeasibility(assessFeasibility(r));
+}
+
+/** 把可做性预判打成一段人可读的提示（good 只一行，caution/poor 带建议） */
+function printFeasibility(f: ReturnType<typeof assessFeasibility>): void {
+  const label = f.verdict === "good" ? "适合克隆" : f.verdict === "caution" ? "谨慎可用" : "不建议克隆";
+  console.log(`\n  可做性    ${label}（${f.score}/100）`);
+  for (const reason of f.reasons) console.log(`    · ${reason}`);
+  if (f.verdict !== "good") {
+    for (const a of f.advice) console.log(`    → ${a}`);
+  }
 }
 
 async function main(): Promise<void> {
@@ -452,11 +468,14 @@ async function main(): Promise<void> {
       "\n站点".padEnd(15) + pad("文字", 7) + pad("字符", 7) + pad("SVG", 7) + pad("图片", 7) + pad("交互", 7) + pad("保真", 7) + "  缺口",
     );
     console.log("-".repeat(74));
+    const feasTag = (v?: string): string =>
+      v === "poor" ? "  ⛔不建议克隆" : v === "caution" ? "  ⚠谨慎可用" : "";
     for (const r of rep.rows) {
       if (r.error) { console.log(r.id.padEnd(15) + " " + r.error); continue; }
       console.log(
         r.id.padEnd(15) + pad(cell(r.text), 7) + pad(cell(r.charCoverage), 7) + pad(cell(r.svg), 7) + pad(cell(r.img), 7) + pad(cell(r.interactive), 7) + pad(cell(r.fidelity), 7) + "  " + r.deficits.join(","),
       );
+      if (r.feasibility && r.feasibility !== "good") console.log("".padEnd(15) + feasTag(r.feasibility));
     }
     console.log("-".repeat(74));
     const avg = rep.avgFidelity === null ? "无成功样本" : `平均保真 ${rep.avgFidelity}%`;

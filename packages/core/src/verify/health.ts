@@ -6,6 +6,7 @@ import { capture } from "../capture/capture";
 import { runBuild } from "../pipeline";
 import { serve } from "../capture/serve";
 import { computeFidelity, type ContentStats } from "./fidelity";
+import { assessFeasibility, type FeasibilityVerdict } from "./feasibility";
 import { chromium, type Browser } from "playwright-core";
 import path from "node:path";
 
@@ -97,6 +98,8 @@ export interface HealthRow {
   deficits: string[];
   /** 采集失败 / 跳过原因 */
   error?: string;
+  /** 可做性预判（采集成功后才有）：good / caution / poor */
+  feasibility?: FeasibilityVerdict;
 }
 
 export interface HealthSummary {
@@ -164,6 +167,7 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
         rows.push({ id: site.id, url: site.url, text: 0, charCoverage: 0, svg: null, img: null, interactive: null, fidelity: 0, deficits: [], error: `采集失败：${e instanceof Error ? e.message.slice(0, 50) : ""}` });
         continue;
       }
+      const feasibility = assessFeasibility(cap.result);
       const built = await runBuild({ jobDir: cap.dir });
       if (!built.flow.enabled) warnings.push(`${site.id}: flow 未启用（默认值异常）`);
 
@@ -192,6 +196,7 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
         interactive: pct(f.interactive),
         fidelity: Math.round(f.total * 100),
         deficits: f.deficits,
+        feasibility: feasibility.verdict,
       });
     }
   } finally {

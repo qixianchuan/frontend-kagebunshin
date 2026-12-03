@@ -41,3 +41,17 @@ describe("summarizeHealthRows", () => {
     expect(summarizeHealthRows([], 0.8)).toEqual({ avgFidelity: null, belowThreshold: 0, tested: 0, failed: 0 });
   });
 });
+
+describe("health 行的 feasibility 字段（R52）", () => {
+  it("row 可携带 feasibility，汇总不受影响", () => {
+    const rows: HealthRow[] = [
+      { id: "a", url: "u", text: 90, charCoverage: 90, svg: null, img: null, interactive: null, fidelity: 90, deficits: [], feasibility: "good" },
+      { id: "b", url: "u", text: 0, charCoverage: 0, svg: null, img: null, interactive: null, fidelity: 0, deficits: [], error: "采集失败" },
+      { id: "c", url: "u", text: 95, charCoverage: 95, svg: null, img: null, interactive: null, fidelity: 95, deficits: [], feasibility: "poor" },
+    ];
+    const s = summarizeHealthRows(rows, 0.8);
+    expect(s.tested).toBe(2);
+    expect(s.failed).toBe(1);
+    expect(s.avgFidelity).toBe(92.5); // (90+95)/2 = 92.5，保留一位小数不取整
+  });
+});
