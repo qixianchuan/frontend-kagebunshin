@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { contentTypeFor } from "../util/mime";
 
 /**
  * 本地静态服务：托管「扒源码」产物（kage serve <jobDir>）。
@@ -14,33 +15,6 @@ import path from "node:path";
  *
  * 任何 http(s) 源下 module 都正常。所以给一个**本地静态服务**是最小成本方案。
  */
-
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".htm": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".avif": "image/avif",
-  ".ico": "image/x-icon",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-  ".eot": "application/vnd.ms-fontobject",
-  ".mp4": "video/mp4",
-  ".webm": "video/webm",
-  ".txt": "text/plain; charset=utf-8",
-  ".map": "application/json; charset=utf-8",
-  ".wasm": "application/wasm",
-};
 
 export interface ServeHandle {
   port: number;
@@ -120,10 +94,9 @@ export async function serve(
         return;
       }
 
-      const ext = path.extname(filePath).toLowerCase();
       const buf = await readFile(filePath);
       res.writeHead(200, {
-        "content-type": MIME[ext] ?? "application/octet-stream",
+        "content-type": contentTypeFor(filePath),
         "content-length": buf.length,
         // 允许跨源加载模块/字体（本地调试，非生产）
         "access-control-allow-origin": "*",

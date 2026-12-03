@@ -146,3 +146,38 @@ describe("POST /api/jobs · 请求体上限（审计 R39）", () => {
     expect(r.status).toBe(400);
   });
 });
+
+
+describe("GET /files/:id/* · MIME 与 CLI 预览一致（R43，自包含）", () => {
+  it("webp / woff2 不再返回 application/octet-stream（与 CLI 预览同一张表）", async () => {
+    const { mkdtemp: mk, mkdir: md, writeFile: wf, rm: rmrf } = await import("node:fs/promises");
+    const dir = await mk(path.join(os.tmpdir(), "kage-mime-"));
+    const prev = process.env.KAGE_JOBS_ROOT;
+    process.env.KAGE_JOBS_ROOT = dir;
+    try {
+      const mod = await import("../src/server");
+      const jobs2 = mod.__getJobs() as Map<string, unknown>;
+      const srv = mod.createWebServer();
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+      const b = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+      await md(path.join(dir, "a"), { recursive: true });
+      await wf(path.join(dir, "a", "pic.webp"), Buffer.from([0x52, 0x49, 0x46, 0x46]));
+      await wf(path.join(dir, "a", "f.woff2"), Buffer.from([0x77, 0x4f, 0x46, 0x32]));
+      jobs2.set("a", { id: "a", url: "x", status: "S4", seq: 1, createdAt: "", updatedAt: "", message: "", steps: [], events: [], running: false, jobDir: path.join(dir, "a") });
+      try {
+        for (const [file, want] of [["pic.webp", "image/webp"], ["f.woff2", "font/woff2"]] as const) {
+          const r = await fetch(`${b}/files/a/${file}`);
+          expect(r.status).toBe(200);
+          expect(r.headers.get("content-type")).toContain(want);
+        }
+      } finally {
+        jobs2.delete("a");
+        await new Promise<void>((r) => srv.close(() => r()));
+      }
+    } finally {
+      if (prev === undefined) delete process.env.KAGE_JOBS_ROOT;
+      else process.env.KAGE_JOBS_ROOT = prev;
+      await rmrf(dir, { recursive: true, force: true });
+    }
+  });
+});

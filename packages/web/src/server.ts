@@ -1,4 +1,5 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
+import { contentTypeFor } from "../../core/src/util/mime";
 import path from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -273,27 +274,14 @@ export function decodePathComponent(raw: string): string | null {
   }
 }
 
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".svg": "image/svg+xml",
-  ".json": "application/json; charset=utf-8",
-  ".woff2": "font/woff2",
-  ".woff": "font/woff",
-};
-
 async function serveFile(res: ServerResponse, filePath: string): Promise<void> {
   if (!existsSync(filePath) || !statSync(filePath).isFile()) {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("404 Not Found");
     return;
   }
-  const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, {
-    "content-type": MIME[ext] ?? "application/octet-stream",
+    res.writeHead(200, {
+    "content-type": contentTypeFor(filePath),
     "cache-control": "no-store",
   });
   createReadStream(filePath).pipe(res);
