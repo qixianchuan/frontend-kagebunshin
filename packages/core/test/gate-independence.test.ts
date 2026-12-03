@@ -45,3 +45,25 @@ describe("门与生产者的隔离（R51）", () => {
     expect(/\btranspile\s*\(/.test(codeOnly)).toBe(false);
   });
 });
+
+describe("滚动实现只能有一份（R54）", () => {
+  it("capture/ 与 archive 不得各自定义 autoScroll", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const files = ["capture/capture.ts", "capture/archive.ts"];
+    const offenders: string[] = [];
+    for (const f of files) {
+      const src = readFileSync(path.resolve(__dirname, "../src", f), "utf8");
+      // 顶层的 async function autoScroll 定义即违规（引用不算）
+      if (/^\s*(export\s+)?async\s+function\s+autoScroll\b/m.test(src)) offenders.push(f);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("util/scroll.ts 是唯一实现，且导出 autoScrollFully", () => {
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const src = readFileSync(path.resolve(__dirname, "../src/util/scroll.ts"), "utf8");
+    expect(src).toMatch(/export\s+async\s+function\s+autoScrollFully/);
+    // 必须用字符串 evaluate（传函数会踩 tsx keepNames 的 __name）
+    expect(src).toMatch(/page\.evaluate\(\s*PROBE\s*\)/);
+  });
+});

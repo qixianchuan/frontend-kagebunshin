@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser } from "playwright-core";
-import { autoScroll } from "../src/capture/capture";
+import { autoScrollFully as autoScroll } from "../src/util/scroll";
 
 /**
  * 自动滚动的「找对滚动容器」（R53）。
+ *
+ * R54：capture 与 archive 曾各持一份 autoScroll，两份都只滚 window（同一缺陷两处）。
+ * 现已收敛到 util/scroll.ts 唯一实现，本测试锁的就是它。
  *
  * 实测缺陷（复现自 environment-traps §1.8.2）：站点把滚动锁在
  * `html,body{overflow:hidden}` + 内层 `overflow-y:auto` 容器上时，

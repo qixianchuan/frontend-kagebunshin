@@ -6,6 +6,7 @@ import { checkAssetUrl } from "../util/urlguard";
 import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
+import { autoScrollFully } from "../util/scroll";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, assetRelPath, dedupeRelPath } from "./rewrite";
 
 /**
@@ -137,21 +138,6 @@ async function launchBrowser(channel?: string): Promise<Browser> {
 }
 
 /** 页面滚到底触发懒加载，再回顶 */
-async function autoScroll(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const step = Math.max(window.innerHeight * 0.9, 400);
-    const height = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
-    for (let y = 0; y < height; y += step) {
-      window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 80));
-    }
-    window.scrollTo(0, height);
-    await new Promise((r) => setTimeout(r, 250));
-    window.scrollTo(0, 0);
-    await new Promise((r) => setTimeout(r, 150));
-  });
-}
-
 /**
  * 从页面收集所有需要下载的资源 URL（按 kind 分类）。
  *
@@ -387,7 +373,10 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       warnings.push("networkidle 等待超时（SPA 懒加载常见），按 domcontentloaded 继续");
     });
     await page.evaluate(() => document.fonts?.ready).catch(() => {});
-    await autoScroll(page);
+    const scrollRes = await autoScrollFully(page);
+    if (!scrollRes.scrollable) {
+      warnings.push("页面没有可滚动区域：若是单屏页属正常；若原站需滚动才出内容，归档可能只含首屏");
+    }
     await page.waitForTimeout(settleMs);
 
     const finalUrl = page.url(); // 稍后预热会改 URL，故先用变量固定（见下）
