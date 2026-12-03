@@ -151,6 +151,27 @@ function lookup(abs: string, map: Map<string, string>): string | undefined {
   }
 }
 
+/**
+ * 该绝对 URL 是否「在本次采集里出现过、但没成功下载」。
+ *
+ * 判据：`failed` 集合由采集侧传入（它是「归一化到资产表、但 status=fail」的那批 URL）。
+ * 用它来区分两种完全不同的情况：
+ *   - 属于我们本来想抓的那批，只是抓失败了 → failedDownload（产物会破图）
+ *   - 本来就不该本地化的外链 → keptRemote（正常）
+ *
+ * 用**显式参数**而不是模块级 Set：后者是隐形共享状态，两个并发调用会互相污染
+ * （本项目在 iterCssUrls 上已踩过同类坑，见 R46）。
+ */
+function normalizeHref(abs: string): string {
+  try {
+    const u = new URL(abs);
+    u.hash = "";
+    return u.href;
+  } catch {
+    return abs;
+  }
+}
+
 function toAbsolute(ref: string, base: string): string | null {
   const t = ref.trim();
   if (!t) return null;
@@ -164,8 +185,24 @@ function toAbsolute(ref: string, base: string): string | null {
 
 export interface RewriteOut {
   text: string;
+  /** 成功本地化的引用数 */
   rewritten: number;
+  /** 保留远程的引用数 */
   keptRemote: number;
+  /**
+   * 归一化到资产表里、但该资产**下载失败**的引用数。
+   * 它们会变成产物里的破图/破样式 —— 单独计一类，不让它藏进 keptRemote。
+   */
+  failedDownload: number;
+  /**
+   * 扫到的引用总数（= rewritten + keptRemote + failedDownload）。
+   *
+   * ⚠ 为什么必须上报这个数（外部方法论 gate-case-design §3.1）：
+   * 「一道检查必须报出它**查了多少**，否则它的沉默什么都不是」。
+   * 只报「本地化 N 处 / 保留远程 M 处」无法区分「确实只有这么多引用（全对）」
+   * 与「扫描根本没跑到（漏了一大片）」—— 一个 0/0 的报告看起来比 30/0 还干净。
+   */
+  totalRefs: number;
   unresolved: Set<string>;
 }
 
@@ -180,9 +217,11 @@ export function rewriteHtmlRefs(
   docUrl: string,
   docLocalRel: string,
   map: Map<string, string>,
+  failed: ReadonlySet<string> = new Set(),
 ): RewriteOut {
   let rewritten = 0;
   let keptRemote = 0;
+  let failedDownload = 0;
   const unresolved = new Set<string>();
 
   const make = (raw: string): string | null => {
@@ -193,7 +232,10 @@ export function rewriteHtmlRefs(
       rewritten++;
       return relFrom(docLocalRel, target);
     }
-    keptRemote++;
+    // 归一化到资产表却查不到本地路径：说明**该资产下载失败**（不是远程可选引用）。
+    // 它会变成产物里的破图 —— 与「本来就不该本地化的外链」是两回事，单独计数。
+    if (failed.has(normalizeHref(abs))) failedDownload++;
+    else keptRemote++;
     unresolved.add(abs);
     return /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
   };
@@ -221,14 +263,15 @@ export function rewriteHtmlRefs(
   });
   // inline <style> 里的 url()
   out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, css: string, close) => {
-    const r = rewriteCssText(css, docUrl, docLocalRel, map);
+    const r = rewriteCssText(css, docUrl, docLocalRel, map, failed);
     rewritten += r.rewritten;
     keptRemote += r.keptRemote;
+    failedDownload += r.failedDownload;
     for (const u of r.unresolved) unresolved.add(u);
     return `${open}${r.text}${close}`;
   });
 
-  return { text: out, rewritten, keptRemote, unresolved };
+  return { text: out, rewritten, keptRemote, failedDownload, totalRefs: rewritten + keptRemote + failedDownload, unresolved };
 }
 
 /**
@@ -242,9 +285,11 @@ export function rewriteCssText(
   cssUrl: string,
   cssLocalRel: string,
   map: Map<string, string>,
+  failed: ReadonlySet<string> = new Set(),
 ): RewriteOut {
   let rewritten = 0;
   let keptRemote = 0;
+  let failedDownload = 0;
   const unresolved = new Set<string>();
 
   const make = (raw: string): string | null => {
@@ -255,7 +300,8 @@ export function rewriteCssText(
       rewritten++;
       return relFrom(cssLocalRel, target);
     }
-    keptRemote++;
+    if (failed.has(normalizeHref(abs))) failedDownload++;
+    else keptRemote++;
     unresolved.add(abs);
     return /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
   };
@@ -268,5 +314,5 @@ export function rewriteCssText(
     return `@import ${q || '"'}${got}${q || '"'}`;
   });
 
-  return { text: out, rewritten, keptRemote, unresolved };
+  return { text: out, rewritten, keptRemote, failedDownload, totalRefs: rewritten + keptRemote + failedDownload, unresolved };
 }

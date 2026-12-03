@@ -339,7 +339,13 @@ async function main(): Promise<void> {
     const okA = out.assets.filter((a) => a.status === "ok").length;
     const failA = out.assets.filter((a) => a.status === "fail").length;
     console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);
-    console.log(`  引用重写 本地化 ${out.rewrite.htmlRewritten} 处 / 保留远程 ${out.rewrite.htmlKeptRemote} 处 / CSS 文件 ${out.rewrite.cssFilesRewritten}`);
+    // 必须报「一共扫了多少」+「其中多少是本想抓但抓失败的」：
+    // 只报「本地化 / 保留远程」时，0/0 与 30/0 看不出区别（gate-case-design §3.1）。
+    const rw = out.rewrite;
+    const failNote = rw.failedDownload > 0 ? `  ⚠ 其中 ${rw.failedDownload} 处下载失败会破图` : "";
+    console.log(
+      `  引用重写 共扫 ${rw.totalRefs} 处 → 本地化 ${rw.htmlRewritten} / 保留远程 ${rw.htmlKeptRemote}${failNote}   CSS 文件 ${rw.cssFilesRewritten}`,
+    );
     console.log(`  本地预览：npm run kage -- serve ${path.basename(out.dir)}（ES Module 需 HTTP，file:// 会被 CORS 拦）`);
     if (out.warnings.length) {
       console.log(`\n⚠ 提示 ${out.warnings.length} 条：`);

@@ -62,8 +62,22 @@ export interface ArchiveResult {
   assets: Array<{ url: string; kind: string; status: "ok" | "fail" | "skipped"; localPath?: string; bytes?: number; error?: string }>;
   /** 页面元信息 */
   meta: { url: string; finalUrl: string; title: string; httpStatus?: number; htmlBytes: number };
-  /** 引用路径重写统计 */
-  rewrite: { htmlRewritten: number; htmlKeptRemote: number; cssFilesRewritten: number };
+  /**
+   * 引用路径重写统计。
+   *
+   * `totalRefs` / `failedDownload` 是 R55 新增的：只报「本地化 N / 保留远程 M」
+   * 无法区分「引用就这么多（全对）」与「扫描没跑到（漏了一大片）」——
+   * 一个 0/0 的报告看起来比 30/0 还干净（gate-case-design §3.1）。
+   */
+  rewrite: {
+    htmlRewritten: number;
+    htmlKeptRemote: number;
+    cssFilesRewritten: number;
+    /** 扫到的引用总数 */
+    totalRefs: number;
+    /** 其中「本想抓但下载失败」的引用数（会变成破图） */
+    failedDownload: number;
+  };
   /** 站点根目录（产物里镜像原站结构的位置），kage serve 指向它 */
   siteDir: string;
   /** HTML 在 siteDir 下的相对路径 */
@@ -528,12 +542,30 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
 
     log("重写引用路径（镜像路径 + 相对化）…");
     const assetMap = buildAssetMap(assets);
+    // 「本想抓但失败了」的 URL 集合：用于区分「下载失败（会破图）」与「本来就不本地化的外链」
+    const failedUrlSet = new Set(
+      assets
+        .filter((a) => a.status === "fail")
+        .map((a) => {
+          try {
+            const u = new URL(a.url);
+            u.hash = "";
+            return u.href;
+          } catch {
+            return a.url;
+          }
+        }),
+    );
+    let totalRefs = 0;
+    let failedDownload = 0;
     // HTML 的落盘位置 = 原站路径（同源镜像），如 /guide/quick-start → site/guide/quick-start.html
     const htmlRel = (() => {
       const p = localRelFor(finalUrl);
       return p.endsWith(".html") || p.endsWith(".htm") ? p : p.replace(/\/$/, "") + ".html";
     })();
-    const rw = rewriteHtmlRefs(outer, finalUrl, htmlRel, assetMap);
+    const rw = rewriteHtmlRefs(outer, finalUrl, htmlRel, assetMap, failedUrlSet);
+    totalRefs += rw.totalRefs;
+    failedDownload += rw.failedDownload;
 
     // 逐个重写 external CSS 里的 url()（base = 该 CSS 原站 URL，相对化基准 = 它的本地路径）
     let cssFilesRewritten = 0;
@@ -541,7 +573,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const full = path.join(siteDir, cssRel);
       const text = await readFile(full, "utf8").catch(() => "");
       if (!text) continue;
-      const cr = rewriteCssText(text, cssUrl, cssRel, assetMap);
+      const cr = rewriteCssText(text, cssUrl, cssRel, assetMap, failedUrlSet);
+      // ⚠ 必须把 CSS 的 rewritten/keptRemote 也累加进 rw —— 否则 totalRefs 含 CSS 的引用，
+      // 而 rw.rewritten 只有 HTML 的，报告会出现「共扫 147 → 本地化 115 / 远程 1」这种
+      // 差了 30 的口径漏洞（本轮实跑 vuejs 时正好被「共扫」这个新指标抓出来）。
+      totalRefs += cr.totalRefs;
+      failedDownload += cr.failedDownload;
+      rw.rewritten += cr.rewritten;
+      rw.keptRemote += cr.keptRemote;
       for (const u of cr.unresolved) rw.unresolved.add(u);
       await writeFile(full, cr.text, "utf8");
       cssFilesRewritten++;
@@ -571,7 +610,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           siteRoot: "site",
           assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
           warnings,
-          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten },
+          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload },
           note: "outerHTML（渲染后）+ 资源按原站目录结构镜像到 site/ + 引用相对化",
         },
         null,
@@ -590,7 +629,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       inlineStyleCount: inlineStyles.length,
       assets,
       meta: { url: checked.href, finalUrl, title, httpStatus, htmlBytes: Buffer.byteLength(outer, "utf8") },
-      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten },
+      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload },
       siteDir,
       htmlRel,
       warnings,

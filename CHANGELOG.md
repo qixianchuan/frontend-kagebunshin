@@ -67,6 +67,7 @@
 | 56 | `feat(第52轮): 绿灯新鲜度 + 可做性预判` | 质量 | `62` | `check-output` 只扫新鲜产物（跳过 369 陈旧）；采集后判可做性 poor/caution/good 并在 CLI 输出 |
 | 57 | `fix(第53轮): 滚动容器识别` | 缺陷 | `63` | `autoScroll` 只滚 window，内层 overflow 站的懒加载内容 100% 丢失且无告警 |
 | 58 | `refactor(第54轮): 滚动实现收敛为唯一` | 缺陷 | `64` | `archive` 里同一 `autoScroll` 缺陷仍在（R53 只修了 capture）；抽 `util/scroll.ts` + 结构断言 |
+| 59 | `fix(第55轮): 引用重写报告口径` | 缺陷 | `65` | 报告缺「共扫多少引用」；混在 keptRemote 里的「下载失败会破图」未单列 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -209,6 +210,7 @@
 | 产物健康检查范围 | 全扫 371 个历史产物 | **只扫新鲜产物（`--all` 可全扫）** | 旧产物绿灯稀释当前代码证明力（`docs/62`）|
 | 滚动驱动采集 | 只 `window.scrollTo`（内层滚动站无效）| **自动识别滚动容器 + 无对象时上报** | 平滑滚动库站点懒加载内容全丢（`docs/63`）|
 | 滚动实现 | `capture`/`archive` 各一份，两份同 bug | **收敛 `util/scroll.ts` + 结构断言防重复** | archive 路线仍在丢内容（`docs/64`）|
+| archive 引用报告 | 只报「本地化/远程」，无总数、失败混在远程里 | **加 `totalRefs` + 单列 `failedDownload`** | 14 个资产下载失败时报告看不出异常（`docs/65`）|
 | 可做性 | 跑完才知道能不能做 | **采集后判定 poor/caution/good + 建议** | 纯 Canvas 站跑完才发现白做（`docs/62`）|
 | 确定性 | 无门守护 | **`determinismCheck`，e2e 已开，pass=false 直接红** | 一次参数改动可悄悄破坏确定性（`docs/61`）|
 | 门独立性 | `verify/health.ts` import `codegen/transpile` | **改走 `pipeline.runBuild` + 结构断言守门** | 门用生产者验证生产者（`docs/61`）|
