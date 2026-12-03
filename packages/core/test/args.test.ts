@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "../src/util/args";
+import { parseArgs, findUnknownFlags, KNOWN_FLAGS, lev } from "../src/util/args";
 
 describe("parseArgs", () => {
   it("布尔开关不吃掉后面的位置参数（曾把 URL 吃成 --no-verify 的值）", () => {
@@ -74,5 +74,38 @@ describe("parseArgs · 有值开关不吞位置参数（R49）", () => {
   it("未知开关保持旧行为（向后兼容）", () => {
     const r = parseArgs(["x", "--weird", "v"]);
     expect(r.flags.weird).toBe("v");
+  });
+});
+
+describe("未知旗标检测（R65）", () => {
+  it("findUnknownFlags 列出所有不认识的 --x", () => {
+    expect(findUnknownFlags(["build", "j", "--tokenz"])).toEqual(["--tokenz"]);
+    expect(findUnknownFlags(["build", "j", "--tokens", "--bogus", "--another"])).toEqual(["--bogus", "--another"]);
+  });
+
+  it("全部合法旗标都不报（清单必须与 CLI 实际用的一致）", () => {
+    // 这条用例是「清单不能漏」的守门：CLI 新增旗标却忘了登记 KNOWN_FLAGS，这里会红
+    const all = ["--no-verify", "--help", "--tokens", "--flow", "--out", "x", "--channel", "chrome",
+      "--viewport", "1x1", "--mobile", "1x1", "--settle", "1", "--idle-timeout", "1", "--nav-timeout", "1",
+      "--name", "a.html", "--css", "file", "--css-dir", "css", "--layout", "flex", "--entry", "index.html",
+      "--port", "1", "--rebuilt-entry", "x", "--rebuilt-sub", "out", "--base-html", "x",
+      "--threshold", "1", "--grid", "4", "--rules", "x", "--snapshot", "x", "--sites", "x", "--url", "x", "--job", "x"];
+    expect(findUnknownFlags(all)).toEqual([]);
+    expect(KNOWN_FLAGS.size).toBeGreaterThanOrEqual(27);
+  });
+
+  it("位置参数（URL / 路径）不算未知旗标", () => {
+    expect(findUnknownFlags(["capture", "https://a.com/x?y=1", "jobs/abc"])).toEqual([]);
+  });
+
+  it("--flag=value 形式也能识别（取 = 之前的名字）", () => {
+    expect(findUnknownFlags(["--tokenz=false"])).toEqual(["--tokenz=false"]);
+    expect(findUnknownFlags(["--tokens=false"])).toEqual([]);
+  });
+
+  it("lev 给出合理编辑距离（拼写建议用）", () => {
+    expect(lev("tokenz", "tokens")).toBe(1);
+    expect(lev("tokens", "tokens")).toBe(0);
+    expect(lev("port", "tokens")).toBeGreaterThan(3);
   });
 });

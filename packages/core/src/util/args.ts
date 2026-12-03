@@ -26,6 +26,46 @@ const VALUE_FLAGS = new Set([
   "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow",
 ]);
 
+/**
+ * 全部合法旗标的并集（含未被 cli 使用的 `idle-timeout` / `nav-timeout` 等历史项）。
+ *
+ * ⛔ 为什么必须有这份清单（外部方法论 verification-gates §2.1.3 那个事故）：
+ *   `netcapture.mjs` 有 `--settle`，而 `probe.mjs` 的对应参数叫 `--wait`。
+ *   给 probe 传 `--settle 150000` **不报错**，被静默忽略，每次"长观察"实际跑在默认 6 秒上。
+ *   在此之上盖起整座幻影大厦，每一层都有"证据"——因为**每个局部检验都对，前提错了**。
+ *
+ * 本仓实测同样的坑（R65）：
+ *   `kage build <job> --tokenz`（少个 s）→ 退出码 0、令牌化没开、
+ *   报告只显示「令牌 off」——用户以为开了，后面所有检查都基于错的产物全绿。
+ */
+export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
+  // 布尔
+  "no-verify", "help", "tokens", "flow",
+  // 有值
+  "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
+  "name", "css", "css-dir", "layout", "entry", "port",
+  "rebuilt-entry", "rebuilt-sub", "base-html", "space",
+  "threshold", "grid", "rules", "snapshot", "sites", "url", "job",
+]);
+
+/**
+ * 找出 argv 里所有不认识的 `--flag`。
+ *
+ * 只做「不认识就报」这一件事，不改变 parseArgs 的解析结果 ——
+ * 解析层保持向后兼容（未知开关仍进 flags，便于库/测试灵活使用），
+ * **FATAL 决策放在 CLI 入口**，因为那里才是「用户手打命令」的唯一入口。
+ */
+export function findUnknownFlags(argv: readonly string[]): string[] {
+  const bad: string[] = [];
+  for (const a of argv) {
+    if (!a.startsWith("--")) continue;
+    const name = a.slice(2).split("=")[0] ?? "";
+    if (!name || KNOWN_FLAGS.has(name)) continue;
+    if (!bad.includes(a)) bad.push(a);
+  }
+  return bad;
+}
+
 export interface ParsedArgs {
   cmd?: string;
   rest: string[];
@@ -70,4 +110,20 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   return { cmd: positional[0], rest: positional.slice(1), flags };
+}
+
+/** 编辑距离（Levenshtein），仅供「未知旗标」的 did-you-mean 建议使用。 */
+export function lev(a: string, b: string): number {
+  const m = a.length, n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n]!;
 }

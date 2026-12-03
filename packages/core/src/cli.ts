@@ -14,7 +14,7 @@ import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture } from "./ir/schema";
 import type { Alert } from "./util/alerts";
-import { parseArgs } from "./util/args";
+import { parseArgs, findUnknownFlags, KNOWN_FLAGS, lev } from "./util/args";
 import { resolveJobDir, resolveServeDir } from "./util/jobdir";
 import { pickServeTarget } from "./util/serve-target";
 import { checkCaptureUrl } from "./util/url";
@@ -313,6 +313,35 @@ function printFeasibility(f: ReturnType<typeof assessFeasibility>): void {
 }
 
 async function main(): Promise<void> {
+  // ⛔ 未知旗标必须 FATAL（R65）。先于任何解析动作，避免"打错一个字母 → 静默忽略 → 全绿"。
+  // 实测：`kage build <job> --tokenz` 曾退出码 0、令牌化没开、报告只显示「令牌 off」。
+  // 提示里做 did-you-mean，直接说出最接近的合法旗标。
+  const unknown = findUnknownFlags(process.argv.slice(2));
+  if (unknown.length > 0) {
+    const all = [...KNOWN_FLAGS];
+    const suggest = (bad: string): string => {
+      const n = bad.replace(/^--/, "");
+      // 编辑距离最小者（只做一次插入/删除/替换的近似，足够抓拼写错误）
+      let best = "";
+      let bestD = Infinity;
+      for (const k of all) {
+        const d = lev(n, k);
+        if (d < bestD) {
+          bestD = d;
+          best = k;
+        }
+      }
+      return bestD <= 3 ? `  是不是想写 --${best}？` : "";
+    };
+    console.error(`\n✖ 未知参数：${unknown.join(" ")}`);
+    for (const u of unknown) {
+      const sg = suggest(u);
+      if (sg) console.error(sg);
+    }
+    console.error(`\n可用参数见：npm run kage -- --help`);
+    process.exitCode = 1;
+    return;
+  }
   const { cmd, rest, flags } = parseArgs(process.argv.slice(2));
 
   if (!cmd || cmd === "help" || flags.help) {
