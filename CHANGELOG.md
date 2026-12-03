@@ -76,6 +76,7 @@
 | 65 | `refactor(第61轮): 浏览器启动参数收敛` | 重构 | `71` | `DEFAULT_ARGS`+`launchBrowser` 两处重复 → `capture/launch.ts`；反节流旗标结论写成断言 |
 | 66 | `fix(第62轮): serve 子目录入口 302` | 缺陷 | `72` | `kage serve` 打印的根 URL 打开是 404 页（entry 在子目录时相对路径全断）；改 302 到真实路径 |
 | 67 | `fix(第63轮): kage diff 入口自动推断` | 缺陷 | `73` | 重建入口硬编码 index.html，非根路由站必然报「入口不存在」；抽 pickEntryFile 从 manifest 读 |
+| 68 | `test(第64轮): Web 主链路端到端测试` | 测试 | `74` | 主链路 POST→采集→SSE→终态→下载 zip 补真实 e2e；修跳过伪装 + 2 个空转断言 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -227,6 +228,7 @@
 | 浏览器启动参数 | `DEFAULT_ARGS`+`launchBrowser` 两处 | **收敛 `capture/launch.ts` + 3 条结构断言** | 两份恰好一致纯属运气（`docs/71`）|
 | serve 子目录入口 | entry=`zh-CN/index.html` 时 `/` 直接返内容 → 相对路径断 | **302 到 `/zh-CN/index.html`** | `kage serve` 打印的 URL 打开是 404 页（`docs/72`）|
 | diff 入口 | 硬编码 `index.html` | **`pickEntryFile` 从 manifest 读** | 非根路由站 `kage diff` 必然失败（`docs/73`）|
+| Web 主链路测试 | 只有 HTTP 层 + 桩掉 EventSource 的 UI 测试 | **真实端到端（含下载 zip 解压）** | 接线错误只能靠人点一遍才发现（`docs/74`）|
 | 重启后产物 | `jobs` 内存空 → `/files`、`/download` 全 404 | **磁盘回退 + `JOB_ID_RE` 形状校验** | 磁盘产物还在却打不开（`docs/69`）|
 | 可做性 | 跑完才知道能不能做 | **采集后判定 poor/caution/good + 建议** | 纯 Canvas 站跑完才发现白做（`docs/62`）|
 | 确定性 | 无门守护 | **`determinismCheck`，e2e 已开，pass=false 直接红** | 一次参数改动可悄悄破坏确定性（`docs/61`）|

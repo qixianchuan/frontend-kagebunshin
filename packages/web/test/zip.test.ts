@@ -35,6 +35,28 @@ describe("zipDir", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("manifest 指向子目录入口时，说明文件必须写子路径（兜底扫描会错，能区分实现）", async () => {
+    // ⚠ 这条是补的（R64）：原第一条用例的产物里只有 quick-start.html，
+    // 即使实现完全忽略 manifest、靠「扫第一个 html」兜底，也会得到 quick-start.html ——
+    // 断言于是**空转**（变异验证实测：忽略 manifest 照样绿）。
+    // 这里让「manifest 指向的子目录文件」与「顶层唯一的 html」不同，才能区分。
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-zip3-"));
+    const out = path.join(dir, "out");
+    await mkdir(path.join(out, "zh-CN"), { recursive: true });
+    // 顶层有一个 html（兜底会选它），真正的入口在子目录（只有读 manifest 才知道）
+    await writeFile(path.join(out, "decoy.html"), "<html>decoy</html>");
+    await writeFile(path.join(out, "zh-CN", "index.html"), "<html>real</html>");
+    await writeFile(
+      path.join(out, "kage.manifest.json"),
+      JSON.stringify({ file: "zh-CN/index.html" }),
+    );
+    const z = await JSZip.loadAsync(await zipDir(out));
+    const txt = await z.file("如何查看.txt")!.async("string");
+    expect(txt).toContain("zh-CN/index.html");
+    expect(txt).not.toContain("双击 decoy.html");
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it("无 manifest 时退化为扫到的第一个 html 名", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "kage-zip2-"));
     const out = path.join(dir, "out");
