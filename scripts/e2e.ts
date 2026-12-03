@@ -109,8 +109,16 @@ for (const site of sites) {
     row.fileName = out.fileName;
     row.nameOk = !site.expect || out.fileName === site.expect;
 
-    const v = await verifyJob(cap.dir, "chrome");
+    // 桌面比对开确定性自检：同一产物连拍两次必须逐像素相同（determinism §0 硬前提）。
+    // 只在 e2e 开（比对耗时翻倍），CLI/Web 的常规 verify 不开。
+    const v = await verifyJob(cap.dir, { channel: "chrome", determinismCheck: true });
     row.score = v.score;
+    // 确定性被破坏 = 本次分数不可信，必须让 e2e 红，而不是当成一个好看的分数。
+    if (v.determinism && !v.determinism.pass) {
+      throw new Error(
+        `确定性自检失败：同一产物两次渲染差异 ${v.determinism.secondDiffPixels} 像素（应为 0），本次分数不可信`,
+      );
+    }
     if (row.baseline !== null) row.delta = Math.round((v.score - row.baseline) * 10) / 10;
 
     // 移动端：build-mobile → 375 视口比对。

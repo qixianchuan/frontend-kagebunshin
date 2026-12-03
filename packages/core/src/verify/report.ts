@@ -77,6 +77,25 @@ export interface VerifyReport {
   issues: IssueCounts;
   /** 图片与产物尺寸 */
   size: { width: number; height: number; originalH: number; renderH: number };
+  /**
+   * 这道门「在哪里测的」——归类残差的前提。
+   *
+   * 为什么必须有（R51，源自外部复刻方法论的 gate-failure-modes §1.8.3）：
+   * 一个残差要么是「移植差异」，要么是「两侧测在了不同状态」。在这行输出出现之前，
+   * 两者**无法区分**，而这恰恰是最容易被跳过的一行。所以门必须自报测量坐标。
+   */
+  measuredAt: {
+    /** 视口宽高 */
+    viewport: { width: number; height: number };
+    /** 渲染后文档的 scrollHeight（用于判断是否只测了首屏） */
+    docHeight: number;
+    /** 渲染完成后等待了多少毫秒才截图 */
+    settleMs: number;
+    /** 是否只截取了首屏（当前恒为整页，字段留作显式记录） */
+    fullPage: boolean;
+    /** 被不可还原蒙版剔除的面积占比（0~1），扣了多少必须如实报 */
+    unrecoverableRatio: number;
+  };
 }
 
 /** 不可还原的 risk 种类。这些是采集侧已经判定「拿不到内部内容」的节点 */

@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,6 +34,12 @@ export interface VerifyResult {
   renderSize: { width: number; height: number };
   /** 验收报告（分区域 / 热块 / issues）。落盘为 out/report.json */
   report: VerifyReport;
+  /**
+   * 同侧确定性自检结果（仅 options.determinismCheck 打开时有值）。
+   * null = 未开启；pass=false 表示同一产物两次渲染并非逐像素相同 ——
+   * 此时**本次比对的全部像素数字都不可信**，因为前提已破。
+   */
+  determinism: { pass: boolean; firstDiffPixels: number; secondDiffPixels: number } | null;
 }
 
 const VERIFY_ARGS = [
@@ -67,6 +73,13 @@ async function launchForVerify(channel?: string): Promise<Browser> {
   );
 }
 
+/**
+ * 渲染产物后到截图之间的固定等待（毫秒）。
+ * 抽成常量是因为它同时被「实际等待」与「report.measuredAt.settleMs」引用 ——
+ * 两处必须同一个值，否则报告自报的测量坐标是假的。
+ */
+const RENDER_SETTLE_MS = 400;
+
 /** 裁到两张图共同的尺寸（高度常差几像素，直接比会全员错位） */function cropTo(png: PNG, width: number, height: number): PNG {
   if (png.width === width && png.height === height) return png;
   const out = new PNG({ width, height });
@@ -85,6 +98,15 @@ export interface VerifyOptions {
   outDirName?: string;
   /** 原站截图文件名，默认 1440.png */
   shotName?: string;
+  /**
+   * 同侧确定性自检：对同一产物连拍两次，断言两张图**逐字节相同**。
+   *
+   * 为什么必须有（R51，源自 determinism.md §0 的硬前提）：byte-equal / 像素对拍
+   * 的前提是「单侧连续两次必须一致」。本项目实测成立（49538/49538），但没有任何门
+   * 守着它——一次参数改动就能悄悄破坏确定性，之后所有分数都带噪声。
+   * 打开后比对耗时翻倍，故默认关闭，只在 e2e 里开。
+   */
+  determinismCheck?: boolean;
 }
 
 /**
@@ -145,75 +167,75 @@ export async function verifyJob(
   // 与采集侧同一套回退顺序：优先本机 chrome / msedge，最后才试 Playwright 自带内核。
   // 之前只传 channel 时，CLI 不带 --channel 就直接去启动自带内核，
   // 机器上没装 chromium 的会整条评分链路失败——而采集明明跑通了，很容易误判成采集问题。
-  let actualStructure: Array<{ tag: string; depth: number }> = [];
-  const browser = await launchForVerify(channel);
-
-  try {
-    const context = await browser.newContext({
-      viewport: { width, height: 900 },
-      deviceScaleFactor: 1,
-      locale: "zh-CN",
-      timezoneId: "Asia/Shanghai",
-      colorScheme: "light",
-    });
-    const page = await context.newPage();
-    // 导航用 domcontentloaded 而不是 load，且超时后**降级继续**而不是抛错。
-    //
-    // 实测问题：大型站点产物（vuejs 首页 588 节点、vitejs 420 节点）在 `load`
-    // 上偶发逼近 30s —— 产物里有跨域资源（图片/字体/iframe）迟迟不返回，
-    // 而 `load` 要等**所有**子资源。单跑通常 1~2s，但在 e2e 里并发 6 站时
-    // 会因机器负载抖动到超时，导致整条比对 ERROR（实测 vuejs-doc 中了）。
-    //
-    // 而我们真正需要的是「DOM 结构与样式就绪」，`domcontentloaded` 足够；
-    // 图片由后面的 decode() 等待兜底。所以：
-    //   1. 先试 domcontentloaded（快一个数量级：实测 14ms vs 1275ms）
-    //   2. 失败也不抛错，降级继续 —— 截图质量差一点，好过整个评分链路 ERROR
-    let navOk = true;
+  // 渲染一次产物（主比对 + 确定性自检共用）。
+  // 抽成函数的原因：确定性自检要对「同一产物」再渲染一次，两处必须走完全相同的
+  // 视口/等待/截图参数，否则测的不是同一件事。
+  const doRender = async (
+    htmlFile: string,
+    outPng: string,
+    wantStructure: boolean,
+  ): Promise<{ docHeight: number; structure: Array<{ tag: string; depth: number }> }> => {
+    let docHeight = 0;
+    let structure: Array<{ tag: string; depth: number }> = [];
+    const browser = await launchForVerify(channel);
     try {
-      await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "domcontentloaded", timeout: 20_000 });
-    } catch (err) {
-      navOk = false;
-      // 库层不建 alerts 通道（verify 是只读比对），用 stderr 提示即可；
-      // 真要看结构化信号由调用方读 report.json 里的 score 判断。
-      console.warn(
-        `[verify] 产物导航超时，截图可能不完整：${err instanceof Error ? err.message.split("\n")[0]!.slice(0, 120) : String(err).slice(0, 120)}`,
-      );
-    }
-    // 降级时给一点时间让已发出的子资源尽量到位
-    if (!navOk) await page.waitForTimeout(2000);
-    // 等图片解码完，否则会截到半张图
-    await page
-      .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
-      .catch(() => {});
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: renderPath, fullPage: true, timeout: 60_000 });
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        deviceScaleFactor: 1,
+        locale: "zh-CN",
+        timezoneId: "Asia/Shanghai",
+        colorScheme: "light",
+      });
+      const page = await context.newPage();
+      // 导航用 domcontentloaded 而不是 load，超时后**降级继续**而不是抛错。
+      // 实测：大型产物在 load 上偶发逼近 30s，e2e 并发 6 站时机器负载抖动会推过超时线
+      // → 整条比对 ERROR。我们需要的是「DOM 结构与样式就绪」，图片由 decode() 兜底。
+      try {
+        await page.goto(pathToFileURL(htmlFile).href, { waitUntil: "domcontentloaded", timeout: 20_000 });
+      } catch (err) {
+        console.warn(
+          `[verify] 产物导航超时，截图可能不完整：${err instanceof Error ? err.message.split("\n")[0]!.slice(0, 120) : String(err).slice(0, 120)}`,
+        );
+        await page.waitForTimeout(2000);
+      }
+      // 等图片解码完，否则会截到半张图
+      await page
+        .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
+        .catch(() => {});
+      await page.waitForTimeout(RENDER_SETTLE_MS);
+      await page.screenshot({ path: outPng, fullPage: true, timeout: 60_000 });
+      docHeight =
+        ((await page
+          .evaluate(`Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)`)
+          .catch(() => 0)) as number) || 0;
 
-    // 顺手采集产物 DOM 的 tag/深度分布，用于结构相似度。
-    // 放在截图之后：避免 evaluate 影响渲染稳定。只读 tagName 与深度，很轻。
-    //
-    // **必须用字符串形式的 evaluate，不能传函数**。
-    // 原因：CLI 跑在 tsx 上，tsx 的 keepNames 会给**具名函数**（含具名箭头赋值）
-    // 注入 `__name` 包装。这个包装在 Node 侧存在，但函数序列化进浏览器后就没了，
-    // 于是 evaluate 抛 `ReferenceError: __name is not defined`。
-    // 实测：带 inner function 的 evaluate 100% 报错；无具名声明的不报。
-    // 字符串形式不经过这一步转换，稳定可用。
-    actualStructure = (await page
-      .evaluate(`(function(){
-        var out = [];
-        var root = document.querySelector('#kage-root') || document.body;
-        function walk(el, depth) {
-          out.push({ tag: el.tagName.toLowerCase(), depth: depth });
-          var k = el.children;
-          for (var i = 0; i < k.length; i++) walk(k[i], depth + 1);
-        }
-        walk(root, 0);
-        return out;
-      })()`)
-      .catch(() => [])) as Array<{ tag: string; depth: number }>;
-    await context.close();
-  } finally {
-    await browser.close().catch(() => {});
-  }
+      if (wantStructure) {
+        // **必须用字符串形式的 evaluate，不能传函数**：tsx 的 keepNames 会给具名函数
+        // 注入 `__name` 包装，序列化进浏览器后抛 ReferenceError（实测 100% 报错）。
+        structure = (await page
+          .evaluate(`(function(){
+            var out = [];
+            var root = document.querySelector('#kage-root') || document.body;
+            function walk(el, depth) {
+              out.push({ tag: el.tagName.toLowerCase(), depth: depth });
+              var k = el.children;
+              for (var i = 0; i < k.length; i++) walk(k[i], depth + 1);
+            }
+            walk(root, 0);
+            return out;
+          })()`)
+          .catch(() => [])) as Array<{ tag: string; depth: number }>;
+      }
+      await context.close();
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    return { docHeight, structure };
+  };
+
+  const mainRender = await doRender(htmlPath, renderPath, true);
+  const renderedDocHeight = mainRender.docHeight;
+  const actualStructure = mainRender.structure;
 
   const original = originalPng;
   const rendered = PNG.sync.read(await readFile(renderPath));
@@ -357,8 +379,40 @@ export async function verifyJob(
     hotspots: findHotspots(mark, w, h),
     issues,
     size: { width: w, height: h, originalH: original.height, renderH: rendered.height },
+    measuredAt: {
+      viewport: { width: w, height: h },
+      docHeight: renderedDocHeight || rendered.height,
+      settleMs: RENDER_SETTLE_MS,
+      fullPage: true,
+      // 「扣了多少必须如实报」：不可还原蒙版（canvas/iframe…）从分母剔除的比例
+      unrecoverableRatio:
+        w * h === 0
+          ? 0
+          : Math.round((regionReports.reduce((a, rr) => a + rr.unrecoverablePx, 0) / (w * h)) * 10000) / 10000,
+    },
   };
   await writeFile(path.join(outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
+
+  // ---- 同侧确定性自检（外部方法论 determinism.md §0 的硬前提）----
+  // 同一产物渲染两次、两张渲染图**直接互比**，差异必须为 0。
+  // 不相等说明渲染侧不确定（随机/时序），后续所有分数都是噪声，必须让人看见。
+  let determinism: VerifyResult["determinism"] = null;
+  if (options.determinismCheck) {
+    const secondRenderPath = path.join(outDir, "render-2.png");
+    const secondRender = await doRender(htmlPath, secondRenderPath, false);
+    const secondPng = PNG.sync.read(await readFile(secondRenderPath));
+    const w2 = Math.min(rendered.width, secondPng.width);
+    const h2 = Math.min(rendered.height, secondPng.height);
+    const r1 = cropTo(rendered, w2, h2);
+    const r2 = cropTo(secondPng, w2, h2);
+    const betweenDiff = pixelmatch(r1.data, r2.data, null, w2, h2, { threshold: 0.1, includeAA: false });
+    determinism = {
+      pass: secondPng.width === rendered.width && secondPng.height === rendered.height && betweenDiff === 0 && secondRender.docHeight === renderedDocHeight,
+      firstDiffPixels: diffPixels,
+      secondDiffPixels: betweenDiff,
+    };
+    await unlink(secondRenderPath).catch(() => {});
+  }
 
   return {
     width: w,
@@ -372,5 +426,6 @@ export async function verifyJob(
     originalSize: { width: original.width, height: original.height },
     renderSize: { width: rendered.width, height: rendered.height },
     report,
+    determinism,
   };
 }

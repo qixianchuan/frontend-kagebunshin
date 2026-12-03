@@ -131,31 +131,37 @@ scripts/check-output.mjs 会遍历「全部」371 个
 
 ## 四、建议：4 项立即吸收,2 项进路线图,其余不碰
 
-### 立即吸收（成本低、收益明确,建议下一轮就做）
+### 立即吸收（已在第 51 轮全部落地 ✅）
 
-**1. 给 `verifyJob` 的报告加「measured at」一行**
-   - 内容：滚动位置、视口尺寸、等待条件（settle 时长）、页面 `scrollHeight`
-   - 为什么：它的 §1.8.3 指出「门说不出它测在哪,残差就无法归类成『移植差异』还是『测在不同状态』」
-   - 成本：改 `report.ts` 的 `VerifyReport` 接口 + 一处赋值,~20 行
-   - 产物：`report.json` 多一个 `measuredAt` 字段,人可读、机器可比
+> 下面是评估时列的 4 项。**这 4 项已在本轮全部实施并验证**（不是建议清单,是完成记录）。
+> 改动：`verify/report.ts`（加 `measuredAt` 类型）、`verify/verify.ts`（抽 `doRender` + 确定性自检）、
+> `verify/health.ts`（改走 `pipeline.runBuild`）、`scripts/e2e.ts`（开确定性门）、
+> 新增 2 个测试文件（`verify-measuredat.test.ts` / `gate-independence.test.ts`）。
 
-**2. 给 `verifyJob` 加「同侧确定性自检」开关**
-   - 内容：可选参数 `--determinism-check`,对同一产物连拍两次,断言 `diffPixels` 完全相等
-   - 为什么：它的 §0 硬前提。咱们实测成立,但**没有守门**——一次改动就能悄悄破坏
-   - 成本：`verify.ts` 内加一个 branch,~30 行;慢一倍（只在 e2e 里开）
-   - 产物：e2e 多一条门;`report.json` 记 `determinism: pass|fail`
+**1. ✅ 给 `verifyJob` 的报告加 `measuredAt`**（已实施）
+   - 落了什么：`report.json` 新增 `measuredAt: { viewport, docHeight, settleMs, fullPage, unrecoverableRatio }`
+   - settle 抽成常量 `RENDER_SETTLE_MS`,由「实际等待」与「报告自报」共用一个值,杜绝两处不一致
+   - `unrecoverableRatio` = 不可还原蒙版剔除的面积占比（「扣了多少必须如实报」,§1.10）
+   - 测试：`verify-measuredat.test.ts` 断言四个字段都是有效数,且 `docHeight > 0`（变异：改恒 0 → 红）
 
-**3. 修 `health.ts` 的「门 import 生产者」**
-   - 内容：`health` 不再 `import { transpile }`,改走 `pipeline.runBuild`
-   - 为什么：它的 §2.1.2 硬纪律;当前 `health.ts:2` 直接违反
-   - 成本：改 1 个 import + 1 处调用,~10 行;顺带把 `health` 和 `e2e` 的调用路径统一
-   - 验证：现有 `health-summary` 测试应全绿
+**2. ✅ 给 `verifyJob` 加 `determinismCheck`**（已实施）
+   - 抽 `doRender()`：主比对与自检走**完全相同**的视口/等待/截图参数,否则测的不是同一件事
+   - 做法：同一产物渲染两次,**两张渲染图直接互比**(不是各自与原站比),差异必须为 0
+   - `VerifyResult.determinism` 回传 `{ pass, firstDiffPixels, secondDiffPixels }`
+   - `scripts/e2e.ts` 已开启：`pass=false` 时**直接 throw 让 e2e 红**,而不是当成一个好看的分数
+   - 实测：`example` 站 e2e 全绿（两次渲染 0 像素差）;变异：`pass` 恒 false → 测试红
 
-**4. 在报告/文档里明确写「冻结盲区」**
-   - 内容：`docs/` 里补一段「本项目的保真度口径」：**像素分只覆盖静态首屏;动画/过渡中间态与交互状态不在覆盖内**（因为 `NO_ANIM_CSS` 把两侧同时冻掉了）
-   - 为什么：它的 §1.7/§1.8 说得很清楚——**「覆盖不到的就登记,不要强行宣称」**。咱们的 98.5 分容易被误读成「跟原站一样」,实际只证明「静态首屏像」
-   - 成本：纯文档,~1 篇或现有文档一节
-   - 收益：这是**对用户诚实**的问题,也避免未来拿 98.5 分去做错误承诺
+**3. ✅ 修 `health.ts` 的门-生产者耦合**（已实施）
+   - `import { transpile }` → `import { runBuild } from "../pipeline"`,走与 CLI/Web 同一条编排路径
+   - 新增 `gate-independence.test.ts`：**结构断言**扫描 `verify/` 下所有文件的 import,
+     出现 `from "...codegen/..."` 即红（这是架构约束,行为测不出来,只能扫源码）
+   - 变异：把 health 改回 import 生产者 → 2 条断言红
+
+**4. ✅ 登记「冻结盲区」与保真度口径边界**（已实施,见 `docs/61`）
+   - 新增 `docs/61-保真度口径边界.md`：明确写清「**98.5 分只证明静态首屏像,不证明动画/交互状态像**」
+   - 根因：`NO_ANIM_CSS` 注入 `animation:none` + `transition:none`,把动画/过渡两侧同时冻掉 ——
+     对称缺席,差分恒 0,以「通过」呈现（§1.7）
+   - 该文档同时是「口径登记」：以后谁拿分数做承诺,先读这一篇
 
 ### 进路线图（有价值但不是现在）
 

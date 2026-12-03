@@ -1,5 +1,9 @@
 import { capture } from "../capture/capture";
-import { transpile } from "../codegen/transpile";
+// ⚠ 门不许 import 生产者（外部方法论 verification-gates §2.1.2 的硬纪律）。
+// 原先这里 `import { transpile }` 直接调生产函数，等于「用生产者的实现去验证生产者的产物」，
+// 一旦实现有系统性偏差，门跟着一起偏，失去独立性。改走编排层的 runBuild ——
+// 它是对外 API（pipeline/index.ts），与 CLI/Web 用的是同一条路径，门只消费结果。
+import { runBuild } from "../pipeline";
 import { serve } from "../capture/serve";
 import { computeFidelity, type ContentStats } from "./fidelity";
 import { chromium, type Browser } from "playwright-core";
@@ -160,7 +164,7 @@ export async function health(opts: HealthOptions): Promise<HealthReport> {
         rows.push({ id: site.id, url: site.url, text: 0, charCoverage: 0, svg: null, img: null, interactive: null, fidelity: 0, deficits: [], error: `采集失败：${e instanceof Error ? e.message.slice(0, 50) : ""}` });
         continue;
       }
-      const built = await transpile(cap.dir, {});
+      const built = await runBuild({ jobDir: cap.dir });
       if (!built.flow.enabled) warnings.push(`${site.id}: flow 未启用（默认值异常）`);
 
       const srcStats = await statsOf(browser, site.url);
