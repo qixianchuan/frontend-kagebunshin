@@ -50,6 +50,17 @@ export interface BuildRequest {
   snapshot?: string;
   /** 产物目录后缀 */
   outSuffix?: string;
+  /*
+   * 以下字段原先只存在于 `TranspileOptions`，本层不转发 —— 于是 `runBuild` 的调用方
+   * （Web / 将来的 API）**即便传了也会被静默丢弃**（R48 实测确认）。
+   * 不是当前缺陷（CLI 不用它们），但属「契约缺字段 → 静默丢参数」的隐患，补齐。
+   */
+  /** 是否把素材复制进产物（默认 true） */
+  selfContained?: boolean;
+  /** 路由 → 文件名覆盖规则 */
+  rules?: Record<string, string>;
+  /** 令牌替换的域（默认仅 spacing） */
+  tokenDomains?: Array<"spacing" | "fontSize" | "radius" | "shadow">;
 }
 
 /** 一次采集的输入 */
@@ -80,6 +91,9 @@ export function toTranspileOptions(req: BuildRequest): TranspileOptions {
     layout: req.layout ?? "flex",
     tokens: req.tokens ?? false,
     flow: req.flow ?? true,
+    ...(req.selfContained === undefined ? {} : { selfContained: req.selfContained }),
+    ...(req.rules === undefined ? {} : { rules: req.rules }),
+    ...(req.tokenDomains === undefined ? {} : { tokenDomains: req.tokenDomains }),
   };
 }
 

@@ -111,3 +111,24 @@ describe("toTranspileOptions · flow 默认值（R23）", () => {
     expect(opts.flow).toBe(false);
   });
 });
+
+describe("toTranspileOptions · 补齐的转发字段（R48）", () => {
+  it("selfContained / rules / tokenDomains 会被转发（原先静默丢弃）", () => {
+    const o = toTranspileOptions({
+      jobDir: "j",
+      selfContained: false,
+      rules: { "/about": "aboutus.html" },
+      tokenDomains: ["spacing", "radius"],
+    });
+    expect(o.selfContained).toBe(false);
+    expect(o.rules).toEqual({ "/about": "aboutus.html" });
+    expect(o.tokenDomains).toEqual(["spacing", "radius"]);
+  });
+
+  it("不传时不写进选项对象（不产生 undefined 键）", () => {
+    const o = toTranspileOptions({ jobDir: "j" });
+    expect("selfContained" in o).toBe(false);
+    expect("rules" in o).toBe(false);
+    expect("tokenDomains" in o).toBe(false);
+  });
+});

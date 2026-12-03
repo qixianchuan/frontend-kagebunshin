@@ -59,6 +59,7 @@
 | 48 | `fix(第45轮): verify 判定口径` | 缺陷 | `54` | 移动端 WARN 降级桌面 FAIL（假绿）；checkRefs 不剥 query（假红）|
 | 49 | `fix(第46轮): util 生成器与 IR 环检测` | 缺陷 | `55` | `iterCssUrls` 共用模块级正则导致交错迭代串扰；`loadCapture` 增 parent 环检测（原递归爆栈）|
 | 50 | `fix(第47轮): /api/jobs 不泄漏 jobDir` | 安全 | `56` | `snapshot()` 只剔 events/running，把服务器绝对路径 jobDir 外发 |
+| 51 | `fix(第48轮): 令牌命名唯一性 + 编排字段` | 缺陷 | `57` | 5 档圆角/阴影被钳成 xl 重名 → 下游丢令牌；pipeline 补 3 个转发字段 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -195,6 +196,7 @@
 | CSS url 解析 | 生成器共用模块级正则 | **每个迭代器各自 `new RegExp`** | 两个生成器交错消费产出重复/丢失（`docs/55`）|
 | IR 读入 | 不校验 `parent` 环 | **`loadCapture` 迭代式环检测** | 自环导致 transpile `Maximum call stack`（`docs/55`）|
 | 任务快照字段 | `...rest` 默认外发（含 `jobDir` 绝对路径）| **显式剔除 `jobDir`** | `/api/jobs` 暴露服务器磁盘路径（`docs/56`）|
+| 圆角/阴影令牌命名 | `Math.min(idx,3)` 钳到 `xl` → 重名 | **超出预设档位用数值/序号命名** | 5 档令牌只剩 4 个变量（`docs/57`）|
 
 ---
 

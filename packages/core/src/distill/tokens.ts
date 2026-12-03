@@ -600,10 +600,16 @@ function extractRadius(nodes: KageNode[], minUsage: number): RadiusToken[] {
   const nonPill = kept.filter(([value]) => value < 100);
   const labels = ["sm", "md", "lg", "xl"];
   return kept.map(([value, usage]) => {
+    const idx = nonPill.findIndex(([v]) => v === value);
+    // ⚠️ 超出预设档位（>xl）不能钳到 xl —— 否则第 5 档与第 4 档同名，
+    // 下游 buildTokenVars 用值做 key 时会静默覆盖一个真实存在的圆角
+    // （实测 5 档 → 只剩 4 个变量）。改为用数值命名，保证唯一。
     const name =
       value >= 100
         ? "radius-pill"
-        : `radius-${labels[Math.min(nonPill.findIndex(([v]) => v === value), labels.length - 1)] ?? "xl"}`;
+        : idx < labels.length
+          ? `radius-${labels[idx]}`
+          : `radius-${round2(value).replace(".", "p")}`;
     return {
       name,
       value: `${value}px`,
@@ -623,12 +629,17 @@ function extractShadows(nodes: KageNode[], minUsage: number): ShadowToken[] {
     seen.set(value, (seen.get(value) ?? 0) + usage);
   }
   const sorted = [...seen.entries()].sort((a, b) => b[1] - a[1]);
-  sorted.forEach(([value, usage], i) => {
+  let shadowSeq = 0;
+  sorted.forEach(([value, usage]) => {
     if (usage < minUsage) return;
     // 阴影层数 = 逗号分隔的段数（多层阴影是常见做法）
     const layers = value.split(/,(?![^(]*\))/).length;
+    // 与圆角同理：>4 档时不能都叫 xl（会重名覆盖）。用序号命名保证唯一。
+    const labels = ["sm", "md", "lg", "xl"];
+    const name = shadowSeq < labels.length ? `shadow-${labels[shadowSeq]}` : `shadow-${shadowSeq + 1}`;
+    shadowSeq++;
     tokens.push({
-      name: `shadow-${["sm", "md", "lg", "xl"][Math.min(i, 3)]}`,
+      name,
       value,
       usage,
       confidence: Math.min(1, round(usage / 3)),
