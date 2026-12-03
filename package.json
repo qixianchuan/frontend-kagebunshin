@@ -9,7 +9,7 @@
   "scripts": {
     "kage": "tsx packages/core/src/cli.ts",
     "typecheck": "tsc -p packages/core/tsconfig.json --noEmit",
-    "check-output": "node scripts/check-output.mjs",
+    "check-output": "tsx scripts/check-output.mjs",
     "fidelity": "tsx scripts/fidelity.ts",
     "e2e": "tsx scripts/e2e.ts",
     "test": "vitest run",

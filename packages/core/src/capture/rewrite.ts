@@ -92,6 +92,17 @@ export function assetRelPath(absUrl: string, siteOrigin: string): string {
   }
 }
 
+/**
+ * 已知的静态资源扩展名（用于「末段无扩展名但路径中间有」的补救）。
+ * 只列**确定是文件类型**的，避免把 `v1.2.3` 这类版本号误判。
+ */
+const KNOWN_ASSET_EXT = new Set([
+  ".js", ".mjs", ".cjs", ".css", ".json", ".map",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
+  ".woff", ".woff2", ".ttf", ".otf", ".eot",
+  ".mp4", ".webm", ".mp3", ".wav", ".wasm", ".txt", ".xml",
+]);
+
 export function urlToSitePath(absUrl: string): string {
   let p: string;
   try {
@@ -107,6 +118,28 @@ export function urlToSitePath(absUrl: string): string {
     .split("/")
     .filter((x) => x && x !== "." && x !== "..")
     .map(sanitizePathSegment);
+
+  // ⚠ 末段没有扩展名、但**路径中间**出现过已知扩展名时，补上该扩展名（R57）。
+  //
+  // 实测案例（element-plus 归档）：Cloudflare beacon 的 URL 是
+  //   /_ext/static.cloudflareinsights.com/beacon.min.js/vce7018...
+  // 末段 `vce7018...` 无扩展名 → 落盘后是裸文件名 → 本地服务按 Content-Type 推断
+  // 得到 `application/octet-stream` → 浏览器拒绝执行 `type="module"`：
+  //   "Failed to load module script ... MIME type of application/octet-stream"
+  // 而我们自己在响应头里也没法知道它原来是 JS。补回扩展名是最小且确定的修法。
+  const last = parts[parts.length - 1] ?? "";
+  if (last && !/\.[a-z0-9]{1,5}$/i.test(last)) {
+    // 从后往前找最近的一段里带的扩展名（`beacon.min.js` → `.js`）
+    for (let i = parts.length - 2; i >= 0; i--) {
+      const m = /\.([a-z0-9]{1,5})$/i.exec(parts[i] ?? "");
+      if (m) {
+        const ext = `.${m[1]!.toLowerCase()}`;
+        if (KNOWN_ASSET_EXT.has(ext)) parts[parts.length - 1] = last + ext;
+        break;
+      }
+    }
+  }
+
   return parts.join("/") || "index.html";
 }
 

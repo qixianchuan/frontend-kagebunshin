@@ -254,3 +254,29 @@ describe("sanitizeHostSegment / assetRelPath · 跨域目录（R33）", () => {
     }
   });
 });
+
+describe("urlToSitePath · 末段无扩展名时补回（R57）", () => {
+  // 实测案例：Cloudflare beacon 的路径是 /beacon.min.js/v<hash>，
+  // 末段无扩展名 → 落盘成裸文件名 → 本地服务按 MIME 推断成 application/octet-stream
+  // → 浏览器拒绝执行 type="module"（"Expected a JavaScript-or-Wasm module script"）。
+  it("路径中间有 .js、末段是 hash → 补 .js", () => {
+    expect(
+      urlToSitePath("https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294"),
+    ).toBe("beacon.min.js/vce701823e78c4301a35b7e07294.js");
+  });
+
+  it("末段本身有扩展名 → 不动", () => {
+    expect(urlToSitePath("https://x.test/app.js")).toBe("app.js");
+    expect(urlToSitePath("https://x.test/a/b/style.css")).toBe("a/b/style.css");
+  });
+
+  it("末段无扩展名且中间没有已知扩展名 → 保持原样（不瞎猜）", () => {
+    expect(urlToSitePath("https://x.test/a/b/c")).toBe("a/b/c");
+    expect(urlToSitePath("https://x.test/v1.2.3/api")).toBe("v1.2.3/api"); // 版本号不是扩展名
+  });
+
+  it("不把未知后缀当扩展名（只认 KNOWN_ASSET_EXT）", () => {
+    // `lib.foo` 里的 .foo 不在白名单 → 不补
+    expect(urlToSitePath("https://x.test/lib.foo/bar")).toBe("lib.foo/bar");
+  });
+});

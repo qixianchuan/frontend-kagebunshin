@@ -2,6 +2,8 @@ import { readdirSync, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import { pickRecentJobs } from "./lib/pick-recent-jobs.mjs";
+import { serve } from "../packages/core/src/capture/serve.ts";
+import { isBrokenImage } from "./lib/img-health.mjs";
 
 /**
  * 产物健康检查：把 job 的产物在真实浏览器里打开，
@@ -29,9 +31,9 @@ const scanAll = argv.includes("--all");
 const recentIdx = argv.indexOf("--recent");
 const recentCount = recentIdx >= 0 ? Number(argv[recentIdx + 1]) : 5;
 
-/** 产物入口 mtime：entry 文件优先，否则退回 out/ 目录 mtime */
-function artifactMtime(jobDir) {
-  const outDir = path.join("jobs", jobDir, "out");
+/** 产物入口 mtime：entry 文件优先，否则退回产物目录 mtime */
+function artifactMtime(jobDir, kind = "out") {
+  const outDir = path.join("jobs", jobDir, kind);
   let entry = "index.html";
   try {
     const manifest = JSON.parse(readFileSync(path.join(outDir, "kage.manifest.json"), "utf8"));
@@ -50,12 +52,25 @@ function artifactMtime(jobDir) {
   }
 }
 
-const allJobDirs = readdirSync("jobs")
-  .filter((d) => existsSync(path.join("jobs", d, "out")))
-  .sort();
+/**
+ * 产物的两种形态（R57）：
+ *   out/  —— capture + transpile（几何重建）
+ *   site/ —— archive（扒源码）
+ * 原来只扫 out/，14 个 site/ 产物从未被健康检查 —— 而 site/ 是 archive 的全部产物。
+ */
+function discoverArtifacts() {
+  const list = [];
+  for (const d of readdirSync("jobs")) {
+    if (existsSync(path.join("jobs", d, "out"))) list.push({ id: d, kind: "out" });
+    if (existsSync(path.join("jobs", d, "site"))) list.push({ id: d, kind: "site" });
+  }
+  return list;
+}
+
+const allArtifacts = discoverArtifacts();
 
 const picked = pickRecentJobs(
-  allJobDirs.map((id) => ({ id, mtimeMs: artifactMtime(id) })),
+  allArtifacts.map((a) => ({ id: `${a.kind}/${a.id}`, mtimeMs: artifactMtime(a.id, a.kind) })),
   { all: scanAll, recentCount: Number.isFinite(recentCount) ? recentCount : 5 },
 );
 console.log(`产物清单：${picked.reason}`);
@@ -63,14 +78,27 @@ const jobs = picked.picked;
 
 let bad = 0;
 let skipped = 0;
-for (const job of jobs) {
-  const outDir = path.join("jobs", job, "out");
+for (const key of jobs) {
+  const slash = key.indexOf("/");
+  const kind = key.slice(0, slash);
+  const job = key.slice(slash + 1);
+  const outDir = path.join("jobs", job, kind);
   let entry = "index.html";
-  try {
-    const manifest = JSON.parse(readFileSync(path.join(outDir, "kage.manifest.json"), "utf8"));
-    if (manifest.file) entry = manifest.file;
-  } catch {
-    /* 老产物回落 index.html */
+  if (kind === "out") {
+    try {
+      const manifest = JSON.parse(readFileSync(path.join(outDir, "kage.manifest.json"), "utf8"));
+      if (manifest.file) entry = manifest.file;
+    } catch {
+      /* 老产物回落 index.html */
+    }
+  } else {
+    // site/（archive 产物）：入口由 archive.meta.json 的 htmlRel 决定，常见为 zh-CN/index.html
+    try {
+      const meta = JSON.parse(readFileSync(path.join("jobs", job, "archive.meta.json"), "utf8"));
+      if (meta.htmlRel) entry = meta.htmlRel;
+    } catch {
+      /* 回落到 index.html */
+    }
   }
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -84,7 +112,18 @@ for (const job of jobs) {
   // 这个广告是跨域 iframe，我们按设计保留 `<iframe src>` 让浏览器自己加载
   // （见 docs/18），它加载失败是广告方/浏览器策略问题，与克隆质量无关。
   // 不剔除的话，65 个历史产物全被判 BAD，报告失去区分度。
-  const UNJUDGEABLE = [/bitterbrains\.com/i, /affiliate=vuejs/i, /Content Security Policy.*[Ff]raming/i, /ERR_BLOCKED_BY_RESPONSE\.NotSameOrigin/i];
+  const UNJUDGEABLE = [
+    /bitterbrains\.com/i,
+    /affiliate=vuejs/i,
+    /Content Security Policy.*[Ff]raming/i,
+    /ERR_BLOCKED_BY_RESPONSE\.NotSameOrigin/i,
+    // site/（archive）产物的固有特性（R57）：archive 存的是「浏览器渲染后的 DOM」，
+    // 而其中的 Vue/VitePress 运行时启动时会对这份 DOM 做 hydration ——
+    // 已渲染的 DOM 与 SSR 原始输出必然不完全一致，于是报 mismatch。
+    // 这不影响可见内容（实测文字/图片与原站一致），但会以 console.error 出现。
+    // ⚠ 只对 site/ 生效；out/（几何重建）不该有它，出现了就是真问题。
+    ...(kind === "site" ? [/Hydration completed but contains mismatches/i] : []),
+  ];
   const isUnjudgeable = (t) => UNJUDGEABLE.some((re) => re.test(t));
   page.on("console", (m) => {
     if (m.type() === "error" && !isUnjudgeable(m.text())) errors.push(m.text().slice(0, 90));
@@ -104,43 +143,62 @@ for (const job of jobs) {
   //
   // 处理：超时降级为 domcontentloaded 重试一次；仍失败则记为 SKIP（不算 BAD），
   // 让它出现在报告里但不阻断其余产物的检查。
+  // ⚠ site/（archive）产物是 ES Module，**必须走 http**：
+  // 浏览器对 file:// 下的 module 一律按 CORS 拒绝（origin 是 null），
+  // 实测 file:// 打开会报一堆 ERR_FAILED / CORS —— 那是浏览器安全模型，不是产物缺陷。
+  // 若用 file:// 去查 site/，会得到满屏假红（我第一版就踩了）。
+  // out/ 产物是纯静态 HTML+CSS，file:// 可以，保持原行为。
   let navOk = true;
+  let tempServer = null;
+  let targetUrl;
+  if (kind === "site") {
+    // archive 的 serve 是库函数（.ts），由 tsx 运行本脚本时可直接 import
+    tempServer = await serve(outDir, { port: 0, entry });
+    targetUrl = tempServer.url.replace(/\/$/, "") + "/" + entry;
+  } else {
+    targetUrl = "file:///" + path.resolve(outDir, entry).replace(/\\/g, "/");
+  }
   try {
-    await page.goto("file:///" + path.resolve(outDir, entry).replace(/\\/g, "/"), {
-      waitUntil: "load",
-      timeout: 15000,
-    });
+    await page.goto(targetUrl, { waitUntil: "load", timeout: 15000 });
   } catch {
     try {
-      await page.goto("file:///" + path.resolve(outDir, entry).replace(/\\/g, "/"), {
-        waitUntil: "domcontentloaded",
-        timeout: 15000,
-      });
+      await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
     } catch {
       navOk = false;
     }
   }
   if (!navOk) {
     skipped++;
-    console.log(`SKIP ${job} | 页面加载超时（跨域资源不返回），跳过健康检查`);
+    console.log(`SKIP ${key} | 页面加载超时（跨域资源不返回），跳过健康检查`);
     await ctx.close();
+    if (tempServer) await tempServer.close().catch(() => {});
     continue;
   }
   await page.waitForTimeout(600);
-  const broken = await page.evaluate(() =>
-    Array.from(document.images)
-      .filter((i) => !i.complete || i.naturalWidth === 0)
-      .map((i) => i.src.slice(-50)),
-  );
+  const broken = await page.evaluate(`
+    (function(){
+      var out = [];
+      var all = document.images;
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        var attrSrc = el.getAttribute("src");
+        // 与 scripts/lib/img-health.mjs 的 isBrokenImage 同一语义（浏览器内需内联一份）
+        if (!attrSrc) continue;                       // 懒加载占位，不算破图
+        if (!el.complete || el.naturalWidth === 0) out.push(el.src.slice(-50));
+      }
+      return out;
+    })()
+  `);
   const ok = errors.length === 0 && failed.length === 0 && broken.length === 0;
   if (!ok) bad++;
-  console.log(`${ok ? "OK " : "BAD"} ${job} | console ${errors.length} | 失败请求 ${failed.length} | 破图 ${broken.length}`);
+  console.log(`${ok ? "OK " : "BAD"} ${key} | console ${errors.length} | 失败请求 ${failed.length} | 破图 ${broken.length}`);
   if (!ok) {
     if (errors.length) console.log("   err:", [...new Set(errors)].slice(0, 2).join(" | "));
     if (failed.length) console.log("   fail:", [...new Set(failed)].slice(0, 3).join(" | "));
     if (broken.length) console.log("   broken:", broken.slice(0, 3).join(" | "));
   }
   await ctx.close();
+  if (tempServer) await tempServer.close().catch(() => {});
 }
 await browser.close();
 console.log(`\n汇总：BAD ${bad} / SKIP ${skipped}（SKIP 不计失败）`);
