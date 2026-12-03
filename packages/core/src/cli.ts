@@ -9,6 +9,7 @@ import { health } from "./verify/health";
 import { assessFeasibility } from "./verify/feasibility";
 import { analyzeRebuildPlan, renderRebuildMarkdown } from "./plan/rebuild-plan";
 import { isErrorStatus, errorStatusLabel } from "./util/page-status";
+import { pickEntryFile } from "./util/entry-file";
 import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture } from "./ir/schema";
@@ -442,7 +443,20 @@ async function main(): Promise<void> {
     }
     const rebuiltDir = path.join(await resolveJobDir(rebuiltJob, flags.out ?? "jobs", "capture.json"), flags["rebuilt-sub"] ?? "out");
     const baseHtmlRel = flags["base-html"] ?? baseMeta.htmlRel ?? "index.html";
-    const rebuiltEntry = flags["rebuilt-entry"] ?? "index.html";
+    // 重建侧入口：**默认从产物的 kage.manifest.json 读**（R63）。
+    // 原来硬编码 "index.html" —— 而 build 产物按路由命名（`zh-CN/index.html` /
+    // `quick-start.html`），于是 `kage diff a b` 必然报「重建入口不存在」，
+    // 用户得自己去翻 manifest 再手敲 --rebuilt-entry。实测踩到。
+    let rebuiltEntry = flags["rebuilt-entry"];
+    if (!rebuiltEntry) {
+      let man: string | null = null;
+      try {
+        man = await readFile(path.join(rebuiltDir, "kage.manifest.json"), "utf8");
+      } catch {
+        /* 老产物无 manifest */
+      }
+      rebuiltEntry = pickEntryFile(man);
+    }
     console.log(`\n基准 ${baseDir} :: ${baseHtmlRel}`);
     console.log(`重建 ${rebuiltDir} :: ${rebuiltEntry}\n`);
     const r = await diff({ baseSiteDir: baseDir, baseHtmlRel, rebuiltDir, rebuiltEntry });
