@@ -1,6 +1,6 @@
 # 文档索引
 
-> **53 篇文档（01~53）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **54 篇文档（01~54）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -119,6 +119,7 @@
 | [51](51-SSE断线续传口径.md) | 第42轮：`Last-Event-ID` 已最新时不再重复推快照；5 条 SSE 契约测试（全新/落后/正好/空缓冲/裁剪）|
 | [52](52-批次1-capture-code-review.md) | 批次1/5：capture 模块审查；MIME 表两处维护收敛到 `util/mime.ts`（Web 预览缺 15 项）|
 | [53](53-批次2-codegen-code-review.md) | 批次2/5：codegen 审查；产物 `href` 未做协议白名单（`javascript:` 点开即执行）→ `util/urlattr.ts` |
+| [54](54-批次3-verify-code-review.md) | 批次3/5：verify 审查；移动端 WARN 把桌面 FAIL 降级（假绿）+ checkRefs 不剥 query（假红）|
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 

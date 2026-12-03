@@ -56,6 +56,7 @@
 | 45 | `fix(第42轮): SSE 断线续传不重复` | 缺陷 | `51` | `Last-Event-ID` 已最新时不再推重复快照；5 条 SSE 契约测试 |
 | 46 | `refactor(第43轮): MIME 单一来源` | 缺陷 | `52` | Web 预览 MIME 缺 15 项（webp/gif/avif/ttf/mp4/wasm）；收敛到 `util/mime.ts` |
 | 47 | `fix(第44轮): 产物 URL 协议白名单` | 安全 | `53` | `javascript:`/`vbscript:`/`data:text/html` 被原样写入产物 href；新增 `util/urlattr.ts` |
+| 48 | `fix(第45轮): verify 判定口径` | 缺陷 | `54` | 移动端 WARN 降级桌面 FAIL（假绿）；checkRefs 不剥 query（假红）|
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -188,6 +189,7 @@
 | SSE 补发 | 客户端已最新也再推一次快照 | **`lastId >= seq` 时不推** | 实测 `Last-Event-ID=3` 仍收到 seq 3（`docs/51`）|
 | MIME 表 | `capture/serve.ts` 24 项、`web/server.ts` 9 项 | **`util/mime.ts` 单一来源 + `contentTypeFor()`** | Web 预览下 webp/gif/avif 变 octet-stream（`docs/52`）|
 | 产物 URL 属性 | `esc()` 后原样写入，不校验协议 | **`isSafeLinkHref` / `isSafeResourceSrc` 白名单 + 归一化** | `javascript:` 链接点开即执行（`docs/53`）|
+| e2e 判定 | 移动端分支提前 return WARN | **移动端只记备注；status=max(桌面,移动端)** | 桌面 50 分 + 移动端退化被判 WARN（放过 FAIL，`docs/54`）|
 
 ---
 

@@ -6,8 +6,8 @@
  * 抽成纯函数后，规则本身可以被 10 行单测精确约束，脚本只负责收集数据。
  *
  * 判定优先级（**从「最能解释原因」到「最笼统」**）：
- * 1. 移动端失败 → WARN（移动端是次要口径，不单独判 FAIL）
- * 2. 移动端偏离超容差 → WARN
+ * 1. 移动端失败/偏离超容差 → **只记 mobileStatus/mobileNote，不决定整行状态**
+ *    （移动端是次要口径：它不该单独判 FAIL，**更不该把桌面的 FAIL 降级成 WARN**）
  * 3. 命名不符 → FAIL（结构性问题，最能解释分数异常）
  * 4. 产物引用缺失 → FAIL（同上）
  * 5. **我方素材下载失败** → 大面积 FAIL / 少量 WARN（源站 404 不算，见 util/asset-error.ts）
@@ -83,24 +83,21 @@ export function judgeRow(input: VerdictInput): Verdict {
   let mobileStatus: MobileStatus = input.mobileStatus;
   let mobileNote = input.mobileNote ?? "";
 
-  // ---- 移动端（次要口径：只 WARN，不单独判 FAIL）----
+  // ---- 移动端（次要口径）----
+  //
+  // ⚠️ 只负责「自己的备注」，**不 return**。
+  // 实测缺陷（R45）：旧实现在这里直接返回 WARN，于是「桌面 50 分（远低于 Gate 1）
+  // + 移动端退化」被整体判成 WARN —— 门禁放行了一个本该 FAIL 的产物。
+  // 桌面是主口径，它的 FAIL 绝不能被次要口径的 WARN 覆盖。
   if (mobileStatus === "ERROR") {
-    return {
-      status: "WARN",
-      note: mobileNote || "移动端失败",
-      mobileStatus,
-      mobileNote,
-    };
-  }
-  if (mobileDelta !== null && mobileDelta < -mobileTolerance) {
+    mobileStatus = "WARN";
+    mobileNote = mobileNote || "移动端失败";
+  } else if (mobileDelta !== null && mobileDelta < -mobileTolerance) {
     mobileStatus = "WARN";
     mobileNote = `移动端退化 ${signed(mobileDelta)}，超过容差 ${mobileTolerance}`;
-    return { status: "WARN", note: mobileNote, mobileStatus, mobileNote };
-  }
-  if (mobileDelta !== null && mobileDelta > mobileTolerance) {
+  } else if (mobileDelta !== null && mobileDelta > mobileTolerance) {
     mobileStatus = "WARN";
     mobileNote = `移动端高于基线 ${signed(mobileDelta)}，超过容差 ${mobileTolerance}（基线过期？）`;
-    return { status: "WARN", note: mobileNote, mobileStatus, mobileNote };
   }
 
   // ---- 结构性问题（最能解释分数异常，优先报）----
@@ -177,5 +174,10 @@ export function judgeRow(input: VerdictInput): Verdict {
     };
   }
 
+  // 桌面全部通过 → 若移动端有告警，整行按「取最差」记为 WARN；
+  // 桌面 FAIL 的分支已在上面直接返回，移动端不会把它们降级。
+  if (mobileStatus === "WARN") {
+    return { status: "WARN", note: mobileNote, mobileStatus, mobileNote };
+  }
   return { status: "PASS", note: "", mobileStatus, mobileNote };
 }

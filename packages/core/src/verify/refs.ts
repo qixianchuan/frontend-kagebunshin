@@ -19,6 +19,21 @@ export interface RefCheckResult {
  *   html 里的 src/href 相对 html 自身所在目录；
  *   css 里的 url() 相对 css 文件自身所在目录（常见错误是相对 out/ 算）。
  */
+/**
+ * 引用目标在磁盘上是否存在。
+ *
+ * 必须先剥掉 `?query` 与 `#hash` 再判断 —— 实测踩过假红（把「全对」误报成「缺失」）：
+ *   `assets/a.png?v=1`  文件明明存在，但拼上 `?v=1` 后 existsSync 为 false
+ *   `?page=2`           纯查询引用（同文档换参数），本来就没有对应文件
+ * 假红比假绿更伤门禁：它让「真的缺失」淹没在噪音里，几次之后没人再看这个检查。
+ */
+function refExists(baseDir: string, ref: string): boolean {
+  const clean = ref.split("#")[0]!.split("?")[0]!;
+  // 纯查询/纯哈希引用剥离后为空 —— 指向「当前文档」，不存在独立的缺失问题
+  if (clean === "") return true;
+  return existsSync(path.join(baseDir, clean));
+}
+
 export function checkRefs(
   outDir: string,
   entry: string,
@@ -38,7 +53,7 @@ export function checkRefs(
   for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
     const ref = m[1]!;
     if (isExternalUrl(ref)) continue;
-    if (!existsSync(path.join(htmlBaseDir, ref))) missing.push(`html:${ref}`);
+    if (!refExists(htmlBaseDir, ref)) missing.push(`html:${ref}`);
   }
 
   if (!cssRel) return { missing, checked };
@@ -57,7 +72,7 @@ export function checkRefs(
   // 会被静默跳过 —— missing 为空，但文件可能根本不存在（假绿）。
   for (const ref of iterCssUrls(css)) {
     if (isExternalUrl(ref)) continue;
-    if (!existsSync(path.join(cssBaseDir, ref))) missing.push(`css:${ref}`);
+    if (!refExists(cssBaseDir, ref)) missing.push(`css:${ref}`);
   }
 
   return { missing, checked };

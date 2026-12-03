@@ -83,23 +83,44 @@ describe("judgeRow · 结构性失败优先于分数", () => {
 });
 
 describe("judgeRow · 移动端（次要口径）", () => {
-  it("移动端 ERROR → WARN，不判 FAIL", () => {
+  it("移动端 ERROR：记 mobileNote，桌面正常时整行 WARN", () => {
     const v = run({ mobileStatus: "ERROR", mobileNote: "移动端失败：timeout" });
     expect(v.status).toBe("WARN");
     expect(v.note).toContain("timeout");
   });
 
-  it("移动端退化超容差 → WARN（不单独判 FAIL）", () => {
+  it("移动端退化超容差：记 mobileNote，桌面正常时整行 WARN", () => {
     const v = run({ mobileDelta: -4, mobileTolerance: 1.5 });
     expect(v.status).toBe("WARN");
     expect(v.mobileStatus).toBe("WARN");
     expect(v.note).toContain("移动端退化");
   });
 
-  it("移动端高于基线超容差 → WARN（不是 FAIL）", () => {
+  it("移动端高于基线超容差：记 mobileNote", () => {
     const v = run({ mobileDelta: 3, mobileTolerance: 1.5 });
     expect(v.status).toBe("WARN");
     expect(v.note).toContain("基线过期");
+  });
+
+  // ⚠️ 假绿回归（R45）：移动端是次要口径，绝不能把桌面的 FAIL 降级成 WARN
+  it("桌面低于 Gate1 + 移动端退化 → 仍是 FAIL（移动端不降级）", () => {
+    const v = run({ score: 50, mobileDelta: -4, mobileTolerance: 1.5 });
+    expect(v.status).toBe("FAIL");
+    expect(v.note).toContain("Gate 1");
+    expect(v.mobileStatus).toBe("WARN");
+    expect(v.mobileNote).toContain("移动端退化");
+  });
+
+  it("桌面退化超容差 + 移动端 ERROR → 仍是 FAIL", () => {
+    const v = run({ delta: -5, tolerance: 1.5, mobileStatus: "ERROR" });
+    expect(v.status).toBe("FAIL");
+    expect(v.note).toContain("退化");
+  });
+
+  it("桌面健康 + 移动端退化 → WARN（主因为移动端）", () => {
+    const v = run({ score: 99, mobileDelta: -3, mobileTolerance: 1.5 });
+    expect(v.status).toBe("WARN");
+    expect(v.note).toContain("移动端退化");
   });
 
   it("移动端正常 → mobileStatus 保持 PASS", () => {

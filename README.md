@@ -46,7 +46,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（53 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（54 篇怎么读）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -101,6 +101,7 @@
 | [docs/51-SSE断线续传口径.md](docs/51-SSE断线续传口径.md) | 第42轮：修 `Last-Event-ID` 重复推快照（已最新客户端不再收重复事件）| v1 |
 | [docs/52-批次1-capture-code-review.md](docs/52-批次1-capture-code-review.md) | 批次1/5：capture 审查；MIME 收敛到单一来源（Web 预览字体/图片/视频失效）| v1 |
 | [docs/53-批次2-codegen-code-review.md](docs/53-批次2-codegen-code-review.md) | 批次2/5：codegen 审查；产物 URL 协议白名单（`javascript:`/`data:text/html` 拦截）| v1 |
+| [docs/54-批次3-verify-code-review.md](docs/54-批次3-verify-code-review.md) | 批次3/5：verify 审查；修移动端降级桌面 FAIL（假绿）+ refs 查询串假红 | v1 |
 | [docs/42-素材失败分类与重试.md](docs/42-素材失败分类与重试.md) | 第31轮：素材失败分外部/我方，瞬时失败重试 1 次，我方失败纳入门禁 | v1 |
 | [docs/41-e2e基线与容差.md](docs/41-e2e基线与容差.md) | 第30轮：e2e 基线更中位 + 容差收紧（1.5/4.0）+ 退化判 FAIL | v1 |
 | [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
@@ -180,7 +181,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 659 个单测（46 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类）
+npm test                    # 663 个单测（46 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（粘 URL → 采集 → 生成 → 评分 → 下载 zip）http://127.0.0.1:5173
@@ -324,7 +325,7 @@ docs/                       规划与落地记录
 
 ### 质量保障
 
-- **659 个单测**（46 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/模板/状态机/flow/路径重写/serve 安全/内化差距
+- **663 个单测**（46 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/模板/状态机/flow/路径重写/serve 安全/内化差距
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）

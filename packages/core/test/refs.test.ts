@@ -88,3 +88,31 @@ describe("checkRefs", () => {
     expect(checkRefs(outDir, "bad.html", null).missing).toContain("html:assets/nope.png");
   });
 });
+
+/**
+ * 查询串与锚点（R45）。
+ *
+ * 实测缺陷：不剥 ?query/#hash，`assets/a.png?v=1` 被误报缺失（文件其实在）。
+ * 假红同样伤门禁：真缺失会淹没在噪音里，几次之后没人再看这个检查。
+ */
+describe("checkRefs · 查询串与锚点（R45）", () => {
+  it("带 ?v=1 的已存在文件不算缺失；真正缺失的仍报出；纯查询引用不报", async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), "kage-refs-q-"));
+    try {
+      await mkdir(path.join(d, "assets"), { recursive: true });
+      await writeFile(path.join(d, "assets", "a.png"), "x");
+      await writeFile(
+        path.join(d, "index.html"),
+        `<a href="#x">a</a><a href="mailto:a@b.com">m</a><a href="?page=2">q</a>
+         <img src="assets/a.png?v=1"><img src="assets/missing.png">`,
+      );
+      const r = checkRefs(d, "index.html", null);
+      expect(r.missing.some((m) => m.includes("a.png?v=1"))).toBe(false);
+      expect(r.missing.some((m) => m.includes("missing.png"))).toBe(true);
+      expect(r.missing.some((m) => m.includes("?page=2"))).toBe(false);
+      expect(r.checked.html).toBe(1);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+});
