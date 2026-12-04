@@ -702,13 +702,16 @@ async function main(): Promise<void> {
       ...(flags.channel === undefined ? {} : { channel: flags.channel }),
       determinismCheck: true,
     });
-    const pass = v.score >= 75;
+    // ⛔ 非空帧前置条件（R71）：两侧白屏时分数是假绿，不能算通过。
+    const blank = v.blankFrames.hasBlank;
+    const pass = v.score >= 75 && !blank;
     console.log(`
 ${pass ? "✔" : "✖"} 还原度 ${v.score}   （差异像素 ${v.diffPixels} / ${v.totalPixels}，${(v.ratio * 100).toFixed(2)}%）
   原图      ${v.originalSize.width}×${v.originalSize.height}
   分身      ${v.renderSize.width}×${v.renderSize.height}
   对比      ${path.join(out.dir, "out", "diff.png")}
-  Gate 1    要求 ≥75 —— ${pass ? "通过" : "未通过，按规划应回去补采集，不要往下写生成"}`);
+  Gate 1    要求 ≥75 —— ${pass ? "通过" : blank ? "未通过（空帧）" : "未通过，按规划应回去补采集，不要往下写生成"}`);
+    if (blank) console.log(`  ⛔ 空帧   ${v.blankFrames.reason}\n           ${v.blankFrames.advice}`);
 
     // ⛔ 确定性结论必须让用户看见（R67）：分数可复现才是分数，不可复现就只是个带小数点的随机数。
     if (v.determinism) {

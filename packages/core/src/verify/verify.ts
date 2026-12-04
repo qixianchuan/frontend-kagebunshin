@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
+import { censusPng, judgeBlankFrames, type BlankFrameVerdict } from "./frame-census";
 import { chromium, type Browser } from "playwright-core";
 import { loadCapture } from "../ir/schema";
 import { strictRelPath, isInsideDir } from "../util/pathsafe";
@@ -40,6 +41,12 @@ export interface VerifyResult {
    * 此时**本次比对的全部像素数字都不可信**，因为前提已破。
    */
   determinism: { pass: boolean; firstDiffPixels: number; secondDiffPixels: number } | null;
+  /**
+   * 帧普查（R71，verification-gates §1.3 / readable-source §4.4）。
+   * ⛔ 非空帧前置条件：两侧都白屏时「差异 0」在数学上成立但毫无意义。
+   * hasBlank=true 时，本次比对的分数**不可作为通过依据**。
+   */
+  blankFrames: BlankFrameVerdict;
 }
 
 const VERIFY_ARGS = [
@@ -245,6 +252,10 @@ export async function verifyJob(
   const a = cropTo(original, w, h);
   const b = cropTo(rendered, w, h);
 
+  // ⛔ 非空帧前置条件（R71）：在算差异**之前**先断言两边都有东西。
+  // 实测：两张全白图 → 差异 0 → 还原度 100 分。产物白屏时会给出满分。
+  const blankFrames = judgeBlankFrames(censusPng(original), censusPng(rendered));
+
   const diff = new PNG({ width: w, height: h });
   const diffPixels = pixelmatch(a.data, b.data, diff.data, w, h, { threshold: 0.1, includeAA: false });
   await writeFile(diffPath, PNG.sync.write(diff));
@@ -427,5 +438,6 @@ export async function verifyJob(
     renderSize: { width: rendered.width, height: rendered.height },
     report,
     determinism,
+    blankFrames,
   };
 }
