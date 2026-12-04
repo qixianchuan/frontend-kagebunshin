@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { censusPng, judgeBlankFrames, type BlankFrameVerdict } from "./frame-census";
+import { waitForSettle } from "../util/settle";
 import { chromium, type Browser } from "playwright-core";
 import { loadCapture } from "../ir/schema";
 import { strictRelPath, isInsideDir } from "../util/pathsafe";
@@ -209,7 +210,9 @@ export async function verifyJob(
       await page
         .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
         .catch(() => {});
-      await page.waitForTimeout(RENDER_SETTLE_MS);
+      // ⛔ 状态化 settle（R72）：不再固定等 RENDER_SETTLE_MS。
+      // RENDER_SETTLE_MS 保留为墙钟地板（语义不变），在它之上再要求签名连续不变。
+      await waitForSettle(page, { floorMs: RENDER_SETTLE_MS, capMs: 15_000 });
       await page.screenshot({ path: outPng, fullPage: true, timeout: 60_000 });
       docHeight =
         ((await page

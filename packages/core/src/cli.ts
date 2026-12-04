@@ -686,6 +686,16 @@ async function main(): Promise<void> {
       consistency = compareCaptures(out.result, second.result);
       const mark = consistency.verdict === "content" ? "✖" : consistency.verdict === "token" ? "~" : "✔";
       console.log(`  ${mark} ${consistency.reason}`);
+      // ⛔ 纪律 2：指纹不同 = 不可比，先报这个，再说内容结论
+      if (!consistency.comparable) {
+        console.log(`  ⚠ 不可比：${consistency.incomparableReason}`);
+        console.log(`     内容比较的结论（${consistency.verdict}）在这种情况下不可采信，应重采`);
+      }
+      // ⛔ 纪律 2：指纹不同 = 不可比，先报这个，再说内容结论
+      if (!consistency.comparable) {
+        console.log(`  ⚠ 不可比：${consistency.incomparableReason}`);
+        console.log(`     内容比较的结论（${consistency.verdict}）在这种情况下不可采信，应重采`);
+      }
       if (consistency.verdict === "content") {
         console.log(`  ⚠ ${consistency.advice}`);
         for (const s of consistency.samples) console.log(`     · ${s}`);

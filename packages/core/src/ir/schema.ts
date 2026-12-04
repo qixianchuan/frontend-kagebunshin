@@ -170,6 +170,17 @@ export const MetaSchema = z.object({
   capturedAt: z.string(),
   /** 采集耗时（毫秒），由 cli 侧回填 */
   timings: z.record(z.number()).default({}),
+  /**
+   * settle 的**可比性指纹**（R72，determinism.md §2.2 纪律 2）。
+   * 「两侧指纹不同就报不可比、要求重采，而不是给红或绿」——差分器据此判断两次采集是否同一状态。
+   * 可选：0.2 旧快照没有这个字段。
+   */
+  settleSignature: z.string().optional(),
+  /**
+   * settle 的**偏离登记**（R72，determinism.md §0.2.1：退回墙钟 settle 必须登记）。
+   * 写明本次 settle 依赖了墙钟地板成分以及为什么。可选。
+   */
+  settleDeviation: z.string().optional(),
 });
 export type CaptureMeta = z.infer<typeof MetaSchema>;
 

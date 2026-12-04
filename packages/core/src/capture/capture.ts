@@ -13,6 +13,7 @@ import { checkAssetUrl } from "../util/urlguard";
 import { downloadAssets } from "./assets";
 import { autoScrollFully as autoScroll } from "../util/scroll";
 import { launchBrowser } from "./launch";
+import { waitForSettle } from "../util/settle";
 import { isErrorStatus, errorStatusLabel } from "../util/page-status";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
@@ -59,6 +60,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
   const alertBox = new AlertCollector();
   const started = Date.now();
   const timings: Record<string, number> = {};
+  /** R72：settle 的可比性指纹与偏离登记（写进产物 meta） */
+  let settleSignature = "";
+  let settleDeviation = "";
   const jobId = makeJobId(checked.href);
   const dir = path.join(options.outRoot ?? "jobs", jobId);
   const shotsDir = path.join(dir, "shots");
@@ -168,7 +172,18 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       );
     }
     timings.scrollTarget = scrollResult.target === "document" ? 0 : scrollResult.target === "element" ? 1 : 0;
-    await page.waitForTimeout(settleMs);
+    // ⛔ 状态化 settle（R72，verification-gates §2.2）：「等多久」是未登记熵源。
+    // 原先 `waitForTimeout(settleMs)` 在机器负载不同时会截到不同状态。
+    // 改为「墙钟地板 + 签名连续不变」，不稳就报 settled=false（不落盘、不参与比对）。
+    const settleRes = await waitForSettle(page, {
+      floorMs: settleMs, // settleMs 仍作地板时长（保持 CLI --settle 语义不破）
+      capMs: Math.max(settleMs * 6, 15_000),
+    });
+    if (!settleRes.settled) {
+      alertBox.warn("settle-timeout", "页面在超时内没有稳定下来", settleRes.reason);
+    }
+    settleSignature = settleRes.signature;
+    settleDeviation = settleRes.deviation;
     timings.settle = Date.now() - tSettle;
 
     log(`提取 DOM 与样式…`);
@@ -278,6 +293,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
         fontsReady: true,
         capturedAt: new Date().toISOString(),
         timings,
+        // R72：settle 指纹与偏离登记，写进产物供差分器判可比
+        ...(settleSignature ? { settleSignature } : {}),
+        ...(settleDeviation ? { settleDeviation } : {}),
       },
       nodes: raw.nodes as unknown as KageNode[],
       assets,

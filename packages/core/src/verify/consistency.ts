@@ -51,6 +51,13 @@ export interface ConsistencyResult {
   /** 给用户的结论与建议 */
   reason: string;
   advice: string;
+  /**
+   * 可比性前置条件（R72，determinism.md §2.2 纪律 2）。
+   * 两次采集的 settle 指纹不同 → 不是同一状态，内容比较结论不可采信。
+   */
+  comparable: boolean;
+  /** 不可比原因（为空表示可比） */
+  incomparableReason: string;
 }
 
 /** 结构签名：tag + 深度序列（不含具体文本/尺寸，避免尺寸抖动误判） */
@@ -141,6 +148,16 @@ export function compareCaptures(a: CaptureResult, b: CaptureResult): Consistency
       "对其他访问者不成立 —— 还原度分数对它没有意义，不建议当静态页交付";
   }
 
+  // ⛔ 可比性前置条件（R72，determinism.md §2.2 纪律 2）：
+  // 两次采集的 settle 指纹不同 = 不是同一状态，内容比较结论无效。
+  // 「两个媒体状态可以各自稳定而互不可比」—— 给红或绿都是错的，只能报「不可比、要求重采」。
+  const settleA = a.meta.settleSignature;
+  const settleB = b.meta.settleSignature;
+  const comparable = !settleA || !settleB || settleA === settleB; // 旧快照无指纹时不阻断（但要说明）
+  const incomparableReason = comparable
+    ? ""
+    : `两次采集的 settle 指纹不同（${settleA} vs ${settleB}）—— 它们不是同一页面状态，内容比较结论不可采信`;
+
   return {
     verdict,
     nodes: [na.length, nb.length],
@@ -150,5 +167,7 @@ export function compareCaptures(a: CaptureResult, b: CaptureResult): Consistency
     samples,
     reason,
     advice,
+    comparable,
+    incomparableReason,
   };
 }
