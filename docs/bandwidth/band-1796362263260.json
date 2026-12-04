@@ -1,0 +1,71 @@
+{
+  "url": "https://cn.vuejs.org/",
+  "sessions": 4,
+  "ref": {
+    "validSessions": 3,
+    "droppedSessions": 1,
+    "samples": [
+      0,
+      0,
+      0
+    ],
+    "band": 0,
+    "diffPixels": [
+      0,
+      0,
+      0
+    ],
+    "totalPixels": 4425120
+  },
+  "rebuilt": {
+    "validSessions": 4,
+    "droppedSessions": 0,
+    "samples": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "band": 0,
+    "diffPixels": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "totalPixels": 4425120
+  },
+  "combined": {
+    "validSessions": 3,
+    "droppedSessions": 1,
+    "samples": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "band": 0,
+    "diffPixels": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "totalPixels": 4425120
+  },
+  "measuredAt": "2026-12-04T05:31:03.261Z"
+}
