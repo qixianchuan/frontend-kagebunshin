@@ -139,6 +139,11 @@ export async function runAll(
   const verified = await verifyJob(captured.dir, {
     ...(compareOptions.channel === undefined ? {} : { channel: compareOptions.channel }),
     ...(compareOptions.outDirName === undefined ? {} : { outDirName: compareOptions.outDirName }),
+    // ⛔ 默认开同侧确定性自检（determinism.md §0 的硬前提，R67）。
+    // 理由：分数若不可复现，它就是一个带小数点的随机数。此前只有 scripts/e2e.ts
+    // 与测试开了它，`kage all` 主路径没开 —— 于是用户拿到 98.8 分，无从知道它稳不稳。
+    // 代价：多一次渲染（约 1-2s）。这是**必须付**的，不是可选项。
+    determinismCheck: true,
   });
   return {
     captured,

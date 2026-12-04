@@ -659,7 +659,10 @@ async function main(): Promise<void> {
     if (flags["no-verify"]) return;
 
     console.log(`\n  · 渲染分身并比对…`);
-    const v = await verifyJob(out.dir, flags.channel);
+    const v = await verifyJob(out.dir, {
+      ...(flags.channel === undefined ? {} : { channel: flags.channel }),
+      determinismCheck: true,
+    });
     const pass = v.score >= 75;
     console.log(`
 ${pass ? "✔" : "✖"} 还原度 ${v.score}   （差异像素 ${v.diffPixels} / ${v.totalPixels}，${(v.ratio * 100).toFixed(2)}%）
@@ -667,6 +670,16 @@ ${pass ? "✔" : "✖"} 还原度 ${v.score}   （差异像素 ${v.diffPixels} /
   分身      ${v.renderSize.width}×${v.renderSize.height}
   对比      ${path.join(out.dir, "out", "diff.png")}
   Gate 1    要求 ≥75 —— ${pass ? "通过" : "未通过，按规划应回去补采集，不要往下写生成"}`);
+
+    // ⛔ 确定性结论必须让用户看见（R67）：分数可复现才是分数，不可复现就只是个带小数点的随机数。
+    if (v.determinism) {
+      const d = v.determinism;
+      if (d.pass) {
+        console.log(`  可复现   ✔ 同产物渲染两次 0 像素差（同侧自检通过）`);
+      } else {
+        console.log(`  可复现   ✖ 同产物渲染两次差 ${d.secondDiffPixels} 像素 —— 分数含噪声，不可当作门用`);
+      }
+    }
     printReport(v.report);
     if (!pass) process.exitCode = 3;
     return;
