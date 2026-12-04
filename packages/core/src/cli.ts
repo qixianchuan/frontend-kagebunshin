@@ -10,6 +10,8 @@ import { assessFeasibility } from "./verify/feasibility";
 import { analyzeRebuildPlan, renderRebuildMarkdown } from "./plan/rebuild-plan";
 import { isErrorStatus, errorStatusLabel } from "./util/page-status";
 import { pickEntryFile } from "./util/entry-file";
+import { compareCaptures, type ConsistencyResult } from "./verify/consistency";
+import { rm } from "node:fs/promises";
 import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
 import { CaptureResultSchema, loadCapture } from "./ir/schema";
@@ -657,6 +659,30 @@ async function main(): Promise<void> {
     printAlerts(res.alerts);
 
     if (flags["no-verify"]) return;
+
+    // ---- 双抓一致性（R68，scope-and-fingerprint §2 步骤 2）----
+    // 判级树把「双抓内容级差异」列为 D 类信号：那意味着确定性验收彻底断裂
+    // （你克隆的是抓到的那一版，对其他访问者不成立）。
+    // 本仓原先所有可做性信号都来自**一次**采集，这个问题从来没被问过。
+    // 成本：多一次采集（约 2-5s）。放在 verify 之前，因为它可能直接改变结论的可信度。
+    console.log(`\n  · 双抓一致性（同 URL 再采一次，比内容是否稳定）…`);
+    let consistency: ConsistencyResult | null = null;
+    const tmpRoot = path.join(out.dir, ".recheck");
+    try {
+      const second = await capture({ ...captureRequestFromFlags(url, flags), outRoot: tmpRoot });
+      consistency = compareCaptures(out.result, second.result);
+      const mark = consistency.verdict === "content" ? "✖" : consistency.verdict === "token" ? "~" : "✔";
+      console.log(`  ${mark} ${consistency.reason}`);
+      if (consistency.verdict === "content") {
+        console.log(`  ⚠ ${consistency.advice}`);
+        for (const s of consistency.samples) console.log(`     · ${s}`);
+      }
+    } catch (e) {
+      // 第二次采集失败不该让整条流水线挂掉 —— 但要如实说「没测成」，不假装一致
+      console.log(`  ⚠ 双抓未完成（${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 80) : "未知错误"}）—— 内容稳定性本次未经检验`);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    }
 
     console.log(`\n  · 渲染分身并比对…`);
     const v = await verifyJob(out.dir, {
