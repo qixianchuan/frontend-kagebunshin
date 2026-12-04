@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "回归集：覆盖不同渲染难点的站点。baseline / mobileBaseline 为 flow 默认开启（R23 起）后连续 3 次实测的中位数（桌面 1440 / 移动 375），2026-12-02 第 30 轮更新。tolerance 为单站容差：稳定站点 1.5（实测波动 ≤0.1，留 15 倍余量）；people 为 4.0（门户首页广告位双峰：4 次实测 92.6/92.7/95.8/95.9，合法波动 3.3，该站无法检测 <4 分退化，是测量极限而非设计取舍）。判定规则见 packages/core/src/verify/verdict.ts：退化超容差 → FAIL；高于基线超容差 → WARN（基线过期）。",
+  "note": "回归集：覆盖不同渲染难点的站点。baseline / mobileBaseline 为 flow 默认开启（R23 起）后连续 3 次实测的中位数（桌面 1440 / 移动 375），2026-12-02 第 30 轮更新。tolerance 为单站容差：稳定站点 1.5（实测波动 ≤0.1，留 15 倍余量）；people 为 4.0（⚠ R73 复核后：原「双峰」判断有误，92.3~92.7 是 IR 0.1 时代数据、96.4 是 IR 0.2+flow 后数据，不是同一口径下的抖动。现口径连跑 5 次全 96.4。tolerance 保留 4.0 仅为保守，收窄需先量带宽）。判定规则见 packages/core/src/verify/verdict.ts：退化超容差 → FAIL；高于基线超容差 → WARN（基线过期）。",
   "sites": [
     {
       "id": "example",
@@ -43,9 +43,10 @@
       "url": "http://www.people.com.cn/",
       "type": "门户（9318px 长页）",
       "expect": "index.html",
-      "baseline": 95.8,
+      "baseline": 96.4,
       "tolerance": 4.0,
-      "mobileBaseline": 95.7
+      "mobileBaseline": 95.7,
+      "note": "R73 复核：IR 0.2 + flow 默认开后连跑 5 次全 96.4（高度稳定）。原 baseline 95.8 / tolerance 4.0 是 IR 0.1 时代（flow 未默认开、文档高 9318）的口径，已过期。baseline 更新为 96.4。⚠ tolerance 仍保留 4.0：过宽只意味着「检测不了 <4 分退化」，收窄需先按 §1.3.2 量自比带宽，本轮不做。历史双峰 92.3~96.5 经查是 IR 0.1→0.2 的口径变化，不是渲染抖动。"
     },
     {
       "id": "element-plus",

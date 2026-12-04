@@ -14,6 +14,7 @@ import { downloadAssets } from "./assets";
 import { autoScrollFully as autoScroll } from "../util/scroll";
 import { launchBrowser } from "./launch";
 import { waitForSettle } from "../util/settle";
+import { NO_ANIM_CSS } from "./no-anim-css";
 import { isErrorStatus, errorStatusLabel } from "../util/page-status";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
@@ -44,8 +45,6 @@ export interface CaptureOutput {
   /** 非致命问题（冻结样式注入失败等），由调用方决定如何展示 */
   alerts: readonly Alert[];
 }
-
-const NO_ANIM_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}`;
 
 
 
@@ -148,6 +147,10 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     // 动画中间帧，像素分与人工看都会抖 —— 不是「无所谓」的失败。
     try {
       await page.addStyleTag({ content: NO_ANIM_CSS });
+      // ⚠ R73 曾尝试在这里冻结 Swiper 自动播放，实测**在 people 上不生效**
+      // （老版 Swiper 不把实例挂 el.swiper，选择器一个都没命中），
+      // 且逐站检查 3 个真实站均未触发 → 已回退，不留死代码。
+      // 结论：本仓的 CSS 冻结覆盖不到 JS 定时器轮播，这是**已知边界**，登记在 docs/83。
     } catch (err) {
       alertBox.warn(
         "freeze-style-failed",
@@ -203,7 +206,12 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     // 只截图不出分身，是之前明确的盲区——移动端还原度完全未知。这里补上快照，
     // 让 out-mobile/ 有据可依（也顺手验证了「同一套采集脚本在窄视口是否还准」）。
     await page.setViewportSize(mobileViewport);
-    await page.waitForTimeout(600);
+    // ⛔ 改视口会触发重排 + 懒加载（响应式图/媒体查询），固定 600ms 同样是固定 sleep（R73）。
+    // 用状态化 settle：地板 600ms（保持原语义）+ 签名连续不变。
+    const mobileSettle = await waitForSettle(page, { floorMs: 600, capMs: 15_000 });
+    if (!mobileSettle.settled) {
+      alertBox.warn("mobile-settle-timeout", "移动端视口切换后页面未稳定", mobileSettle.reason);
+    }
     const shot375 = path.join(shotsDir, `${mobileViewport.width}.png`);
     await page.screenshot({ path: shot375, fullPage: true, animations: "disabled", timeout: 60_000 });
     shots[String(mobileViewport.width)] = `shots/${mobileViewport.width}.png`;

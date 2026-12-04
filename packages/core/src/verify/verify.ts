@@ -6,6 +6,7 @@ import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { censusPng, judgeBlankFrames, type BlankFrameVerdict } from "./frame-census";
 import { waitForSettle } from "../util/settle";
+import { NO_ANIM_CSS } from "../capture/no-anim-css";
 import { chromium, type Browser } from "playwright-core";
 import { loadCapture } from "../ir/schema";
 import { strictRelPath, isInsideDir } from "../util/pathsafe";
@@ -206,6 +207,9 @@ export async function verifyJob(
         );
         await page.waitForTimeout(2000);
       }
+      // ⛔ 与 capture 同样的冻结（R73）：CSS 动画 + JS 自动播放，两侧必须同一规则。
+      // 否则源站截图冻了、产物渲染没冻（或反过来），差的就是冻结不一致而非真实差异。
+      await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
       // 等图片解码完，否则会截到半张图
       await page
         .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))

@@ -8,6 +8,7 @@ import { iterCssUrls } from "../util/cssurl";
 import { makeJobId } from "../util/hash";
 import { autoScrollFully } from "../util/scroll";
 import { launchBrowser } from "./launch";
+import { waitForSettle } from "../util/settle";
 import { errorStatusWarning } from "../util/page-status";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath } from "./rewrite";
 
@@ -381,7 +382,15 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     if (!scrollRes.scrollable) {
       warnings.push("页面没有可滚动区域：若是单屏页属正常；若原站需滚动才出内容，归档可能只含首屏");
     }
-    await page.waitForTimeout(settleMs);
+    // ⛔ 状态化 settle（R73）：与 capture 同型判据，R72 只改了 capture，漏了这里。
+    // 「同一判断两处实现 → 只改一处」是本会话第 5 次踩到，这次一并收敛。
+    const settleRes = await waitForSettle(page, {
+      floorMs: settleMs,
+      capMs: Math.max(settleMs * 6, 15_000),
+    });
+    if (!settleRes.settled) {
+      warnings.push(`页面在超时内没有稳定下来：${settleRes.reason}`);
+    }
 
     const finalUrl = page.url(); // 稍后预热会改 URL，故先用变量固定（见下）
     const title = await page.title().catch(() => "");
