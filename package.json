@@ -18,7 +18,8 @@
     "web": "tsx packages/web/src/server.ts",
     "typecheck:web": "tsc -p packages/web/tsconfig.json --noEmit",
     "typecheck:all": "npm run typecheck && npm run typecheck:web",
-    "check-docs": "node scripts/check-docs.mjs"
+    "check-docs": "node scripts/check-docs.mjs",
+    "verify-offline": "node scripts/verify-offline.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
