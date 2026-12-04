@@ -11,6 +11,7 @@ import { analyzeRebuildPlan, renderRebuildMarkdown } from "./plan/rebuild-plan";
 import { isErrorStatus, errorStatusLabel } from "./util/page-status";
 import { pickEntryFile } from "./util/entry-file";
 import { compareCaptures, type ConsistencyResult } from "./verify/consistency";
+import { preflight } from "./capture/preflight";
 import { rm } from "node:fs/promises";
 import { type TranspileResult } from "./codegen/transpile";
 import { extractDesignSystem } from "./distill/tokens";
@@ -643,6 +644,18 @@ async function main(): Promise<void> {
 
   if (cmd === "all") {
     const url = requireUrl(rest[0], "kage all <url>");
+    // ⛔ 采集前预检（R70，scope-and-fingerprint §2 步骤 1/3 的 X 分项）。
+    // 一次完整采集实测 3.7s（小站）~20s+（复杂站），会在发现「这是 404」之前
+    // 先启动浏览器、滚整页、下素材、截两次图。一次 GET 就能提前拦掉。
+    console.log(`\n  · 采集前预检…`);
+    const pre = await preflight(url);
+    console.log(`  ${pre.ok ? "✔" : "✖"} ${pre.reason}`);
+    if (!pre.ok) {
+      console.error(`\n✖ 预检未通过，已停止（未启动浏览器、未下载任何资源）`);
+      console.error(`  ${pre.advice}`);
+      process.exitCode = 4;
+      return;
+    }
     // 采集参数走同一个归一化函数，不再与 capture 命令各写一遍
     const out = await capture({
       ...captureRequestFromFlags(url, flags),
