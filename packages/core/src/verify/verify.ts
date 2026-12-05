@@ -6,8 +6,8 @@ import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { censusPng, judgeBlankFrames, type BlankFrameVerdict } from "./frame-census";
 import { waitForSettle } from "../util/settle";
+import { launchBrowser } from "../capture/launch";
 import { NO_ANIM_CSS } from "../capture/no-anim-css";
-import { chromium, type Browser } from "playwright-core";
 import { loadCapture } from "../ir/schema";
 import { strictRelPath, isInsideDir } from "../util/pathsafe";
 import { checkRefs } from "./refs";
@@ -49,37 +49,6 @@ export interface VerifyResult {
    * hasBlank=true 时，本次比对的分数**不可作为通过依据**。
    */
   blankFrames: BlankFrameVerdict;
-}
-
-const VERIFY_ARGS = [
-  "--hide-scrollbars",
-  "--font-render-hinting=none",
-  "--disable-lcd-text",
-  "--force-device-scale-factor=1",
-];
-
-/**
- * 启动用于渲染分身的浏览器。
- * 顺序与采集侧一致：显式 channel → 本机 chrome → msedge → Playwright 自带内核。
- * 内置内核未安装时会给出安装提示，而不是把「环境缺失」误报成「还原度失败」。
- */
-async function launchForVerify(channel?: string): Promise<Browser> {
-  const candidates = channel ? [channel] : ["chrome", "msedge", ""];
-  const errors: string[] = [];
-  for (const c of candidates) {
-    try {
-      return await chromium.launch({
-        headless: true,
-        args: VERIFY_ARGS,
-        ...(c ? { channel: c } : {}),
-      });
-    } catch (err) {
-      errors.push(`${c || "bundled"}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
-    }
-  }
-  throw new Error(
-    `无法启动用于比对的浏览器：\n  ${errors.join("\n  ")}\n提示：装一个 Chrome，或用 --channel 指定，或执行 npx playwright install chromium`,
-  );
 }
 
 /**
@@ -186,7 +155,7 @@ export async function verifyJob(
   ): Promise<{ docHeight: number; structure: Array<{ tag: string; depth: number }> }> => {
     let docHeight = 0;
     let structure: Array<{ tag: string; depth: number }> = [];
-    const browser = await launchForVerify(channel);
+    const browser = await launchBrowser(channel);
     try {
       const context = await browser.newContext({
         viewport: { width, height: 900 },

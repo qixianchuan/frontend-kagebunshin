@@ -32,6 +32,60 @@ export type MobileStatus = "PASS" | "WARN" | "ERROR";
 /** Gate 1：绝对下限。低于此分无论基线如何都判 FAIL。 */
 export const GATE1_MIN_SCORE = 75;
 
+/**
+ * 一个「布局状态」的基线。
+ *
+ * ## 为什么需要它（R74，verification-gates §1.3.2 纪律 3 + §1.1「状态化」）
+ *
+ * §1.3.2 纪律 3 原话：「**先判可比，再入带宽**：每次自比会话都要带一份可比性指纹
+ * （`docHeight`…），**指纹不同的会话直接丢弃重采，绝不平均进带宽** ——
+ * 那不是『稍微宽一点的噪声』，是**另一个布局**。」
+ *
+ * 实测（R74 从 jobs/ 历史统计）：同一个 URL 会有多个合法 `docHeight`：
+ * - `cn.vuejs.org`：3073（n=38）为主，偶现 3145（n=1，差 72px → **另一个布局**）
+ * - `people.com.cn`：9453（n=45）与 9318（n=20）—— 源站**两个真实状态**，差 135px
+ * - `apple.com.cn`：4627（n=45）与 1625（n=4，只加载了首屏 → 采集失败）
+ *
+ * 把这些混在一起算一个容差，就会把「布局差」当成「噪声」，
+ * 于是 either 误报 FAIL、or 把容差撑到失去检测能力。
+ */
+export interface LayoutBaseline {
+  /** 该布局的文档高度（px） */
+  docHeight: number;
+  /** 该布局下的基线分数 */
+  baseline: number;
+  /** 该布局下的容差（分） */
+  tolerance: number;
+  /** 记录依据（样本数等），供复核 */
+  note?: string;
+}
+
+/** 两个文档高在多大相对差异内视为「同一布局」。默认 1%（实测：3066 vs 3073 差 0.23% 属微抖；9318 vs 9453 差 1.43% 属不同布局） */
+export const LAYOUT_MATCH_RATIO = 0.01;
+
+/**
+ * 纯函数：把本次采集的 docHeight 匹配到某个已知布局。
+ *
+ * 返回 `null` 表示**不匹配任何已知布局** → 这次采集「不可比」，
+ * 应该报 SKIP 并要求重采，而不是给红或绿（§2.2 纪律 2 原话）。
+ */
+export function matchLayout(
+  docHeight: number | undefined,
+  layouts: readonly LayoutBaseline[] | undefined,
+): LayoutBaseline | null {
+  if (!docHeight || !layouts || layouts.length === 0) return null;
+  let best: LayoutBaseline | null = null;
+  let bestRatio = Infinity;
+  for (const l of layouts) {
+    const ratio = Math.abs(docHeight - l.docHeight) / Math.max(l.docHeight, 1);
+    if (ratio <= LAYOUT_MATCH_RATIO && ratio < bestRatio) {
+      best = l;
+      bestRatio = ratio;
+    }
+  }
+  return best;
+}
+
 export interface VerdictInput {
   /** 桌面分数相对基线的偏差（分）。null = 无基线 */
   delta: number | null;
@@ -58,6 +112,14 @@ export interface VerdictInput {
   mobileDelta: number | null;
   mobileTolerance: number;
   mobileNote?: string;
+  /**
+   * 本次采集是否与基线**可比**（R74）。
+   * false 时判定为 SKIP（不可比、要求重采），**不给红也不给绿** ——
+   * 「两个布局可以各自稳定而互不可比」（verification-gates §2.2）。
+   */
+  comparable?: boolean;
+  /** 不可比的原因（comparable=false 时应给出） */
+  incomparableReason?: string;
 }
 
 export interface Verdict {
@@ -70,6 +132,16 @@ export interface Verdict {
 const signed = (v: number | null): string => (v === null ? "-" : v > 0 ? `+${v}` : String(v));
 
 export function judgeRow(input: VerdictInput): Verdict {
+  // ⛔ 可比性前置条件（R74，§2.2 纪律 2）：不可比时不给红也不给绿，只报「要求重采」。
+  // 判成 FAIL 会让一次无关的布局变化看起来像退化；判成 PASS 会把真退化藏起来。
+  if (input.comparable === false) {
+    return {
+      status: "SKIP",
+      note: `不可比：${input.incomparableReason ?? "文档高不在已知布局内"}（应重采，不计入通过/失败）`,
+      mobileStatus: "PASS",
+      mobileNote: "",
+    };
+  }
   const {
     delta,
     tolerance,

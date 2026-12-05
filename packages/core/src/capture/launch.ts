@@ -30,6 +30,11 @@ export const DEFAULT_LAUNCH_ARGS = [
   "--force-device-scale-factor=1",
   "--disable-dev-shm-usage",
   "--disable-blink-features=AutomationControlled",
+  // ⛔ 确定性必需（R74）：GPU 光栅化路径会让文字抗锯齿在不同运行间微差。
+  // 实测 people 9588px 页面：不加此参数时「同一产物渲染两次」差异 875 像素（3/5 次复现），
+  // 加上后 3 次全部 0 差异。确定性自检（R67）会因此把分数判为不可信。
+  // 代价：软件光栅略慢；但「可复现」优先于「快」。
+  "--disable-gpu",
 ] as const;
 
 /**
@@ -52,5 +57,7 @@ export async function launchBrowser(channel?: string): Promise<Browser> {
       errors.push(`${c || "bundled"}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
     }
   }
-  throw new Error(`无法启动浏览器：\n  ${errors.join("\n  ")}`);
+  throw new Error(
+    `无法启动浏览器：\n  ${errors.join("\n  ")}\n提示：装一个 Chrome，或用 --channel 指定，或执行 npx playwright install chromium`,
+  );
 }

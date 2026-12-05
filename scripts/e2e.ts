@@ -5,7 +5,7 @@ import { capture } from "../packages/core/src/capture/capture";
 import { transpile } from "../packages/core/src/codegen/transpile";
 import { checkRefs } from "../packages/core/src/verify/refs";
 import { verifyJob } from "../packages/core/src/verify/verify";
-import { judgeRow } from "../packages/core/src/verify/verdict";
+import { judgeRow, matchLayout, type LayoutBaseline } from "../packages/core/src/verify/verdict";
 import { summarizeAssetFails } from "../packages/core/src/util/asset-error";
 
 /**
@@ -119,6 +119,29 @@ for (const site of sites) {
         `确定性自检失败：同一产物两次渲染差异 ${v.determinism.secondDiffPixels} 像素（应为 0），本次分数不可信`,
       );
     }
+    // ⛔ 布局匹配（R74，§1.3.2 纪律 3）：docHeight 不在已知布局内 → 不可比，SKIP 而非 FAIL。
+    // 实测：cn.vuejs.org 主状态 3073px、偶现 3145px；people 有 3 个真实布局 9453/9318/9588px。
+    // 必须**先定布局、再用该布局的 baseline 算 delta** —— 否则拿主状态基线去比另一个布局的分数，
+    // 得到的 delta 是「两个布局之差」，不是「退化」（实测踩到：9588px 状态 97.0 被显示成 Δ+0.6）。
+    const capMeta = JSON.parse(readFileSync(path.join(cap.dir, "capture.json"), "utf8")) as {
+      meta?: { scrollHeight?: number };
+    };
+    const docHeight = capMeta.meta?.scrollHeight;
+    const layouts = (site as { layouts?: LayoutBaseline[] }).layouts;
+    let comparable: boolean | undefined;
+    let incomparableReason: string | undefined;
+    let effectiveTolerance = site.tolerance ?? DEFAULT_TOLERANCE;
+    if (layouts && layouts.length > 0 && docHeight) {
+      const m = matchLayout(docHeight, layouts);
+      if (!m) {
+        comparable = false;
+        incomparableReason = `本次文档高 ${docHeight}px，不在已知布局内（${layouts.map((l) => `${l.docHeight}px`).join(" / ")}）`;
+      } else {
+        comparable = true;
+        row.baseline = m.baseline;                 // 用该布局的基线
+        effectiveTolerance = m.tolerance;          // 用该布局的容差
+      }
+    }
     if (row.baseline !== null) row.delta = Math.round((v.score - row.baseline) * 10) / 10;
 
     // 移动端：build-mobile → 375 视口比对。
@@ -155,8 +178,10 @@ for (const site of sites) {
 
     // 判定：抽成纯函数 judgeRow（packages/core/src/verify/verdict.ts），
     // 脚本只收集数据。规则可单测，不用每次跑 1.5 分钟真站点才知道对不对。
-    const tolerance = site.tolerance ?? DEFAULT_TOLERANCE;
+    const tolerance = effectiveTolerance;
     const verdict = judgeRow({
+      ...(comparable === undefined ? {} : { comparable }),
+      ...(incomparableReason === undefined ? {} : { incomparableReason }),
       delta: row.delta,
       tolerance,
       nameOk: row.nameOk,
@@ -263,7 +288,7 @@ const summary = {
 };
 
 console.log(
-  `\n汇总：${summary.total} 站 · PASS ${summary.pass} / WARN ${summary.warn} / FAIL ${summary.fail} / ERROR ${summary.error} / SKIP ${summary.skip}（SKIP=外部站点不可达）`,
+  `\n汇总：${summary.total} 站 · PASS ${summary.pass} / WARN ${summary.warn} / FAIL ${summary.fail} / ERROR ${summary.error} / SKIP ${summary.skip}（SKIP=外部站点不可达 或 采集布局不在已知基线内）`,
 );
 console.log(
   `      桌面平均 ${summary.avgScore} · 移动端平均 ${summary.avgMobileScore}（覆盖 ${summary.mobileTested}/${summary.total} 站）`,
