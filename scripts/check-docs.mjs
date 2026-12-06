@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验九项（对齐 skill 要求 + 本仓库踩过的坑）
+ * ## 校验十项（对齐 skill 要求 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -21,7 +21,11 @@
  * 6. 落地记录的「下一步」若标注了「已完成」，其链接目标存在
  * 7. 文档无异常膨胀（>3000 行 = 疑似重复插入污染）
  * 8. 文档无连续重复行（同一行连续 ≥5 次 = 污染）
- *    （7/8 是第 26 轮加的：实测 docs/README 因反复追加同锚点膨胀到 16513 行）\n * 9. 文档无重复段落（≥4 行完全相同）—— 追加式脚本把整段复制多遍时抓出来\n * 9. 文档无重复段落（≥4 行完全相同）—— 追加式脚本把整段复制多遍时抓出来
+ *    （7/8 是第 26 轮加的：实测 docs/README 因反复追加同锚点膨胀到 16513 行）
+ * 9. 文档无重复段落（≥4 行完全相同）—— 追加式脚本把整段复制多遍时抓出来
+ * 10. 根 README.md 的文档索引覆盖 docs/ 全部文档且每篇恰好一次（第 75 轮加）
+ *    （第 75 轮实测：根 README 索引被追加式脚本复制出 28 行重复，docs/40 单篇重复 16 次，
+ *      而第 2 项只查 docs/README.md、第 8/9 项要求「连续/整段」相同，交错重复全部漏过，9/9 全 PASS）
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -250,9 +254,6 @@ check("文档无连续重复行污染", () => {
   return "无连续重复 ≥5 次";
 });
 
-// ---- 7) 文件行数异常（>3000 行 = 疑似重复污染）----
-// 实测踩过：docs/README.md 因反复追加同一锚点，指数级重复到 16513 行（1.6MB）。
-// 这类污染人眼扫不出来（前 40 行看起来完全正常），必须靠行数上限兜住。
 // ---- 9) 文档无重复段落（≥4 行完全相同的段落出现 >1 次）----
 // 为什么需要：`s.replace(old, old + new)` 这类追加写法一旦 new 里包含 old，
 // 每次执行都会把整段复制一遍（docs/README 16513 行、docs/22 的限制B 重复 2 次都是这个原因）。
@@ -281,6 +282,43 @@ check("文档无重复段落（≥4 行完全相同）", () => {
   return "无 ≥4 行重复段落";
 });
 
+// ---- 10) 根 README.md 的文档索引：覆盖全部文档且每篇恰好一次 ----
+// 为什么需要（第 75 轮）：
+//   根 README 的「## 文档」索引表曾出现 28 行重复（docs/40 单篇 16 次、docs/39 8 次），
+//   全表 111 行而实际只有 84 篇。当时 check-docs **9/9 全 PASS** —— 因为：
+//   - 第 2 项只校验 docs/README.md 的索引，不看根 README；
+//   - 第 8 项要求**连续** ≥5 行相同，这里是 37~42 交错重复，永远凑不出连续 5 行；
+//   - 第 9 项要求整段 ≥4 行**顺序完全相同**，交错重复同样躲过。
+//   索引表是「有哪些文档」的唯一入口，重复行会让人以为有 111 篇。按集合口径查：
+//   每篇 docs/NN-*.md 在索引行里出现次数必须 == 1。
+check("根 README 文档索引完整且不重复", () => {
+  const readme = path.join(ROOT, "README.md");
+  if (!existsSync(readme)) throw new Error("README.md 不存在");
+  const lines = readDoc(readme).split("\n");
+  // 只数索引表格行（`| [docs/xx-...](docs/xx-...md)`），正文里的交叉引用不算。
+  const rowRe = /^\|\s*\*{0,2}\s*\[docs\//;
+  const targets = [];
+  for (const line of lines) {
+    if (!rowRe.test(line)) continue;
+    const m = line.match(/\((docs\/[^)\s]+\.md)\)/);
+    if (m) targets.push(m[1]);
+  }
+  const actual = readdirSync(DOCS)
+    .filter((f) => /^[0-9]{2}-.*\.md$/.test(f))
+    .map((f) => `docs/${f}`)
+    .sort();
+  const count = new Map();
+  for (const t of targets) count.set(t, (count.get(t) ?? 0) + 1);
+  const missing = actual.filter((t) => !count.has(t));
+  const dup = [...count.entries()].filter(([t, n]) => n > 1 && actual.includes(t)).map(([t, n]) => `${t} ×${n}`);
+  const unknown = [...count.keys()].filter((t) => !actual.includes(t) && t !== "docs/README.md");
+  const problems = [];
+  if (missing.length) problems.push(`漏登记 ${missing.length} 篇:\n    ${missing.join("\n    ")}`);
+  if (dup.length) problems.push(`重复登记 ${dup.length} 篇:\n    ${dup.join("\n    ")}`);
+  if (unknown.length) problems.push(`指向不存在的文档:\n    ${unknown.join("\n    ")}`);
+  if (problems.length) throw new Error(problems.join("\n  "));
+  return `${actual.length} 篇各登记 1 次（索引行 ${targets.length} 行）`;
+});
 // ---- 输出 ----
 const logDir = path.join(DOCS, "verify");
 mkdirSync(logDir, { recursive: true });

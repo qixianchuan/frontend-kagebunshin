@@ -58,7 +58,7 @@
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 461**）+ 6 站 E2E + 移动端 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 868**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
@@ -70,7 +70,7 @@
 | [docs/19-内容保真度审计.md](docs/19-内容保真度审计.md) | 保真度审计：交互全丢/SVG 不可逆丢失等 5 个像素分掩盖的缺陷 | v1 |
 | [docs/20-D6-模板与可读类名.md](docs/20-D6-模板与可读类名.md) | D6 五类模板识别 + 可读类名 + 判定注释（像素零变化） | v1 |
 | [docs/21-D10-D12-Web工作台.md](docs/21-D10-D12-Web工作台.md) | D10~D12 Web 工作台 5 屏 + SSE 断线续传 + 失败两出路 + zip 下载 | v1 |
-| [docs/23-MVP收尾与M1.5规划.md](docs/23-MVP收尾与M1.5规划.md) | **当前执行的计划**：D13 试用 + 混排文字方案 D + R18~R24 排期与 Gate | v2 |
+| [docs/23-MVP收尾与M1.5规划.md](docs/23-MVP收尾与M1.5规划.md) | **已归档**：R18~R24 全部落地（混排文字 60%→97%），仅供追溯当时的 Gate 设计 | v2 归档 |
 | [docs/24-R19-IR0.2与行盒采集.md](docs/24-R19-IR0.2与行盒采集.md) | R19：IR 0.2 flow 字段 + 采集端行盒，GA 闸门通过（49 容器 100%）| v1 |
 | [docs/25-R20-flow渲染与GB闸门.md](docs/25-R20-flow渲染与GB闸门.md) | R20：flow 渲染路径，GB 通过（文字 60.7%→89.2%、差异像素 −49%）| v1 |
 | [docs/26-扒源码路线.md](docs/26-扒源码路线.md) | `kage archive`：扒渲染后源码 + 资源 + 路径重写（文字 100%）| v1 |
@@ -132,34 +132,7 @@
 | [docs/82-状态化settle.md](docs/82-状态化settle.md) | 第72轮：状态化 settle（墙钟地板+签名稳定+偏差登记）| v1 |
 | [docs/83-settle收敛与假归因纠正.md](docs/83-settle收敛与假归因纠正.md) | 第73轮：settle 收敛 + 纠正两次假归因（回退无效代码）| v1 |
 | [docs/84-自比带宽接入门限.md](docs/84-自比带宽接入门限.md) | 第74轮：带宽接门限 + 状态化基线 + GPU 光栅化确定性修复 | v1 |
-| [docs/42-素材失败分类与重试.md](docs/42-素材失败分类与重试.md) | 第31轮：素材失败分外部/我方，瞬时失败重试 1 次，我方失败纳入门禁 | v1 |
-| [docs/41-e2e基线与容差.md](docs/41-e2e基线与容差.md) | 第30轮：e2e 基线更中位 + 容差收紧（1.5/4.0）+ 退化判 FAIL | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/38-判据稳健性二次验证.md](docs/38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）| v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/37-第26轮文档提升.md](docs/37-第26轮文档提升.md) | 第26轮文档提升：修 docs/README 16513 行污染 + 4 处过时 + 校验器加 2 项 | v1 |
-| [docs/38-判据稳健性二次验证.md](docs/38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）| v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/38-判据稳健性二次验证.md](docs/38-判据稳健性二次验证.md) | 第27轮：再验 6 新站，flow 最大降幅 −0.3、平均保真 98.5%（累计 18 站）| v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/39-清理死代码与固化严格检查.md](docs/39-清理死代码与固化严格检查.md) | 第28轮：清 8 处死代码 + 固化 noUnusedLocals/Parameters 进 tsconfig | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
-| [docs/40-CLI坏输入健壮性.md](docs/40-CLI坏输入健壮性.md) | 第29轮：CLI 坏输入健壮性，`resolveJobDir` 一处修复全局受益 | v1 |
+| [docs/85-第75轮文档对齐.md](docs/85-第75轮文档对齐.md) | 第75轮：文档与实况对齐（索引 28 行重复 / 两张基线表合一 / 未销账清单重写 / 校验器加第 10 项）| v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -212,7 +185,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 
 ```bash
 npm test                    # 868 个单测（72 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类）
-npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，基线 ±5 容差）
+npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按实测带宽 1.5）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（粘 URL → 采集 → 生成 → 评分 → 下载 zip）http://127.0.0.1:5173
 npm run e2e -- apple        # 只跑一站
@@ -222,17 +195,12 @@ npm run check-docs          # 文档一致性校验（断链/索引/旧值残留
 npm run check               # 一条命令跑全部：typecheck + 单测 + 文档校验
 ```
 
-**回归基线（2026-12-01）**
+**回归基线**（单一来源：`fixtures/regression.json` —— 它就是 e2e 门禁本身）
 
-| 站点 | 桌面 1440 | 移动端 375 |
-| --- | --- | --- |
-| example | 99.6 | 98.9 |
-| vuejs-doc | 98.9 | 98.3 |
-| vuejs-inner | 98.4 | 95.7 |
-| apple | 98.9 | 97.1 |
-| people | 95.9 | 95.8 |
-| element-plus | 98.2 | 98.9 |
-| **平均** | **98.3** | **97.5** |
+> 分站数字不在这里重复抄一遍，见下方「当前状态 → 实测数据」一节（与 `fixtures/regression.json` 逐项一致）。
+> 这里原本还挂着第二张「2026-12-01」表，两张表各自维护，结果一张停在旧值（平均 98.3 / 97.5，
+> vuejs-inner 98.4、people 95.9），另一张才是门禁值（98.5 / 97.8、99.2、96.4）。
+> 同一件事写两遍必然漂移 —— 第 75 轮删掉旧表，只留一处。
 
 > 若某站显示 `SKIP`，说明**外部站点当时不可达**（超时/DNS），不是产物问题。
 > 实测 element-plus.org 连续 3 次采集是「超时/超时/13.9s 成功」——这类站点要重跑。
@@ -329,7 +297,8 @@ docs/                       规划与落地记录
 
 ### 实测数据（6 站，`npm run e2e`）
 
-基线（flow 默认开启后 **3 次实测的中位数**，同时写入 `fixtures/regression.json` 作为门禁）：
+基线（flow 默认开启后 **3 次实测的中位数**，同时写入 `fixtures/regression.json` 作为门禁；
+people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高会报 SKIP 而非 FAIL）：
 
 | 站点 | 桌面 | 移动 | 内容保真 |
 |---|---|---|---|
@@ -337,9 +306,9 @@ docs/                       规划与落地记录
 | vuejs-doc | 98.8 | 98.3 | 99% |
 | **vuejs-inner** | **99.2** | 97.9 | 94% |
 | apple | 98.9 | 97.1 | 90% |
-| people | 95.8 | 95.7 | 98% |
+| people | 96.4 | 95.7 | 98% |
 | element-plus | 98.2 | 98.9 | 100% |
-| **平均** | **98.4** | **97.8** | **96.8%** |
+| **平均** | **98.5** | **97.8** | **96.8%** |
 
 > 门禁规则：单站**退化超容差（稳定站 1.5 分 / people 4.0 分）→ FAIL 且退出码 1**；
 > 高于基线 → WARN（提示基线过期）。规则实现见 `packages/core/src/verify/verdict.ts`，
