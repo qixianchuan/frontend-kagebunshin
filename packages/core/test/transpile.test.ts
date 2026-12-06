@@ -1413,6 +1413,26 @@ describe("transpile · 单行标题舍入（R82）", () => {
     expect(html).toContain("top:302.5px");
     expect(html).toContain("height:56px");
   });
+
+  it("进流 inline 链接保留捕获高度，非进流定位链接仍修正到行高", async () => {
+    const parent = { id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 1280, 22] as const, style: { display: "block" } };
+    const widths = [252, 168, 238, 168, 280] as const;
+    const lefts = [63, 327, 507, 757, 937] as const;
+    const links = widths.map((width, index) => ({
+      id: `n${index + 1}`,
+      parent: 0,
+      depth: 1,
+      tag: "a",
+      rect: [lefts[index], 4, width, 14] as const,
+      text: `链接${index + 1}`,
+      style: { display: "inline", "line-height": "22px", "font-size": "14px" },
+    }));
+    const flex = await buildOnce(miniCapture({ nodes: [parent, ...links] }), { layout: "flex", css: "inline", flow: false });
+    const positioned = await buildOnce(miniCapture({ nodes: [{ ...links[0], parent: null, depth: 0 }] }), { layout: "flex", css: "inline", flow: false });
+    expect(flex.html).toContain("display:flex");
+    expect(flex.html).toContain("height:14px");
+    expect(positioned.html).toContain("height:22px");
+  });
 });
 
 describe("transpile · 字体 @font-face（docs/87）", () => {

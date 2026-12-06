@@ -1077,7 +1077,7 @@ export async function transpile(
     // （people 跑马灯 18px 盒 / 36px 行高）。盒子撑到行高、top 上移一半，
     // 行盒仍居中在原位，视觉不变但不再被 overflow 切字。
     // 实测：某条标题墨量 262,584 → 0（整行消失），修正后恢复。
-    const boxFix = lineHeightBoxFix(node);
+    const boxFix = lineHeightBoxFix(node, { inFlow });
     const h = hRaw + boxFix.extraHeight;
     const y = yRaw + boxFix.topDelta;
 

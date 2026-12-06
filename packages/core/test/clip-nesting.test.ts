@@ -253,6 +253,16 @@ describe("lineHeightBoxFix · inline 文字盒高修正", () => {
       .toEqual({ extraHeight: -3, topDelta: 1.5 });
   });
 
+  it("进流链接保留捕获盒高，不应用绝对定位叶子的行高修正", () => {
+    const link = {
+      rect: [83, 379, 252, 14] as const,
+      style: { display: "inline", "line-height": "22px", "font-size": "14px" },
+      text: "从张居正“法之必行”看总书记用典考量",
+    };
+    expect(lineHeightBoxFix(link, { inFlow: true })).toEqual({ extraHeight: 0, topDelta: 0 });
+    expect(lineHeightBoxFix(link)).toEqual({ extraHeight: 8, topDelta: -4 });
+  });
+
   it("多行 inline 和独立 inline-block 不缩盒", () => {
     for (const [display, height] of [["inline", 115], ["inline-block", 59]] as const) {
       expect(lineHeightBoxFix({ rect: [0, 0, 100, height], style: { display, "line-height": "56px" }, text: "标题" }))

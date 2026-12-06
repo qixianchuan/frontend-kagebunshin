@@ -187,12 +187,19 @@ export function inlineTextWidthFix(node: {
  * 负方向排除 inline-block，且用 h < 1.5 × line-height 保守筛选单行；
  * 这是高度启发式，不能保证识别所有特殊字体/多行组合。
  */
-export function lineHeightBoxFix(node: {
-  rect: Rect;
-  style?: Record<string, string>;
-  text?: string;
-}): { extraHeight: number; topDelta: number } {
+export function lineHeightBoxFix(
+  node: {
+    rect: Rect;
+    style?: Record<string, string>;
+    text?: string;
+  },
+  context: { inFlow?: boolean } = {},
+): { extraHeight: number; topDelta: number } {
   const none = { extraHeight: 0, topDelta: 0 };
+  // 进流子项由父 flex/flow 容器定位，rect 高度就是需要保留的捕获几何。
+  // 此时它不属于 R81 的“绝对定位叶子 + overflow:hidden”裁字场景；撑到
+  // line-height 会改变 flex item 的盒高，并让普通链接的文字基线发生偏移。
+  if (context.inFlow) return none;
   const text = node.text;
   if (!text || !text.trim()) return none;
   const display = node.style?.["display"];
