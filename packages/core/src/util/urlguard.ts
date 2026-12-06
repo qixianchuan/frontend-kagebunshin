@@ -31,12 +31,16 @@
 /** 允许的协议 */
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 
-/** 指向本机的域名（不区分大小写），以及常见的容器内服务名 */
-const LOCAL_HOSTNAMES = new Set([
+/** 允许在显式试用模式放行的本机域名（不区分大小写） */
+const LOOPBACK_HOSTNAMES = new Set([
   "localhost",
   "localhost.localdomain",
   "ip6-localhost",
   "ip6-loopback",
+]);
+
+/** 永远拒绝的云元数据别名；不能随环回试用开关放行 */
+const METADATA_HOSTNAMES = new Set([
   "metadata", // GCP / OpenStack 元数据端点的常见别名
   "metadata.google.internal",
 ]);
@@ -116,7 +120,10 @@ export interface UrlGuardResult {
  * 返回结果对象而非抛异常：调用方是并发下载器，逐条记为 `skipped` 比抛错更合适
  * （一个恶意资源不该让整页采集失败）。
  */
-export function checkAssetUrl(raw: string): UrlGuardResult {
+export function checkAssetUrl(
+  raw: string,
+  options: { allowLoopback?: boolean } = {},
+): UrlGuardResult {
   let url: URL;
   try {
     url = new URL(raw);
@@ -130,12 +137,19 @@ export function checkAssetUrl(raw: string): UrlGuardResult {
 
   const host = url.hostname.toLowerCase();
 
-  if (LOCAL_HOSTNAMES.has(host)) {
+  if (METADATA_HOSTNAMES.has(host)) {
+    return { ok: false, reason: `云元数据地址已拒绝（${host}）` };
+  }
+
+  const loopbackHost = LOOPBACK_HOSTNAMES.has(host);
+  if (loopbackHost && !options.allowLoopback) {
     return { ok: false, reason: `指向本机的地址已拒绝（${host}）` };
   }
 
   // 去掉 IPv6 的方括号再判断是否 IP 字面量
   const bare = host.replace(/^\[|\]$/g, "");
+  const loopbackIp = bare === "::1" || bare.startsWith("127.");
+  if (options.allowLoopback && (loopbackHost || loopbackIp)) return { ok: true };
 
   if (bare.includes(":")) {
     // 含冒号 → IPv6 字面量

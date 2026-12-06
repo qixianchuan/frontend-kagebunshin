@@ -16,12 +16,15 @@
     "test:watch": "vitest",
     "check": "npm run typecheck:all && npm run test && npm run check-docs",
     "web": "tsx packages/web/src/server.ts",
+    "web:trial": "tsx scripts/start-trial-web.ts",
     "typecheck:web": "tsc -p packages/web/tsconfig.json --noEmit",
     "typecheck:all": "npm run typecheck && npm run typecheck:web",
     "check-docs": "node scripts/check-docs.mjs",
     "verify-offline": "node scripts/verify-offline.mjs",
     "measure-band": "tsx scripts/measure-band.ts",
-    "score-band": "tsx scripts/score-band.ts"
+    "score-band": "tsx scripts/score-band.ts",
+    "trial:r84": "tsx scripts/serve-trial.ts",
+    "replay:mobile": "tsx scripts/replay-mobile.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

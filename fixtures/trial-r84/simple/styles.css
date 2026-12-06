@@ -1,0 +1,32 @@
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; color: #18201c; background: #f6f7f3; font-family: Arial, "Microsoft YaHei", sans-serif; }
+a { color: inherit; }
+.site-header { height: 68px; padding: 0 7vw; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ced4cc; background: #fff; }
+.brand { font-size: 20px; font-weight: 700; text-decoration: none; }
+nav { display: flex; gap: 30px; }
+nav a { font-size: 14px; text-decoration: none; }
+.hero { min-height: 560px; padding: 72px 7vw; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(320px, .95fr); align-items: center; gap: 6vw; background: #e7eee8; }
+.hero-copy { max-width: 660px; }
+.eyebrow { margin: 0 0 18px; color: #21624a; font-size: 14px; font-weight: 700; }
+h1 { margin: 0; max-width: 620px; font-size: 54px; line-height: 1.15; font-family: Georgia, "Microsoft YaHei", serif; }
+.lead { margin: 24px 0 30px; max-width: 570px; color: #455049; font-size: 19px; line-height: 1.8; }
+.action { display: inline-block; padding: 13px 20px; color: #fff; background: #174e3b; text-decoration: none; }
+.hero img { display: block; width: 100%; max-width: 620px; border: 1px solid #b8c5bb; }
+.summary { padding: 38px 7vw; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: #cad2cc; }
+.summary article { padding: 26px; display: flex; flex-direction: column; gap: 8px; background: #fff; }
+.summary strong { color: #174e3b; font-size: 32px; }
+.summary span { color: #5a635d; font-size: 14px; }
+.about { padding: 70px 7vw 84px; max-width: 900px; }
+h2 { margin: 0 0 20px; font-size: 31px; }
+.about p { font-size: 17px; line-height: 1.9; }
+.about a { color: #21624a; font-weight: 700; }
+footer { padding: 24px 7vw; color: #dfe8e2; background: #17251f; font-size: 13px; }
+@media (max-width: 760px) {
+  .site-header { padding: 0 22px; }
+  nav { gap: 16px; }
+  .hero { padding: 48px 22px; grid-template-columns: 1fr; }
+  h1 { font-size: 38px; }
+  .summary { padding: 24px 22px; grid-template-columns: 1fr; }
+  .about { padding: 54px 22px 70px; }
+}

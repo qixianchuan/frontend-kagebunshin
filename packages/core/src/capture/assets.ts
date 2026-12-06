@@ -38,6 +38,8 @@ export interface DownloadOptions {
   timeoutMs: number;
   /** 下载失败时的兜底：页面上仍引用原 URL，至少不静默 404 */
   fallback?: "remote" | "none";
+  /** 仅授权本地试用允许环回素材；默认 false，不能放宽其它私网 */
+  allowLoopback?: boolean;
 }
 
 /** 每个素材的重试次数（首次 + 1 次重试，间隔 800ms） */
@@ -98,7 +100,7 @@ export async function downloadAssets(
       // <img src="http://169.254.169.254/..."> 把云元数据拉下来）。
       // 必须在 fetch 之前拦，而不是靠「请求失败」兜底 —— 实测
       // http://192.168.1.1/x 会真的返回 403，说明请求确实发出去了。
-      const guard = checkAssetUrl(task.url);
+      const guard = checkAssetUrl(task.url, { allowLoopback: opts.allowLoopback });
       if (!guard.ok) {
         results[i] = {
           id,

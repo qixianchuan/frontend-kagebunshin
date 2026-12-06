@@ -38,16 +38,18 @@ describe("checkAssetUrl · IPv4 私有网段", () => {
     expect(r.reason).toContain("私有");
   });
 
-  it("拒绝 127.0.0.0/8 环回", () => {
+  it("默认拒绝 127.0.0.0/8；显式试用模式只放行环回", () => {
     expect(checkAssetUrl("http://127.0.0.1/x").ok).toBe(false);
     expect(checkAssetUrl("http://127.1.2.3/x").ok).toBe(false);
+    expect(checkAssetUrl("http://127.0.0.1/x", { allowLoopback: true }).ok).toBe(true);
+    expect(checkAssetUrl("http://127.1.2.3/x", { allowLoopback: true }).ok).toBe(true);
   });
 
-  it("拒绝 10/8、172.16/12、192.168/16", () => {
-    expect(checkAssetUrl("http://10.0.0.1/x").ok).toBe(false);
-    expect(checkAssetUrl("http://172.16.0.1/x").ok).toBe(false);
-    expect(checkAssetUrl("http://172.31.255.255/x").ok).toBe(false);
-    expect(checkAssetUrl("http://192.168.1.1/x").ok).toBe(false);
+  it("试用模式仍拒绝 10/8、172.16/12、192.168/16", () => {
+    expect(checkAssetUrl("http://10.0.0.1/x", { allowLoopback: true }).ok).toBe(false);
+    expect(checkAssetUrl("http://172.16.0.1/x", { allowLoopback: true }).ok).toBe(false);
+    expect(checkAssetUrl("http://172.31.255.255/x", { allowLoopback: true }).ok).toBe(false);
+    expect(checkAssetUrl("http://192.168.1.1/x", { allowLoopback: true }).ok).toBe(false);
   });
 
   it("拒绝 100.64/10（运营商 NAT，部分云用它做内网）", () => {
@@ -71,9 +73,11 @@ describe("checkAssetUrl · IPv4 私有网段", () => {
 });
 
 describe("checkAssetUrl · IPv6 与绕过路径", () => {
-  it("拒绝 ::1 环回", () => {
+  it("默认拒绝 ::1；显式试用模式放行 ::1 但不放行未指定地址 ::", () => {
     expect(checkAssetUrl("http://[::1]/x").ok).toBe(false);
     expect(checkAssetUrl("http://[::]/x").ok).toBe(false);
+    expect(checkAssetUrl("http://[::1]/x", { allowLoopback: true }).ok).toBe(true);
+    expect(checkAssetUrl("http://[::]/x", { allowLoopback: true }).ok).toBe(false);
   });
 
   it("拒绝 IPv4 映射地址（点分写法）", () => {
@@ -100,14 +104,18 @@ describe("checkAssetUrl · IPv6 与绕过路径", () => {
 });
 
 describe("checkAssetUrl · 主机名", () => {
-  it("拒绝 localhost 及其变体", () => {
+  it("默认拒绝 localhost；显式试用模式放行 localhost", () => {
     expect(checkAssetUrl("http://localhost/x").ok).toBe(false);
     expect(checkAssetUrl("http://LOCALHOST/x").ok).toBe(false);
     expect(checkAssetUrl("http://localhost.localdomain/x").ok).toBe(false);
+    expect(checkAssetUrl("http://localhost/x", { allowLoopback: true }).ok).toBe(true);
   });
 
-  it("拒绝云元数据别名", () => {
+  it("默认与试用模式都拒绝云元数据别名", () => {
+    expect(checkAssetUrl("http://metadata/latest").ok).toBe(false);
     expect(checkAssetUrl("http://metadata.google.internal/x").ok).toBe(false);
+    expect(checkAssetUrl("http://metadata/latest", { allowLoopback: true }).ok).toBe(false);
+    expect(checkAssetUrl("http://metadata.google.internal/x", { allowLoopback: true }).ok).toBe(false);
   });
 
   it("放行普通域名", () => {

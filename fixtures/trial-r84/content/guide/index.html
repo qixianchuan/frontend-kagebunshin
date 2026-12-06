@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>社区档案数字化实践指南</title>
+  <link rel="stylesheet" href="../assets/guide.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top">青桐文库</a>
+    <nav aria-label="章节导航">
+      <a href="#method">方法</a><a href="#workflow">流程</a><a href="#checklist">清单</a>
+    </nav>
+  </header>
+  <div class="layout" id="top">
+    <aside>
+      <p class="aside-title">实践指南</p>
+      <a href="#intro">为什么要数字化</a>
+      <a href="#method">采集方法</a>
+      <a href="#workflow">整理流程</a>
+      <a href="#checklist">交付检查</a>
+      <a href="#notes">版本说明</a>
+    </aside>
+    <main>
+      <p class="breadcrumb">文库 / 社区研究 / 实践指南</p>
+      <article>
+        <p class="kicker">2026 年冬季修订版</p>
+        <h1>社区档案数字化实践指南：从一只纸箱到可检索的公共记忆</h1>
+        <p class="dek">本指南面向社区工作者、口述史志愿者和小型文化机构，说明如何在不牺牲来源信息的前提下完成采集、命名、校对、授权与交付。</p>
+        <figure>
+          <img src="../assets/archive-room.svg" alt="工作人员整理社区档案的插画">
+          <figcaption>先保留原始秩序，再建立数字秩序。任何整理动作都应可追溯。</figcaption>
+        </figure>
+        <section id="intro">
+          <h2>一、为什么要从来源关系开始</h2>
+          <p>数字化不是简单地把纸张拍成图片。照片、信件、会议记录和手绘地图之间存在时间、人物与地点关系，这些关系决定材料能否被理解。若扫描后只留下连续编号，资料虽然“在硬盘里”，却失去了进入公共叙事的路径。</p>
+          <blockquote>最小原则：原件不失序、文件不失名、修改不失踪、授权不失据。</blockquote>
+          <p>每批材料进入工作台时，应先记录提供者、接收日期、原始容器、数量范围和可公开级别。对于无法确认的日期或人物，不要猜测，使用“待考”字段并保留原始描述。</p>
+        </section>
+        <section id="method">
+          <h2>二、采集方法与质量边界</h2>
+          <p>文本材料建议以 300 dpi 彩色模式采集，照片与小幅地图可提高到 600 dpi。采集时保留完整边缘与色卡，不要为了画面整齐裁掉背面编号、装订孔或手写批注。</p>
+          <div class="note"><strong>字体与字符提醒</strong><p>旧式印刷品可能包含异体字、生僻字和竖排标点。转录文本应使用 UTF-8，并将无法确认的字符以占位符标记，不要直接替换成形近字。</p></div>
+          <h3>推荐文件结构</h3>
+          <pre><code>QINGTONG-2026-014/
+  00_intake/
+  01_master/
+  02_access/
+  03_metadata/
+  README.txt</code></pre>
+          <p>主文件只做无损旋转和色彩校正，公开访问文件可按阅读需要压缩。两者必须使用同一基础编号，避免后期无法对应。</p>
+        </section>
+        <section id="workflow">
+          <h2>三、从接收到发布的六步流程</h2>
+          <ol class="steps">
+            <li><strong>接收登记</strong><span>记录来源、数量、状态与公开边界。</span></li>
+            <li><strong>原序拍摄</strong><span>拍下纸箱、文件夹和原始排列，作为还原依据。</span></li>
+            <li><strong>建立编号</strong><span>批次号、件号与文件名一一对应。</span></li>
+            <li><strong>采集校验</strong><span>检查清晰度、完整边缘、页序和重复文件。</span></li>
+            <li><strong>描述关联</strong><span>补录人物、地点、时间与关联事件。</span></li>
+            <li><strong>分级交付</strong><span>按授权范围生成内部版、研究版与公开版。</span></li>
+          </ol>
+        </section>
+        <section id="checklist">
+          <h2>四、交付前检查清单</h2>
+          <table>
+            <thead><tr><th>检查项</th><th>最低要求</th><th>常见风险</th></tr></thead>
+            <tbody>
+              <tr><td>文件完整性</td><td>数量与登记表一致</td><td>漏页、重复、误删</td></tr>
+              <tr><td>命名一致性</td><td>批次号与件号可追溯</td><td>手工改名后断链</td></tr>
+              <tr><td>元数据</td><td>来源与授权字段完整</td><td>公开范围不明确</td></tr>
+              <tr><td>备份</td><td>至少两份异地副本</td><td>同步误删同时扩散</td></tr>
+            </tbody>
+          </table>
+          <p>交付包应包含一份面向非技术人员的说明：从哪里开始浏览、哪些目录不可修改、发现错误后如何反馈，以及下一次增量更新的责任人。</p>
+        </section>
+        <section id="notes">
+          <h2>五、版本说明</h2>
+          <p>本页面是前端影分身 R84 的授权试用资产。文本、插画与版式均为项目内测试内容，可用于采集、生成、修改和交付演练；不得将试用中的主观评价伪装为真实用户反馈。</p>
+        </section>
+      </article>
+    </main>
+  </div>
+  <footer>青桐文库实践指南 · R84 固定样例 · 深层路径 /content/guide/</footer>
+</body>
+</html>

@@ -72,6 +72,8 @@ export interface CaptureRequest {
   mobileViewport?: { width: number; height: number };
   settleMs?: number;
   navTimeoutMs?: number;
+  /** 仅授权本地试用允许环回入口与素材 */
+  allowLoopback?: boolean;
 }
 
 /**
@@ -112,6 +114,7 @@ export async function runCapture(req: CaptureRequest): Promise<CaptureOutput> {
     ...(req.mobileViewport === undefined ? {} : { mobileViewport: req.mobileViewport }),
     ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
     ...(req.navTimeoutMs === undefined ? {} : { navTimeoutMs: req.navTimeoutMs }),
+    ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
   });
 }
 

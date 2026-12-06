@@ -1,4 +1,5 @@
 import type { CaptureResult } from "../ir/schema";
+import { checkAssetUrl } from "../util/urlguard";
 
 /**
  * 采集前预检（preflight）—— 在花掉一次完整采集之前，先用「一条 HTTP GET + HTML 解析」判掉大半。
@@ -222,7 +223,22 @@ export function judgePreflight(input: {
 }
 
 /** 真实抓一次做预检（不需要浏览器） */
-export async function preflight(url: string, timeoutMs = 15_000): Promise<PreflightResult> {
+export async function preflight(
+  url: string,
+  timeoutMs = 15_000,
+  options: { allowLoopback?: boolean } = {},
+): Promise<PreflightResult> {
+  const guard = checkAssetUrl(url, { allowLoopback: options.allowLoopback });
+  if (!guard.ok) {
+    return judgePreflight({
+      requestedUrl: url,
+      status: null,
+      finalUrl: null,
+      html: "",
+      fetchError: guard.reason ?? "目标地址不被允许",
+    });
+  }
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

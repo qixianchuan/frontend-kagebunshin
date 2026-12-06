@@ -38,6 +38,8 @@ const HOST = process.env.KAGE_WEB_HOST ?? "127.0.0.1";
 const JOBS_ROOT = path.resolve(process.env.KAGE_JOBS_ROOT ?? "jobs");
 /** 每个 job 的产物根（jobs/<id>/out） */
 const OUT_DIR_NAME = "out";
+/** 显式试用模式只放行环回地址；默认路径继续执行完整 SSRF 拦截 */
+const ALLOW_LOOPBACK = process.env.KAGE_TRIAL_ALLOW_LOOPBACK === "1";
 
 // ---------------- 内存任务表 ----------------
 
@@ -198,12 +200,16 @@ async function runPipeline(job: Job): Promise<void> {
     // 还给了「97.4 综合评分（优秀）」—— 用户会拿 404 当成果交付。
     // CLI 早在 R70 就有这道守卫，Web 这条流水线绕过了它，于是同一个库里两条路径的
     // 判定不一致。这里复用之，错误页在启动浏览器之前就被拦下。
-    const pre = await preflight(job.url);
+    const pre = await preflight(job.url, 15_000, { allowLoopback: ALLOW_LOOPBACK });
     if (!pre.ok) {
       stepEnd(false, pre.reason);
       throw new Error(`${pre.reason}。${pre.advice}`);
     }
-    const cap = await runCapture({ url: job.url, channel: process.env.KAGE_CHANNEL || "chrome" });
+    const cap = await runCapture({
+      url: job.url,
+      channel: process.env.KAGE_CHANNEL || "chrome",
+      allowLoopback: ALLOW_LOOPBACK,
+    });
     stepEnd(true, `${cap.result.nodes.length} 个节点`);
 
     // 采集完成 → S2。顺带判「是否单屏」：scrollHeight ≤ 1.2 个视口视为单屏。
@@ -542,14 +548,17 @@ export function __getJobs(): Map<string, Job> {
   return jobs;
 }
 
-// 直接运行时 listen
-const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith("server.ts");
-if (isMain) {
+export async function listenWebServer(): Promise<void> {
   await mkdir(JOBS_ROOT, { recursive: true });
   createWebServer().listen(PORT, HOST, () => {
     console.log(`kage 工作台已启动：http://${HOST}:${PORT}`);
     console.log(`产物根目录：${JOBS_ROOT}`);
+    if (ALLOW_LOOPBACK) console.log("授权试用模式：仅额外放行环回地址");
   });
 }
+
+// 直接运行时 listen
+const isMain = process.argv[1] && path.resolve(process.argv[1]).endsWith("server.ts");
+if (isMain) await listenWebServer();
 
 export { STATUS_LABEL };

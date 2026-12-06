@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { judgePreflight, visibleTextOf, crossCheck } from "../src/capture/preflight";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { judgePreflight, visibleTextOf, crossCheck, preflight } from "../src/capture/preflight";
 import type { CaptureResult, KageNode } from "../src/ir/schema";
 
 /**
@@ -10,6 +10,10 @@ import type { CaptureResult, KageNode } from "../src/ir/schema";
 
 const J = (o: Parameters<typeof judgePreflight>[0]) => judgePreflight(o);
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 /** 造一段「正常内容页」的 HTML */
 const richHtml = `<!DOCTYPE html><html><body>
   <header><nav><a href="/">首页</a><a href="/a">产品</a></nav></header>
@@ -17,6 +21,32 @@ const richHtml = `<!DOCTYPE html><html><body>
   <p>这里有一段足够长的正文内容，用来通过可见文字量的检查门槛。</p>
   <img src="a.png"><img src="b.png"></main>
   <footer>版权信息</footer></body></html>`;
+
+describe("preflight · 出站守卫（R84）", () => {
+  it("默认模式在 fetch 前拒绝环回地址", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const result = await preflight("http://127.0.0.1:5184/");
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("私有/保留网段");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("显式试用模式允许环回预检，但仍拒绝元数据别名且不发请求", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(richHtml, { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const allowed = await preflight("http://127.0.0.1:5184/", 15_000, { allowLoopback: true });
+    expect(allowed.ok).toBe(true);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+
+    vi.restoreAllMocks();
+    const metadataFetch = vi.spyOn(globalThis, "fetch");
+    const blocked = await preflight("http://metadata.google.internal/", 15_000, { allowLoopback: true });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.reason).toContain("云元数据地址");
+    expect(metadataFetch).not.toHaveBeenCalled();
+  });
+});
 
 describe("visibleTextOf（R70）", () => {
   it("剥离 script / style / 注释 / 标签", () => {

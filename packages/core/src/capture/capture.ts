@@ -34,6 +34,8 @@ export interface CaptureOptions {
   navTimeoutMs?: number;
   /** networkidle 的最长等待；等不到就继续，避免拖慢整条流水线 */
   idleTimeoutMs?: number;
+  /** 仅授权本地试用允许环回入口与素材；默认 false，不能放宽其它私网 */
+  allowLoopback?: boolean;
   onProgress?: (msg: string) => void;
 }
 
@@ -131,7 +133,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     // 而后者只管协议。落地页指向内网时必须当场拒绝——
     // 此时 page 已经加载过内容，所以只跳过采集、抛出明确原因，不静默继续。
     const landed = page.url();
-    const landedGuard = checkAssetUrl(landed);
+    const landedGuard = checkAssetUrl(landed, { allowLoopback: options.allowLoopback });
     if (!landedGuard.ok) {
       throw new Error(
         `页面跳转到了被拒绝的地址：${landed}（${landedGuard.reason ?? "目标地址不被允许"}）。` +
@@ -247,6 +249,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const assets = await downloadAssets(raw.assets, assetsDir, {
       referer: raw.meta.url,
       ua: raw.meta.ua,
+      allowLoopback: options.allowLoopback,
     });
     timings.assets = Date.now() - tAssets;
 
@@ -267,6 +270,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       const extra = await downloadAssets(missing, assetsDir, {
         referer: raw.meta.url,
         ua: raw.meta.ua,
+        allowLoopback: options.allowLoopback,
       });
       mobileAssets.push(...extra);
     }

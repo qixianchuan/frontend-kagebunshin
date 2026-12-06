@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 520" role="img" aria-labelledby="t d">
+  <title id="t">北岸街区公共空间</title>
+  <desc id="d">带树木、长椅和临街店铺的简化城市插画</desc>
+  <rect width="720" height="520" fill="#d9e6df"/>
+  <rect y="335" width="720" height="185" fill="#b7c1b8"/>
+  <rect x="50" y="100" width="240" height="245" fill="#f4efe3" stroke="#64746a" stroke-width="3"/>
+  <rect x="430" y="145" width="235" height="200" fill="#d9b99a" stroke="#6d5a49" stroke-width="3"/>
+  <rect x="84" y="145" width="58" height="74" fill="#7396a1"/>
+  <rect x="180" y="145" width="68" height="74" fill="#7396a1"/>
+  <rect x="475" y="190" width="64" height="66" fill="#77949a"/>
+  <rect x="570" y="190" width="54" height="66" fill="#77949a"/>
+  <rect x="116" y="274" width="110" height="71" fill="#3b5f54"/>
+  <circle cx="355" cy="195" r="82" fill="#5d8b63"/>
+  <circle cx="310" cy="220" r="58" fill="#719c70"/>
+  <circle cx="402" cy="229" r="57" fill="#477953"/>
+  <rect x="346" y="244" width="20" height="121" fill="#755b40"/>
+  <rect x="275" y="382" width="170" height="18" fill="#754e37"/>
+  <rect x="290" y="400" width="16" height="42" fill="#574438"/>
+  <rect x="415" y="400" width="16" height="42" fill="#574438"/>
+  <path d="M0 458 C165 420 306 505 720 438 L720 520 L0 520Z" fill="#a7b7ab"/>
+</svg>
