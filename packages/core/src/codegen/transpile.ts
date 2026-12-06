@@ -11,7 +11,7 @@ import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan, type FlowStats } from "./layout";
 import { prunePaintless } from "./prune";
-import { mustNestForClip } from "./clip-nesting";
+import { mustNestForClip, mustNestForStacking, lineHeightBoxFix } from "./clip-nesting";
 import { safeRelPath, isInsideDir } from "../util/pathsafe";
 import { isSafeLinkHref, isSafeResourceSrc } from "../util/urlattr";
 
@@ -451,6 +451,10 @@ export async function transpile(
     // 移除该父盒 overflow」在几何贴合时是像素等价变换。反过来，一旦节点有了
     // 内部渲染节点，overflow:hidden 就从「形同虚设」变成「真的裁切」：
     // 父盒与子项边界精确贴合，任何 0.1px 舍入都会被切成一条缺边。
+    //
+    // ⛔ R81：inline 文字节点不靠「不注入」来救，而是先把盒子撑到行高
+    // （见下方 lineHeightBoxFix）。实测「不注入 overflow」会让文字溢出盒子，
+    // 在绝对定位重叠的场景里画到别人身上，总分反而从 97.6 降到 97.3。
     if (opts.injectOverflow && !node.style["overflow-x"] && !node.style["overflow-y"]) {
       decls.push("overflow:hidden");
     }
@@ -782,7 +786,12 @@ export async function transpile(
       const self = mockNode[i];
       const par = mockNode[p];
       const clippedByParent = self && par ? mustNestForClip(self, par) : false;
-      v = inFlow || clippedByParent || isNested(p);
+      // ⛔ R81：父节点 z-index 为正数且与子节点重叠 → 必须保持嵌套。
+      // 拍平后两者成为同层兄弟，父的 z-index 会盖住子节点。
+      // 实测 people 跑马灯：父 .news-container{z-index:9} 与子 .news-wrapper 矩形完全重合，
+      // 拍平后整条跑马灯文字墨量 262,584 → 0。
+      const stackedByParent = self && par ? mustNestForStacking(self, par) : false;
+      v = inFlow || clippedByParent || stackedByParent || isNested(p);
     }
     nestedMemo.set(i, v);
     return v;
@@ -1059,7 +1068,16 @@ export async function transpile(
     //   按原始子项数 → 「子项全被剪掉」的叶子被误判为容器，不注入 overflow，长文本溢出
     //   按 kept 子项数 → 「子项全被剪掉」或「子项都平铺到 root」的节点同样被误判为容器
     const hasInner = kids.some((k) => isNested(k));
-    const [x, y, w, h] = node.rect;
+    const [x, yRaw, w, hRaw] = node.rect;
+
+    // ⛔ R81：inline 文字节点的盒高修正。
+    // rect 高度是行内盒（em box）高度、不含 leading，而 line-height 常远大于它
+    // （people 跑马灯 18px 盒 / 36px 行高）。盒子撑到行高、top 上移一半，
+    // 行盒仍居中在原位，视觉不变但不再被 overflow 切字。
+    // 实测：某条标题墨量 262,584 → 0（整行消失），修正后恢复。
+    const boxFix = lineHeightBoxFix(node);
+    const h = hRaw + boxFix.extraHeight;
+    const y = yRaw + boxFix.topDelta;
 
     const decls = declsOf(node, {
       injectOverflow: !hasInner && !plan,

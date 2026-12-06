@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { clipsOverflow, exceedsParentRect, mustNestForClip } from "../src/codegen/clip-nesting";
+import {
+  clipsOverflow,
+  exceedsParentRect,
+  mustNestForClip,
+  mustNestForStacking,
+  overlapArea,
+  parseLineHeightPx,
+  lineHeightBoxFix,
+} from "../src/codegen/clip-nesting";
 
 /**
  * R80：`clip-nesting` 的判据。
@@ -125,5 +133,146 @@ describe("mustNestForClip · 组合判据", () => {
     const mixed = { rect: [0, 0, 100, 100] as const, style: { "overflow-x": "hidden", "overflow-y": "visible" } };
     const wide = { rect: [0, 0, 500, 100] as const, style: {} };
     expect(mustNestForClip(wide, mixed)).toBe(true);
+  });
+});
+describe("overlapArea · 矩形重叠面积", () => {
+  it("完全重合时等于面积", () => {
+    expect(overlapArea([0, 0, 100, 50], [0, 0, 100, 50])).toBe(5000);
+  });
+
+  it("部分重叠只算交集", () => {
+    expect(overlapArea([0, 0, 100, 100], [50, 50, 100, 100])).toBe(2500);
+  });
+
+  it("不相交时为 0", () => {
+    expect(overlapArea([0, 0, 10, 10], [20, 20, 10, 10])).toBe(0);
+  });
+
+  it("仅边界相切时为 0（不算重叠）", () => {
+    expect(overlapArea([0, 0, 10, 10], [10, 0, 10, 10])).toBe(0);
+  });
+});
+
+describe("mustNestForStacking · 父节点 z-index 遮挡", () => {
+  // people 跑马灯的真实形态：父子矩形完全重合，父 z-index:9
+  const child = { rect: [113.4, 961, 280, 36] as const, style: {} };
+  const zParent = { rect: [113.4, 961, 280, 36] as const, style: { "z-index": "9" } };
+
+  it("父 z-index 为正数且完全重合 → 必须嵌套", () => {
+    expect(mustNestForStacking(child, zParent)).toBe(true);
+  });
+
+  it("父 z-index 为 auto → 可以拍平（同属 z-index:0 层，DOM 顺序仍让子在父之上）", () => {
+    expect(mustNestForStacking(child, { rect: zParent.rect, style: {} })).toBe(false);
+  });
+
+  it("父 z-index 为 0 → 可以拍平（不构成遮挡）", () => {
+    expect(mustNestForStacking(child, { rect: zParent.rect, style: { "z-index": "0" } })).toBe(false);
+  });
+
+  it("父 z-index 为负数 → 可以拍平（负值只会沉到更下层）", () => {
+    expect(mustNestForStacking(child, { rect: zParent.rect, style: { "z-index": "-1" } })).toBe(false);
+  });
+
+  it("父 z-index 为正但与子完全不重叠 → 可以拍平（盖不到）", () => {
+    const far = { rect: [0, 0, 50, 50] as const, style: {} };
+    expect(mustNestForStacking(far, zParent)).toBe(false);
+  });
+
+  it("z-index 非数字（如 inherit）按可拍平处理，不误判", () => {
+    expect(mustNestForStacking(child, { rect: zParent.rect, style: { "z-index": "inherit" } })).toBe(false);
+  });
+});
+
+describe("parseLineHeightPx · 行高解析", () => {
+  it("px 值直接取数", () => {
+    expect(parseLineHeightPx("36px", "18px")).toBe(36);
+  });
+
+  it("无单位倍数按 font-size 折算", () => {
+    expect(parseLineHeightPx("2", "18px")).toBe(36);
+  });
+
+  it("normal 按 1.2 × font-size 估", () => {
+    expect(parseLineHeightPx("normal", "20px")).toBeCloseTo(24, 5);
+  });
+
+  it("缺 line-height 时也按 normal 估", () => {
+    expect(parseLineHeightPx(undefined, "20px")).toBeCloseTo(24, 5);
+  });
+
+  it("既无行高也无字号时返回 null（调用方按不判断处理）", () => {
+    expect(parseLineHeightPx(undefined, undefined)).toBeNull();
+  });
+
+  it("无法解析的写法返回 null", () => {
+    expect(parseLineHeightPx("calc(1em + 2px)", undefined)).toBeNull();
+  });
+});
+
+describe("lineHeightBoxFix · inline 文字盒高修正", () => {
+  it("people 跑马灯的真实形态：18px 盒 / 36px 行高 → 撑高 18、上移 9", () => {
+    const fix = lineHeightBoxFix({
+      rect: [-73.1, 970, 405, 18],
+      style: { display: "inline", "line-height": "36px", "font-size": "18px" },
+      text: "第十六届中国航展开放的055型驱逐舰舰名为珠海舰",
+    });
+    expect(fix.extraHeight).toBe(18);
+    expect(fix.topDelta).toBe(-9);
+  });
+
+  it("行高等于盒高时不修正（产物与原来逐字节相同）", () => {
+    const fix = lineHeightBoxFix({
+      rect: [0, 0, 100, 36],
+      style: { display: "inline", "line-height": "36px" },
+      text: "x",
+    });
+    expect(fix).toEqual({ extraHeight: 0, topDelta: 0 });
+  });
+
+  it("差 0.5px 以内不修正（避免舍入抖动）", () => {
+    const fix = lineHeightBoxFix({
+      rect: [0, 0, 100, 36],
+      style: { display: "inline", "line-height": "36.5px" },
+      text: "x",
+    });
+    expect(fix).toEqual({ extraHeight: 0, topDelta: 0 });
+  });
+
+  it("块级元素不修正（rect 高度就是内容高度，不受行内盒影响）", () => {
+    const fix = lineHeightBoxFix({
+      rect: [0, 0, 100, 18],
+      style: { display: "block", "line-height": "36px" },
+      text: "x",
+    });
+    expect(fix).toEqual({ extraHeight: 0, topDelta: 0 });
+  });
+
+  it("无文字的节点不修正", () => {
+    const fix = lineHeightBoxFix({
+      rect: [0, 0, 100, 18],
+      style: { display: "inline", "line-height": "36px" },
+      text: "   ",
+    });
+    expect(fix).toEqual({ extraHeight: 0, topDelta: 0 });
+  });
+
+  it("高度为 0 或负数不修正（避免除零与反向扩张）", () => {
+    const fix = lineHeightBoxFix({
+      rect: [0, 0, 100, 0],
+      style: { display: "inline", "line-height": "36px" },
+      text: "x",
+    });
+    expect(fix).toEqual({ extraHeight: 0, topDelta: 0 });
+  });
+
+  it("inline-block 同样适用（rect 也是行内盒高度）", () => {
+    const fix = lineHeightBoxFix({
+      rect: [0, 0, 100, 20],
+      style: { display: "inline-block", "line-height": "30px" },
+      text: "x",
+    });
+    expect(fix.extraHeight).toBe(10);
+    expect(fix.topDelta).toBe(-5);
   });
 });

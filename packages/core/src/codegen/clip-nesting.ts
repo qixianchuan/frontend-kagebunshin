@@ -70,3 +70,119 @@ export function mustNestForClip(
 ): boolean {
   return clipsOverflow(parent.style) && exceedsParentRect(child.rect, parent.rect, tol);
 }
+
+/** 两矩形重叠面积（px²）。矩形退化或不相交时为 0。 */
+export function overlapArea(a: Rect, b: Rect): number {
+  const ox = Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]));
+  const oy = Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+  return ox * oy;
+}
+
+/**
+ * 该子节点是否**因为父节点的 z-index** 而必须保持嵌套（R81）。
+ *
+ * ## 为什么拍平会改变绘制顺序
+ *
+ * 源站里子元素永远画在父元素的背景/边框之上 —— 这是树结构的天然结果，
+ * 与 z-index 无关。拍平成 `#kage-root` 的兄弟之后，两者变成同一个层叠上下文里的
+ * 两个定位元素，谁在上面就由 z-index 决定了。
+ *
+ * CSS 层叠顺序（同一上下文内，从下到上）：
+ *   背景 → 负 z-index → block → float → inline → **z-index:0/auto 的定位元素（按 DOM 顺序）** → 正 z-index
+ *
+ * 于是「父节点 z-index 为正数、子节点 auto」在拍平后**父压子**，内容整块被盖住。
+ *
+ * ## 实测（people 门户首页）
+ *
+ * ```
+ * n127 div.news-container   position:relative  z-index:9   overflow:hidden  113.4,961,280,36
+ * n128 └ div.news-wrapper   position:relative  z-index:auto              113.4,961,280,36  ← 完全重合
+ * n129    └ div.news-content → 跑马灯文字
+ * ```
+ *
+ * n128 与父矩形完全相等、不越界，所以 R80 的「越界才嵌套」判据没有收它；
+ * 拍平后 n127 的 z-index:9 直接盖住整条跑马灯 —— 实测该区域墨量从 262,584 降到 **0**，
+ * 一条新闻标题整行消失。
+ *
+ * ## 判据
+ *
+ * 父节点 z-index 解析为**正数**且与子节点矩形有重叠 → 必须嵌套。
+ * `auto` 与 `0` 不构成遮挡：它们与子节点同属「z-index:0/auto 层」，按 DOM 顺序绘制，
+ * 而子节点在 DOM 里位于父之后，仍然在上 —— 拍平不改变相对顺序。
+ */
+export function mustNestForStacking(
+  child: { rect: Rect; style?: Record<string, string> },
+  parent: { rect: Rect; style?: Record<string, string> },
+): boolean {
+  const raw = parent.style?.["z-index"];
+  if (!raw || raw === "auto") return false;
+  const z = Number.parseInt(raw, 10);
+  if (!Number.isFinite(z) || z <= 0) return false;
+  return overlapArea(child.rect, parent.rect) > 0;
+}
+
+/**
+ * 把 line-height 解析成 px。
+ *
+ * `normal` 按 1.2 × font-size 估 —— 浏览器实际用的是字体自带的 metrics
+ * （宋体约 1.15~1.2），这里只需要判断「是否明显超出盒高」，1.2 足够。
+ * 解析不出来返回 null，由调用方按「不判断」处理。
+ */
+export function parseLineHeightPx(
+  lineHeight: string | undefined,
+  fontSize: string | undefined,
+): number | null {
+  const fs = fontSize ? Number.parseFloat(fontSize) : Number.NaN;
+  if (!lineHeight || lineHeight === "normal") {
+    return Number.isFinite(fs) ? fs * 1.2 : null;
+  }
+  const px = /^([\d.]+)px$/.exec(lineHeight);
+  if (px?.[1]) return Number.parseFloat(px[1]);
+  const ratio = Number(lineHeight);
+  if (Number.isFinite(ratio) && Number.isFinite(fs)) return ratio * fs;
+  return null;
+}
+
+/**
+ * inline 文字节点的「盒高修正」（R81）。
+ *
+ * ## 问题
+ *
+ * `getBoundingClientRect()` 对 inline 元素返回**行内盒（em box）高度**，不含 leading。
+ * 而 `line-height` 常明显大于它（实测 people 跑马灯：盒高 18、行高 36）。
+ *
+ * 直译器把 rect 高度直接当容器高度，于是产物得到 `height:18px; line-height:36px`。
+ * 行盒在 18px 盒子里垂直居中 → 上下各溢出 9px → 被 `overflow:hidden` 切掉，
+ * 文字只剩中间一小条甚至完全消失（实测某条标题墨量 262,584 → 0）。
+ *
+ * ## 修正
+ *
+ * 把盒子撑到行盒高度，同时把 `top` 上移一半 —— 行盒仍居中在原来的位置，
+ * **视觉位置完全不变**，但盒子已经装得下整行，`overflow:hidden` 不再切字。
+ *
+ * 为什么不改成「不注入 overflow:hidden」：实测那样文字会溢出盒子，
+ * 在绝对定位重叠的场景（轮播帧、浮层）里画到别人身上，总分反而下降
+ * （97.6 → 97.3）。撑盒子是几何等价、且保留防溢出作用的做法。
+ *
+ * 只对「display 以 inline 开头 + 有文字 + 行高明显大于盒高」生效，
+ * 其余节点返回零修正，产物与原来逐字节相同。
+ */
+export function lineHeightBoxFix(node: {
+  rect: Rect;
+  style?: Record<string, string>;
+  text?: string;
+}): { extraHeight: number; topDelta: number } {
+  const none = { extraHeight: 0, topDelta: 0 };
+  const text = node.text;
+  if (!text || !text.trim()) return none;
+  const display = node.style?.["display"];
+  if (!display || !display.startsWith("inline")) return none;
+  const lh = parseLineHeightPx(node.style?.["line-height"], node.style?.["font-size"]);
+  if (lh === null) return none;
+  const h = node.rect[3];
+  if (!(h > 0)) return none;
+  const extra = lh - h;
+  // 0.5px 以内视为相等，不动产物（避免无意义的舍入抖动）
+  if (extra <= 0.5) return none;
+  return { extraHeight: extra, topDelta: -extra / 2 };
+}
