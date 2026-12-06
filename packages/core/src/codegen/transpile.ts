@@ -299,6 +299,43 @@ export async function transpile(
     return r.value;
   };
 
+  /**
+   * 重建 @font-face（docs/87）。
+   *
+   * 产物此前**从不输出 @font-face**：字体文件下载成功也不会被用上，页面回退到系统字体，
+   * 字宽比原站宽，定宽盒里的文字于是溢出/被裁 —— python.org 导航的
+   * "Success Stories" 直接显示成 "Success"。
+   *
+   * 只输出「至少有一个 src 落到本地素材」的字族：一个都没下到时不输出，
+   * 否则产物会多出几条指向不存在文件的 @font-face（既不生效又吓人）。
+   */
+  const fontFaceCss = ((): string => {
+    const faces = raw.meta.fonts ?? [];
+    if (faces.length === 0) return "";
+    const out: string[] = [];
+    for (const face of faces) {
+      const srcs: string[] = [];
+      for (const url of face.urls) {
+        // data: 自带字体数据（图标字体常见：远程只有 eot，可用的 woff 内联在 CSS 里），
+        // 原样输出即可，不需要也不应该走素材映射。
+        if (url.startsWith("data:")) {
+          srcs.push(`url("${url}")`);
+          continue;
+        }
+        const local = assetMapForStyles.get(url);
+        if (local) srcs.push(`url("${local}")`);
+      }
+      if (srcs.length === 0) continue;
+      const decls = [`font-family:${face.family}`, `src:${srcs.join(",")}`];
+      if (face.style) decls.push(`font-style:${face.style}`);
+      if (face.weight) decls.push(`font-weight:${face.weight}`);
+      if (face.display) decls.push(`font-display:${face.display}`);
+      out.push(`@font-face{${decls.join(";")}}`);
+    }
+    return out.join("\n");
+  })();
+  const fontBlock = fontFaceCss ? `${fontFaceCss}\n\n` : "";
+
   /** declsOf 的行为开关：不同渲染位置对「原站声明」的取舍不同 */
   interface DeclsOpts {
     /** 是否补 overflow:hidden。§7：产物里有内部渲染节点时必须不补 */
@@ -788,6 +825,104 @@ export async function transpile(
   };
 
   /**
+   * 伪元素渲染（docs/87）。
+   *
+   * 三处曾经踩实的错法，都在这一个函数里收口：
+   * 1. **一律绝对定位**：旧代码不分 position 直接画成 `left:0;top:0` 的 div。原站的行内
+   *    伪元素（如 `a::before{content:'>>>'}`、图标字体字形）于是全部叠到正文左上角 ——
+   *    python.org 的 "Learn More" 与 `>>>` 叠字就是这么来的。
+   * 2. **丢掉 display**：SKIP_STYLE 里含 display，`display:none` 的伪元素内容照旧输出。
+   *    实测 `<body>` 的 `::after{content:'drawer_navigation load_supernavs';display:none}`
+   *    被渲染成可见文字，泄漏进 `document.body.innerText`。
+   * 3. **顺序固定在后**：::before 也排在文字之后，行内流里位置就错了。
+   *
+   * 现在的规则：
+   * - `display:none` / `visibility:hidden` → 完全不输出
+   * - 没有文字也没有可见盒子（清浮动的 `content:"";display:table`）→ 不输出，只是空壳
+   * - 原 position 是 absolute/fixed → 保持绝对定位，left/top 用**原值**（相对父盒 padding box）
+   * - 其余 → 回到行内流：`<span data-pseudo>`，不发定位/尺寸（inline-block 例外）
+   */
+  const buildPseudo = (
+    node: KageNode,
+    which: "before" | "after",
+    size: { w: number; h: number },
+    inlineOnly = false,
+  ): string | null => {
+    const pse = node.pse?.[which];
+    if (!pse) return null;
+    const st = pse.style;
+    const display = st["display"] ?? "inline";
+    if (display === "none") return null;
+    if ((st["visibility"] ?? "visible") === "hidden") return null;
+    const num = (k: string): number => {
+      const v = Number.parseFloat(st[k] ?? "");
+      return Number.isFinite(v) ? v : 0;
+    };
+    const text = pseudoText(pse.content);
+    const hasPaint =
+      (!!st["background-image"] && st["background-image"] !== "none") ||
+      num("border-top-width") > 0 ||
+      num("border-bottom-width") > 0 ||
+      num("width") > 0 ||
+      num("height") > 0;
+    if (text === "" && !hasPaint) return null;
+    const pos = st["position"] ?? "static";
+    const isAbs = pos === "absolute" || pos === "fixed";
+    if (isAbs && inlineOnly) return null;
+    // 声明先按 [属性, 原值] 收着：url() 落到哪个文件决定用哪套素材前缀，
+    // css 里是 ../assets/，html 的 style 属性里是 assets/。
+    const pairs: Array<[string, string]> = [];
+    for (const [prop, value] of Object.entries(st)) {
+      if (prop === "content") continue;
+      if (isAbs) {
+        if (SKIP_STYLE.has(prop) && prop !== "display") continue;
+      } else {
+        if (
+          [
+            "position",
+            "top",
+            "right",
+            "bottom",
+            "left",
+            "float",
+            "clear",
+            "transform",
+            "filter",
+            "backdrop-filter",
+            "transition",
+            "animation",
+            "visibility",
+            "pointer-events",
+          ].includes(prop)
+        )
+          continue;
+        if ((prop === "width" || prop === "height") && display === "inline") continue;
+      }
+      pairs.push([prop, value]);
+    }
+    if (isAbs) {
+      const absDecls = pairs.map(([prop, value]) => prop + ":" + (prop === "background-image" ? rewriteUrls(value, assetMapForStyles) : value));
+      const style = emitStyle({ mode: "absolute", left: num("left"), top: num("top") }, size, absDecls);
+      return "<div data-pseudo=\"" + which + "\"" + style + ">" + esc(text) + "</div>";
+    }
+    // 行内伪元素不回退到绝对定位，也不走 emitStyle（它会补 position/width/height）。
+    // file 模式给一条独立类规则，让 url() 仍落在 style.css 里；inline 模式才写 style 属性。
+    const map = cssMode === "inline" ? htmlAssetMap : cssAssetMap;
+    const rendered = pairs.map(([prop, value]) => prop + ":" + (prop === "background-image" ? rewriteUrls(value, map) : value));
+    if (rendered.length === 0) {
+      return "<span data-pseudo=\"" + which + "\">" + esc(text) + "</span>";
+    }
+    if (cssMode === "inline") {
+      return (
+        "<span data-pseudo=\"" + which + "\" style=\"" + esc(rendered.join(";")) + "\">" + esc(text) + "</span>"
+      );
+    }
+    const pcls = "pseudo-" + ++classSeq;
+    rules.push("." + pcls + "{" + rendered.join(";") + "}");
+    return "<span data-pseudo=\"" + which + "\" class=\"" + pcls + "\">" + esc(text) + "</span>";
+  };
+
+  /**
    * 渲染 flow 容器（混排文字的方案 D 落地）。
    *
    * 结构：
@@ -848,6 +983,11 @@ export async function transpile(
 
     // 渲染 runs：文本段原样输出，行内子元素渲染为无定位的行内元素
     const innerParts: string[] = [];
+    // 容器自身的伪元素（docs/87）：::before 放在所有 run 之前，::after 放到最后。
+    // flow 容器原本只输出 runs，`p::before{content:'•'}` 这类列表符号/引号直接丢了。
+    const beforePse = buildPseudo(node, "before", { w, h });
+    const afterPse = buildPseudo(node, "after", { w, h });
+    if (beforePse) innerParts.push(beforePse);
     for (const run of flow.runs) {
       if (run.k === "t") {
         innerParts.push(esc(run.s));
@@ -865,12 +1005,24 @@ export async function transpile(
         // 代码块高亮是 <code><span><span>tok</span></span></code>，内联渲染不递归，
         // 只用 child.text 会拿到空串、整块代码文字消失（实测踩过）。
         const inlineText = run.t !== undefined ? run.t : (child.text ?? "");
-        innerParts.push(`<${childTag} class="${childCls}"${childMeta}${childExtra}>${esc(inlineText)}</${childTag}>`);
+        // 行内子元素自己的伪元素也要输出（docs/87）：图标字体字形（`span::before` 承载
+        // glyph）、`a::before{content:'>>>'}` 都落在这一层。只走行内形式 ——
+        // 绝对定位伪元素挂在行内元素里，会相对外层定位盒定位，反而把文字挤出流。
+        const childSize = { w: child.rect[2], h: child.rect[3] };
+        const childBefore = buildPseudo(child, "before", childSize, true);
+        const childAfter = buildPseudo(child, "after", childSize, true);
+        innerParts.push(
+          `<${childTag} class="${childCls}"${childMeta}${childExtra}>` +
+            (childBefore ?? "") +
+            esc(inlineText) +
+            (childAfter ?? "") +
+            `</${childTag}>`,
+        );
       }
     }
     const meta = (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"` + ` data-flow="${esc(node.id)}"`;
     const tag = renderTagOf(node);
-    return `<${tag}${meta} class="${cls}">${innerParts.join("")}</${tag}>`;
+    return `<${tag}${meta} class="${cls}">${innerParts.join("")}${afterPse ?? ""}</${tag}>`;
   };
 
   const renderNode = (i: number, origin: readonly [number, number], inFlow: boolean): string => {
@@ -945,7 +1097,14 @@ export async function transpile(
   // 子级的坐标基准：父节点内容盒左上角（border box 内缩**真实存在**的边框）。
   // 用 realBorder 而非直接读 width，理由见 util/border.ts（P1：style 缺失时
   // width 实际是 0，照扣会让整棵子树偏移 1px）。
-  const innerOrigin: [number, number] = [x + realBorder(node, "left"), y + realBorder(node, "top")];
+  //
+  // padding 也必须扣（R24 / docs/87）：绝对定位的包含块是父级的 padding box，
+  // 只扣边框会让子节点多推一个 padding-left/top。python.org 页脚 Status 的
+  // 绿色圆点就因此压在文字上（13.58px）。
+  const innerOrigin: [number, number] = [
+    x + realBorder(node, "left"),
+    y + realBorder(node, "top"),
+  ];
 
   if (node.tag === "img" && node.src && isSafeResourceSrc(node.src, "img")) {
     const local = htmlAssetMap.get(node.src);
@@ -1019,21 +1178,16 @@ export async function transpile(
     if (flowInlineChildIdx.has(k)) continue; // 已由 flow 容器内联渲染，跳过
     children.push(renderNode(k, innerOrigin, plan ? plan.items.includes(k) : false));
   }
-  // 伪元素：没有独立 rect，恒作绝对定位子节点挂在父节点内部；
-  // 父节点是定位元素（absolute 或 relative），所以 left/top 从 0 起算。
-  for (const which of ["before", "after"] as const) {
-    const pse = node.pse?.[which];
-    if (!pse) continue;
-    const pDecls: string[] = [];
-    for (const [k2, v] of Object.entries(pse.style)) {
-      if (k2 === "content" || SKIP_STYLE.has(k2)) continue;
-      pDecls.push(`${k2}:${k2 === "background-image" ? rewriteUrls(v, assetMapForStyles) : v}`);
-    }
-    const pStyle = emitStyle({ mode: "absolute", left: 0, top: 0 }, { w, h }, pDecls);
-    children.push(`<div data-pseudo="${which}"${pStyle}>${esc(pseudoText(pse.content))}</div>`);
-  }
-
-  const innerHtml = (node.text ? esc(node.text) : "") + children.join("");
+  // 伪元素：位置由它原来的 position 决定（docs/87）。
+  //
+  // - absolute/fixed：仍作绝对定位子节点挂在父节点内部（父是定位元素，left/top 用原值）
+  // - 其余：回到行内流里 —— ::before 排在文字/子节点**之前**，::after 之后。
+  //   旧代码一律画成 `left:0;top:0` 的绝对定位 div 且恒定排在最后，
+  //   行内伪元素于是全叠在正文左上角（python.org 的 `>>>`/图标就是这么叠字的）。
+  const beforeHtml = buildPseudo(node, "before", { w, h });
+  const afterHtml = buildPseudo(node, "after", { w, h });
+  const innerHtml =
+    (beforeHtml ?? "") + (node.text ? esc(node.text) : "") + children.join("") + (afterHtml ?? "");
   const tag = renderTagOf(node);
   const extra = renderExtraAttrs(node);
   return `<${tag}${meta}${extra}${style}>${innerHtml}</${tag}>`;
@@ -1134,11 +1288,11 @@ img{display:block}
 
   if (cssMode === "file") {
     cssPath = path.join(outDir, cssDir, "style.css");
-    await writeFile(cssPath, `${rootBlock}${reset}\n\n${rules.join("\n")}\n`, "utf8");
+    await writeFile(cssPath, `${rootBlock}${fontBlock}${reset}\n\n${rules.join("\n")}\n`, "utf8");
     headLinks = `<link rel="stylesheet" href="${up}${cssDir}/style.css">`;
   } else {
     // inline 模式：变量必须在 style 标签内、且在用到它们的规则之前
-    inlineStyle = `<style>\n${rootBlock}${reset}\n</style>`;
+    inlineStyle = `<style>\n${rootBlock}${fontBlock}${reset}\n</style>`;
   }
 
   // 语言与布局宽度照搬源站：lang 影响字体选择/断行/屏幕阅读器（CJK 字形随 zh/ja 不同）；

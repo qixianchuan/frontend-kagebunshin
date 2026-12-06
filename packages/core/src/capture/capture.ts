@@ -233,7 +233,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     // 素材按「桌面 + 移动」两份节点引用的并集裁剪，避免漏掉只在窄视口出现的图。
     const mobileRefs = collectNodeAssetRefs(rawMobile.nodes as unknown as KageNode[]);
     const mobileAssetUrls = new Set(mobileRefs.map((r) => r.url));
-    const mobileAssets = assets.filter((a) => mobileAssetUrls.has(a.url));
+    // 字体也算移动端素材：两个快照共用同一份 @font-face 生成逻辑，
+    // 只带节点引用的素材会让 out-mobile/ 丢字体（文字宽度与原站不一致）。
+    const mobileAssets = assets.filter((a) => mobileAssetUrls.has(a.url) || a.kind === "font");
 
     // 移动端独有（桌面端未出现）的素材此前根本没进下载队列，这里补下并合并。
     const knownUrls = new Set(assets.map((a) => a.url));
@@ -265,6 +267,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
         fontsReady: true,
         capturedAt: new Date().toISOString(),
         timings: {},
+        ...(rawMobile.fonts && rawMobile.fonts.length > 0 ? { fonts: rawMobile.fonts } : {}),
       },
       nodes: rawMobile.nodes as unknown as KageNode[],
       assets: mobileAssets,
@@ -301,6 +304,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
         fontsReady: true,
         capturedAt: new Date().toISOString(),
         timings,
+        // @font-face 字族元数据（0.3）：产物据此重建 @font-face，把 src 指向本地素材
+        ...(raw.fonts && raw.fonts.length > 0 ? { fonts: raw.fonts } : {}),
         // R72：settle 指纹与偏离登记，写进产物供差分器判可比
         ...(settleSignature ? { settleSignature } : {}),
         ...(settleDeviation ? { settleDeviation } : {}),

@@ -1324,3 +1324,233 @@ describe("transpile · 产物计数与覆盖备份（docs/86 模拟试用）", (
     }
   });
 });
+
+/** docs/87 用：造一个最小 capture，只放这个用例关心的一两个节点 */
+function miniCapture(opts: {
+  nodes: CaptureResult["nodes"];
+  fonts?: NonNullable<CaptureResult["meta"]["fonts"]>;
+  assets?: CaptureResult["assets"];
+}): CaptureResult {
+  return {
+    irVersion: "0.3",
+    kind: "capture",
+    meta: {
+      url: "https://demo.com/fonts",
+      finalUrl: "https://demo.com/fonts",
+      title: "字体与伪元素",
+      charset: "UTF-8",
+      ua: "test",
+      dpr: 1,
+      viewport: { width: 800, height: 600 },
+      scrollHeight: 600,
+      scrollWidth: 800,
+      fontsReady: true,
+      capturedAt: new Date().toISOString(),
+      timings: {},
+      ...(opts.fonts ? { fonts: opts.fonts } : {}),
+    },
+    nodes: opts.nodes,
+    assets: opts.assets ?? [],
+    shots: {},
+    risks: [],
+    stats: { nodeCount: opts.nodes.length, hiddenCount: 0, inlineAssetCount: 0 },
+  } as CaptureResult;
+}
+
+/** 在一个独立临时目录里跑一遍 transpile，返回 html / css 与结果 */
+async function buildOnce(cap: CaptureResult, opts: Parameters<typeof transpile>[1] = {}) {
+  const d = await mkdtemp(path.join(os.tmpdir(), "kage-87-"));
+  await mkdir(path.join(d, "assets"), { recursive: true });
+  for (const a of cap.assets) {
+    if (a.status === "ok" && a.localPath) await writeFile(path.join(d, a.localPath), "x");
+  }
+  await writeFile(path.join(d, "capture.json"), JSON.stringify(cap));
+  const r = await transpile(d, opts);
+  const html = await readFile(r.htmlPath, "utf8");
+  const css = r.cssPath ? await readFile(r.cssPath, "utf8") : "";
+  await rm(d, { recursive: true, force: true });
+  return { r, html, css };
+}
+
+const FONT_ASSET: CaptureResult["assets"][number] = {
+  id: "f1",
+  url: "https://demo.com/f.woff",
+  kind: "font",
+  status: "ok",
+  localPath: "assets/f1.woff",
+  bytes: 10,
+};
+
+describe("transpile · 字体 @font-face（docs/87）", () => {
+  it("只对「有本地 src」的字族输出 @font-face（否则产物多出一堆 404 字体）", async () => {
+    const cap = miniCapture({
+      nodes: [{ id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 800, 100], style: {}, text: "正文" }],
+      assets: [FONT_ASSET],
+      fonts: [
+        { family: "Demo Sans", weight: "700", style: "normal", urls: ["https://demo.com/f.woff"] },
+        { family: "Ghost", urls: ["https://demo.com/missing.woff"] },
+      ],
+    });
+    const { css } = await buildOnce(cap);
+    // 族名 / 描述符原样带出，src 走 css 目录的素材前缀
+    expect(css).toContain(
+      '@font-face{font-family:Demo Sans;src:url("../assets/f1.woff");font-style:normal;font-weight:700}',
+    );
+    // 一个本地文件都没下到的字族不能输出（写了也不会生效）
+    expect(css).not.toContain("Ghost");
+  });
+
+  it("inline 模式：@font-face 里的 url 按 html 基准写（不是 ../assets）", async () => {
+    const cap = miniCapture({
+      nodes: [{ id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 800, 100], style: {}, text: "正文" }],
+      assets: [FONT_ASSET],
+      fonts: [{ family: "Demo Sans", urls: ["https://demo.com/f.woff"] }],
+    });
+    const { html } = await buildOnce(cap, { css: "inline" });
+    expect(html).toContain('@font-face{font-family:Demo Sans;src:url("assets/f1.woff")}');
+    expect(html).not.toContain('url("../assets/f1.woff")');
+  });
+
+  it("没有 meta.fonts（0.1/0.2 旧快照）时产物不出现 @font-face", async () => {
+    const cap = miniCapture({
+      nodes: [{ id: "n0", parent: null, depth: 0, tag: "div", rect: [0, 0, 800, 100], style: {}, text: "正文" }],
+    });
+    const { html, css } = await buildOnce(cap);
+    expect(css).not.toContain("@font-face");
+    expect(html).not.toContain("@font-face");
+  });
+});
+
+describe("transpile · 伪元素渲染（docs/87）", () => {
+  it("display:none / 无内容的清浮动空壳一律不输出", async () => {
+    const cap = miniCapture({
+      nodes: [
+        {
+          id: "n0",
+          parent: null,
+          depth: 0,
+          tag: "div",
+          rect: [0, 0, 800, 100],
+          style: {},
+          pse: {
+            // 真实回归：<body>::after{content:'drawer_navigation load_supernavs';display:none}
+            // 曾被渲染成可见文字，泄漏进产物的 body.innerText
+            after: { content: '"drawer_navigation load_supernavs"', style: { display: "none" } },
+            // 清浮动用的 content:"" display:table 只是空壳
+            before: { content: '""', style: { display: "table" } },
+          },
+        },
+      ],
+    });
+    const { html } = await buildOnce(cap);
+    expect(html).not.toContain("drawer_navigation");
+    expect(html).not.toContain("data-pseudo");
+  });
+
+  it("行内 ::before 变 span、排在文字之前，且不再写死 left:0;top:0", async () => {
+    const cap = miniCapture({
+      nodes: [
+        {
+          id: "n0",
+          parent: null,
+          depth: 0,
+          tag: "div",
+          rect: [0, 0, 800, 100],
+          style: {},
+          text: "Learn More",
+          pse: {
+            before: { content: '">>>"', style: { display: "inline", position: "static", color: "rgb(255, 0, 0)" } },
+          },
+        },
+      ],
+    });
+    const { html, css } = await buildOnce(cap);
+    const iSpan = html.indexOf('data-pseudo="before"');
+    const iText = html.indexOf("Learn More");
+    expect(iSpan).toBeGreaterThan(-1);
+    expect(iSpan).toBeLessThan(iText); // ::before 必须在文字之前，而不是之后
+    expect(html).toContain("&gt;&gt;&gt;");
+    // 行内伪元素不能再被画成绝对定位的方块（那正是 python.org 叠字的根因）
+    expect(html).not.toMatch(/data-pseudo="before"[^>]*position:absolute/);
+    // file 模式下伪元素样式落成独立类规则（url 才能继续按 css 前缀写）
+    expect(html).toMatch(/<span data-pseudo="before" class="pseudo-\d+">/);
+    expect(css).toContain(".pseudo-");
+    expect(css).toContain("color:rgb(255, 0, 0)");
+  });
+
+  it("原 position:absolute 的伪元素保持绝对定位，left/top 用原值", async () => {
+    const cap = miniCapture({
+      nodes: [
+        {
+          id: "n0",
+          parent: null,
+          depth: 0,
+          tag: "div",
+          rect: [0, 0, 800, 100],
+          style: {},
+          pse: {
+            after: {
+              content: '"×"',
+              style: { position: "absolute", left: "12px", top: "8px", width: "10px", height: "10px" },
+            },
+          },
+        },
+      ],
+    });
+    const { html, css } = await buildOnce(cap);
+    expect(html).toContain('<div data-pseudo="after"');
+    expect(css).toContain("left:12px;top:8px;width:10px;height:10px");
+  });
+
+  it("flow 容器：容器与行内子元素的伪元素都按行内输出，顺序 before→内容→after", async () => {
+    const cap = miniCapture({
+      nodes: [
+        {
+          id: "n0",
+          parent: null,
+          depth: 0,
+          tag: "p",
+          rect: [0, 0, 400, 60],
+          style: { display: "block" },
+          pse: {
+            before: { content: '"•"', style: { display: "inline" } },
+            after: { content: '"。"', style: { display: "inline" } },
+          },
+          flow: {
+            runs: [
+              { k: "t", s: "START" },
+              { k: "n", id: "n1", t: "链接" },
+              { k: "t", s: "END" },
+            ],
+          },
+        },
+        {
+          id: "n1",
+          parent: 0,
+          depth: 1,
+          tag: "a",
+          rect: [10, 0, 40, 20],
+          style: { display: "inline" },
+          text: "链接",
+          href: "/x",
+          pse: { before: { content: '">>>"', style: { display: "inline" } } },
+        },
+      ],
+    });
+    const { html } = await buildOnce(cap, { flow: true });
+    const iFlow = html.indexOf('data-flow="n0"');
+    const iBullet = html.indexOf("•");
+    const iStart = html.indexOf("START");
+    const iAnchor = html.indexOf("<a ");
+    const iArrows = html.indexOf("&gt;&gt;&gt;");
+    const iLink = html.indexOf("链接");
+    const iPeriod = html.indexOf("。");
+    expect(iFlow).toBeGreaterThan(-1);
+    expect(iBullet).toBeGreaterThan(iFlow); // 容器 ::before 在 run 之前
+    expect(iBullet).toBeLessThan(iStart);
+    expect(iAnchor).toBeGreaterThan(-1);
+    expect(iArrows).toBeGreaterThan(iAnchor); // 行内子元素的 ::before 在它自己的文字之前
+    expect(iArrows).toBeLessThan(iLink);
+    expect(iPeriod).toBeGreaterThan(iLink); // 容器 ::after 在最后
+  });
+});

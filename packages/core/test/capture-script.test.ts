@@ -320,3 +320,55 @@ describe("EXTRACT_SCRIPT · flow 容器高度门槛（R23）", () => {
     expect(p!.flow).toBeDefined();
   });
 });
+
+describe("EXTRACT_SCRIPT · 只有行内子元素的容器也进 flow（R24 / docs/87）", () => {
+  it("p 里只有 a + em（引用署名）→ 建 flow，子元素引用为 k:'n'", async () => {
+    const nodes = await extract(
+      `<body><p style="width:420px"><a href="/x">Using Python to build a solution for instant tokenized real estate redemptions</a> <em>by Brian Whippo, Head of Developer Relations, Algorand Foundation</em></p></body>`,
+    );
+    const p = nodes.find((n) => n.tag === "p")!;
+    expect(p.flow).toBeDefined();
+    const flow = p.flow as { runs: Array<{ k: string; t?: string }> };
+    expect(flow.runs.filter((r) => r.k === "n").length).toBe(2);
+    const all = flow.runs.map((r) => r.t ?? "").join("");
+    expect(all).toContain("Using Python");
+    expect(all).toContain("Brian Whippo");
+  });
+
+  it("inline-block 的按钮组不走 flow（靠间距排，不是行内流）", async () => {
+    const nodes = await extract(
+      `<body><p style="width:420px"><a href="/a" style="display:inline-block">快速上手</a><a href="/b" style="display:inline-block">安装</a><a href="/c" style="display:inline-block">Vue2 安全更新</a></p></body>`,
+    );
+    const p = nodes.find((n) => n.tag === "p")!;
+    expect(p.flow).toBeUndefined();
+  });
+
+  it("行内子元素文字太短（<8 字）不建 flow", async () => {
+    const nodes = await extract(`<body><p style="width:420px"><a href="/x">短</a></p></body>`);
+    const p = nodes.find((n) => n.tag === "p")!;
+    expect(p.flow).toBeUndefined();
+  });
+
+  it("行内子元素里夹 <br> 也进 flow（换行交给浏览器）", async () => {
+    const nodes = await extract(
+      `<body><p style="width:420px"><a href="/x">这是一行足够长的标题文字</a><br><em>这是署名行</em></p></body>`,
+    );
+    const p = nodes.find((n) => n.tag === "p")!;
+    expect(p.flow).toBeDefined();
+  });
+});
+
+describe("EXTRACT_SCRIPT · 伪元素的字距与右外边距（R24 / docs/87）", () => {
+  it("::before 的 letter-spacing 与 margin-right 都要采到（否则 `>>>` 挤字+被裁）", async () => {
+    // python.org 原样式：.readmore:before{content:">>>";margin-right:.25em}
+    //                    .prompt{letter-spacing:-.0625em}
+    const nodes = await extract(`<body><style>
+      .rm::before{content:">>>";margin-right:0.25em;letter-spacing:-0.0625em;font-size:18px}
+    </style><p style="width:300px"><a class="rm" href="/x">More news</a></p></body>`);
+    const a = nodes.find((n) => n.tag === "a")!;
+    const pse = a.pse as { before?: { style: Record<string, string> } };
+    expect(pse.before).toBeDefined();
+    expect(pse.before!.style["margin-right"]).toMatch(/^[\d.]+px$/);
+    expect(pse.before!.style["letter-spacing"]).toMatch(/^-?[\d.]+px$/);
+  });
+});

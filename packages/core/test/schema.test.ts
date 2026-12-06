@@ -164,8 +164,8 @@ describe("IR 0.2 · flow 字段与版本迁移", () => {
     expect(() => loadCapture(json)).not.toThrow();
   });
 
-  it("未知 irVersion（0.3）明确报错，不猜", () => {
-    const json = makeCaptureJson("0.3", [node("n0")]);
+  it("未知 irVersion（0.4）明确报错，不猜", () => {
+    const json = makeCaptureJson("0.4", [node("n0")]);
     expect(() => loadCapture(json)).toThrow(/不在可读集合/);
   });
 

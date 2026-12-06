@@ -6,10 +6,14 @@ import { z } from "zod";
  * 0.1 → 0.2：新增 `flow` 字段（混排文字的行内流式结构，见 docs/23）。
  * 全部 optional —— 0.1 的旧快照没有 flow 字段，语义上等价于「不是 flow 容器」，
  * 所以迁移是**纯透传**（不需要改写数据，只需让读侧接受 0.1 的版本号）。
+ *
+ * 0.2 → 0.3：新增 `meta.fonts`（@font-face 字族元数据，见 docs/87）。
+ * 同样是 optional 纯透传 —— 旧快照没有字体元数据，语义等价于「这个站没声明 @font-face」，
+ * 产物就不输出 @font-face，行为与之前完全一致。
  */
-export const KAGE_IR_VERSION = "0.2" as const;
+export const KAGE_IR_VERSION = "0.3" as const;
 /** 读侧兼容的旧版本集合（只读，不再产出） */
-export const KAGE_IR_READABLE_VERSIONS = ["0.1", "0.2"] as const;
+export const KAGE_IR_READABLE_VERSIONS = ["0.1", "0.2", "0.3"] as const;
 
 /**
  * 样式表：只存浏览器算出来的真值（computed），不存意图。
@@ -146,6 +150,33 @@ export const AssetSchema = z.object({
 });
 export type CaptureAsset = z.infer<typeof AssetSchema>;
 
+/**
+ * 一条 @font-face（0.3 新增，见 docs/87）。
+ *
+ * 为什么要采：产物此前**从不输出 @font-face**，字体文件即使下载成功也不会被用上，
+ * 页面回退到系统默认字体（Arial 等），字宽比原站宽 → 定宽盒里的文字溢出/被裁。
+ * 实测 python.org 导航 "Documentation" 用 Arial 约 122px + 45px padding = 167px，
+ * 而盒子只有 165px，「Success Stories」直接被裁成 "Success"。
+ *
+ * 只存描述符，不存 CSS 文本：生成端据此重建 @font-face，把 src 指向本地素材。
+ */
+export const FontFaceSchema = z.object({
+  /** font-family 原文（可能带引号，按原样保留 —— 生成端照抄） */
+  family: z.string(),
+  /** font-weight 描述符，缺省即 400 */
+  weight: z.string().optional(),
+  /** font-style 描述符，缺省即 normal */
+  style: z.string().optional(),
+  /** font-display 描述符（有则保留：swap 会让首屏先用回退字体） */
+  display: z.string().optional(),
+  /**
+   * src 里的字体地址，按原顺序（woff2 → woff → ttf）。
+   * 逐个都会被加进 assets 下载队列；只有下载成功的才参与生成。
+   */
+  urls: z.array(z.string()),
+});
+export type CaptureFontFace = z.infer<typeof FontFaceSchema>;
+
 export const MetaSchema = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -181,6 +212,11 @@ export const MetaSchema = z.object({
    * 写明本次 settle 依赖了墙钟地板成分以及为什么。可选。
    */
   settleDeviation: z.string().optional(),
+  /**
+   * 页面声明的 @font-face 列表（0.3 新增，见 docs/87）。
+   * 可选：0.1/0.2 旧快照没有，语义等价于「没有声明过 @font-face」。
+   */
+  fonts: z.array(FontFaceSchema).optional(),
 });
 export type CaptureMeta = z.infer<typeof MetaSchema>;
 
@@ -287,6 +323,11 @@ export function loadCapture(rawJson: string, sourceLabel = "capture.json"): Capt
   // 0.1 → 0.2：flow 字段全缺，语义等价于「都不是 flow 容器」。无需改写任何数据。
   // 将来若 0.1 有需要转换的字段，在此处加。保留 if 分支是为了让迁移点显式可见。
   if (ver === "0.1") {
+    // no-op（纯透传），仅作迁移锚点
+  }
+
+  // 0.2 → 0.3：meta.fonts 全缺，语义等价于「没有 @font-face」。同样是纯透传。
+  if (ver === "0.2") {
     // no-op（纯透传），仅作迁移锚点
   }
 

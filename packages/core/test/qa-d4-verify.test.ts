@@ -78,7 +78,10 @@ async function measure(browser: Browser, htmlPath: string) {
     const root = document.getElementById("kage-root");
     if (!root) return null;
     const rb = root.getBoundingClientRect();
-    return Array.from(root.querySelectorAll("div,img")).map((el) => {
+    // 伪元素（data-pseudo）不是 IR 节点：absolute 路径把它们画成 div，
+    // flex 路径的行内伪元素是 span —— 两种形态不同，计数时必须排除，
+    // 否则「节点数相等」会被伪元素的实现差异污染（docs/87）。
+    return Array.from(root.querySelectorAll("div:not([data-pseudo]),img:not([data-pseudo])")).map((el) => {
       const b = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       return {
@@ -91,7 +94,7 @@ async function measure(browser: Browser, htmlPath: string) {
         cls: el.className,
         pos: cs.position,
         overflow: `${cs.overflowX}/${cs.overflowY}`,
-        hasInner: el.querySelector("div,img") !== null,
+        hasInner: el.querySelector("div:not([data-pseudo]),img:not([data-pseudo])") !== null,
       };
     });
   });
@@ -632,7 +635,9 @@ describe("D4 · 真实快照（vue 首页 20261130114122-091f8fac）", () => {
     const flex = await transpile(jobDir, { layout: "flex", outDir: "flex" });
     const cnt = async (p: string) => {
       const h = await readFile(p, "utf8");
-      return (h.match(/<div[\s>]/g) ?? []).length + (h.match(/<img[\s>]/g) ?? []).length;
+      // 同上：伪元素形态在两条路径不同（abs=div / flex 行内=span），不计入节点数。
+      const divs = (h.match(/<div(?![^>]*data-pseudo)[\s>]/g) ?? []).length;
+      return divs + (h.match(/<img[\s>]/g) ?? []).length;
     };
     expect(await cnt(flex.htmlPath)).toBe(await cnt(abs.htmlPath));
   });

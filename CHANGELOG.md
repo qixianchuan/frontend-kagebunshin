@@ -89,6 +89,7 @@
 | 78 | `feat(第74轮): 自比带宽接入门限 + GPU 光栅化确定性` | 缺陷 | `84` | score-band 零成本测带宽；people 3 布局状态化基线 + SKIP；GPU 光栅化致同一产物渲染两次差 875 像素，--disable-gpu 解决（顺带合并两套启动参数）|
 | 79 | `docs(第75轮): 文档与实况对齐` | 文档 | `85` | 修根 README 索引 28 行重复、两张基线表合一、未销账清单重写；校验器加第 10 项（根 README 索引唯一性）|
 | 80 | `fix(第76轮): 模拟试用发现并修复 P0` | 缺陷 | `86` | 404 从「拿 99.7 分」变成 2.6s 内可读报错；重跑不再静默覆盖手改（备份进 `.prev/`）；另修 8 个 P1 与 Web 最近任务 |
+| 81 | `fix(第77轮): 字体与伪元素与行内混排` | 保真 | `87` | python.org 97.6→98.4；字体 7 个 404 修好并重建 `@font-face`（IR 0.3）；伪元素三处收口；flow 通道 5 修掉引用块重叠 |
 
 > 完整的提交历史可用 `git log --date=short --pretty="%ad|%s"` 查看。
 
@@ -299,11 +300,32 @@
 
 ---
 
+### 2026-12-06 · 第 77 轮（字体与伪元素与行内混排）
+
+> 起因：`docs/86` §5 把四条视觉 P1 明确留成「排版/行内流问题，不是顺手活」。追下去发现不是四个 bug，而是三处系统缺陷。
+> 完整过程与一次错误改动的对照实验写在 `docs/87`。
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| `.woff` / `@font-face` 的 `url()` 解析 base | `document.baseURI`（页面 URL）| **样式表自身 `href`**（内联 `<style>` 无 href 才回退）| python.org 样式表里的 `../fonts/x.woff` 被解析成 `/fonts/x.woff` → 7 个字体全 404；正确地址 `/static/fonts/…` 返回 `200 font/woff` |
+| 产物 CSS 的 `@font-face` | **0 条**（产物 CSS 是从零生成的，从不重建 at-rule）| 按 `meta.fonts` 重建；只输出「至少一个 src 落到本地素材」的字族，`data:` 原样直通 | 旧行为下字体即使下载成功也不会被用上，页面回退 Arial，定宽盒溢出（`Success Stories` 被截成 `Success`）|
+| 内联 `data:` 字体 | 全部丢弃 | **≤64KB 保留**，更大的重复 base64 丢弃 | python.org 图标字体远程只有 `.eot`，可用的 woff 内联在 CSS 里；全留会让 `capture.json` 从 263KB 涨到 472KB |
+| IR 版本 | **0.2** | **0.3**（新增可选 `meta.fonts`）；可读集合 0.1 / 0.2 / 0.3 | 字体元数据必须进 IR 才能复现；旧快照无此字段，纯透传 |
+| 伪元素定位 | 一律 `position:absolute;left:0;top:0` 的 `<div>` | **按原 `position`**：`absolute`/`fixed` 保持绝对（用原 left/top），其余回行内流 `<span>` | python.org 的 `a::before{content:">>>"}` 与图标字形全叠在正文左上角 |
+| 伪元素 `display` | 走 `SKIP_STYLE` 被丢弃，`display:none` 的内容照旧输出 | `display:none` / `visibility:hidden` **完全不输出**；无文字无可见盒子的清浮动伪元素也不输出 | `<body>::after{content:"drawer_navigation load_supernavs";display:none}` 泄漏进产物 `innerText` |
+| 伪元素顺序 | `::before` 与 `::after` 都拼在文字之后 | `::before` 在文字与子节点之前，`::after` 之后 | 行内流里位置错了 |
+| flow 判据 | 4 条（含「自身有直接文本」）| **5 条**（新增并列通道，`flowTextLen >= 8` + 行内子元素全 `inline`）| `<p><a>标题</a> <em>署名</em></p>` 没有直接文本 → 两个子元素各自绝对定位 → 完全重叠 |
+| flow 字数口径 | 只算直接文本 | **加上行内子元素的 `textContent`** | 不改则这类容器 `textLen` 恒为 0，通道永远不触发 |
+| `PSEUDO_PROPS` | 无 `margin-right` / `letter-spacing` | 补两个 | python.org `.readmore:before{margin-right:0.25em;letter-spacing:-0.0625em}`；缺则 `>>>` 挤字并被 `overflow:hidden` 裁半截 |
+| 单测数 / 文档篇数 | 870 条 / 86 篇 | **882 条 / 87 篇** | 本轮新增 13 条（capture 5 + transpile 8）；新增 `docs/87` |
+| `docs/86` §5「视觉类 P1 全部没做」 | 未做 | **已销账**，见 `docs/87` | python.org 四条现象全部消失，98.4 分 |
+
+---
 ## 三、验证证据索引
 
 | 验证类型 | 命令 | 证据位置 |
 |---|---|---|
-| 单测（870 条 / 72 文件） | `npm test` | 终端输出 |
+| 单测（882 条 / 72 文件） | `npm test` | 终端输出 |
 | 6 站像素回归 | `npm run e2e` | `fixtures/results/<时间戳>.json` |
 | 内容保真度 | `npm run fidelity` | `fixtures/results/<时间戳>-fidelity.json` |
 | 产物健康 | `npm run check-output` | 终端输出 |
@@ -321,10 +343,11 @@
 |---|---|---|
 | **D13 3 人真实试用** | **模拟试用已执行**（`docs/86`：2 个 P0 + 8 个 P1 已修，43 项手脏输入 0 崩溃）；真人视觉与意愿判断仍未做 | 摩擦类已覆盖；「像不像」「还会不会用」必须真人，不能自动化 |
 | Web 任务列表重启即失 | `packages/web/src/server.ts` 的 `jobs` 是内存 `Map`，无磁盘 rehydrate；`docs/86` §5 记了「最近任务只在同进程有效」| 未做（需落盘索引 + 启动扫描 job 目录）|
-| 模拟试用发现的视觉类 P1 | 首屏导航重叠、搜索框被裁、Learn More 与 >> 叠字、页脚重叠（`docs/86` §3 有截图）| 未修：属克隆精度问题，需单独定位（不是试用脚手架的问题）|
+| ~~模拟试用发现的视觉类 P1~~ | **已修**（第 77 轮）：三条根因在 `docs/87` —— 字体 URL 按页面解析致 7 个 404、伪元素恒绝对定位、只有行内子元素的容器进不了 flow；python.org 四条现象全消 | 已销账 |
+| 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
 | 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:347-354` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
-| 跨域 `@font-face` | `packages/core/src/capture/script.ts:547` 跨域 CSSOM 抛错即跳过 | 未做（部分站点字体缺失）|
+| 跨域 `@font-face` | `packages/core/src/capture/script.ts` 的 `walkSheets` 跨域 CSSOM 抛错即跳过（第 77 轮只修了**同源**样式表的 `url()` base）| 未做（跨域需 Node 侧抓 CSS 文本再正则）|
 | 图片内文字 | apple 类站点剩余缺口（位图文字）| 不在克隆范畴（需 OCR，非还原问题）|
 | SPA 采集慢 | 历史实测 vitejs.dev 97.8s，R72 状态化 settle 后未复测 | 先复测再优化（`docs/22` §六）|
 | 深色模式 / hover 交互 / 多视口 | 只采 light + 2 视口，不采交互状态 | M2 |
@@ -340,4 +363,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-06 · 第 76 轮（模拟试用替代真人）
+> 最后更新：2026-12-06 · 第 77 轮（字体与伪元素与行内混排）

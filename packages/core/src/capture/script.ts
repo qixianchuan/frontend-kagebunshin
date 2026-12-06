@@ -27,7 +27,10 @@ export const EXTRACT_SCRIPT = `(() => {
   ];
   const PSEUDO_PROPS = [
     'content','position','top','right','bottom','left','width','height',
-    'marginTop','marginLeft','paddingTop','paddingLeft',
+    // marginRight / letterSpacing 是 docs/87 补的：python.org 的 “>>>” 是
+    // .readmore:before{content:">>>";margin-right:.25em} + .prompt{letter-spacing:-.0625em}。
+    // 少了这两条，“>>>” 既挤着正文又在 86.6px 的定宽盒里被 overflow:hidden 裁掉半截字。
+    'marginTop','marginRight','marginLeft','paddingTop','paddingLeft','letterSpacing',
     'backgroundColor','backgroundImage','borderRadius','transform','opacity',
     'fontSize','fontFamily','color','lineHeight','zIndex','display'
   ];
@@ -51,9 +54,10 @@ export const EXTRACT_SCRIPT = `(() => {
   const elementIndexMap = new Map();
   const flowPending = [];
 
-  const abs = (u) => {
+  // base 可传：CSS 里的 url() 必须相对**样式表**解析，不是页面地址（docs/87）。
+  const abs = (u, base) => {
     if (!u) return '';
-    try { return new URL(u, location.href).href; } catch (e) { return ''; }
+    try { return new URL(u, base || location.href).href; } catch (e) { return ''; }
   };
 
   const addAsset = (url, kind) => {
@@ -477,7 +481,7 @@ export const EXTRACT_SCRIPT = `(() => {
         if (slots[si0].k === 'n') hasInlineRef = true;
         else if (slots[si0].s) textLen += slots[si0].s.replace(/\\s+/g, '').length;
       }
-      // 三条同时满足才进 flow：
+      // 下列条件同时满足才进 flow（4 与 5 是并列通道，满足其一即可）：
       // 1) 多段（slots>1）
       // 2) 含行内元素引用（纯文本多段原 text 路径就能还原）
       // 3) **文字够多**（≥8 字）。短容器（如导航「党政」「要闻」+下拉箭头，2 字）flow 无收益，
@@ -491,7 +495,28 @@ export const EXTRACT_SCRIPT = `(() => {
       for (var si1 = 0; si1 < slots.length; si1++) {
         if (slots[si1].k === 't' && slots[si1].s && slots[si1].s.replace(/\\s+/g, '') !== '') { hasPureText = true; break; }
       }
-      if (slots.length > 1 && hasInlineRef && textLen >= 8 && hasPureText) {
+      // 5) 没有直接文本、只有行内子元素的通道（docs/87）。
+      //
+      // 典型结构：<p><a>标题</a><em>署名</em></p>（引用块/署名行/图注）。
+      // 以前这类容器被规则 4 挡住 → 采集端没标 flow → 渲染端把每个行内子元素各自
+      // 绝对定位到 left:0;top:0，两段文字直接叠在一起（python.org 首页引用实测，
+      // “Using Python to build …” 与斜体署名完全重合，看不见原文两行）。
+      //
+      // 放宽的边界刻意做窄：**全部** k:'n' 子元素的 computed display 必须是 'inline'。
+      // inline-block 的按钮组/徽章/横向一排入口仍然排除 —— 它们靠间距/固定尺寸排，
+      // 不是行内流，flow 会把它们串成一行（实测 vuejs 首页 actions 降 0.5 分）。
+      //
+      // 字数口径也要把行内子元素的文字算进去：这类容器自身没有直接文本，
+      // 只算 k:'t' 段的 textLen 恒为 0，规则 3 会把它挡掉。
+      var inlineStrict = hasInlineRef;
+      var inlineTextLen = 0;
+      for (var si2 = 0; si2 < slots.length; si2++) {
+        if (slots[si2].k !== 'n') continue;
+        if (getComputedStyle(slots[si2].el).display !== 'inline') { inlineStrict = false; break; }
+        inlineTextLen += (slots[si2].el.textContent || '').replace(/\\s+/g, '').length;
+      }
+      var flowTextLen = textLen + inlineTextLen;
+      if (slots.length > 1 && hasInlineRef && flowTextLen >= 8 && (hasPureText || inlineStrict)) {
         flowPending.push({ node: node, slots: slots });
       }
     }
@@ -544,7 +569,16 @@ export const EXTRACT_SCRIPT = `(() => {
     }
   }
 
-  // @font-face 里的字体地址（跨域样式表会抛错，忽略即可）
+  // @font-face：字体地址 + 字族描述符（跨域样式表会抛安全错误，跳过即可）
+  //
+  // ⚠️ 两个曾经踩实的坑（docs/87）：
+  // 1. base 必须是**样式表自身的 URL**。python.org 的 style.css 在 /static/stylesheets/，
+  //    字体写 ../fonts/x.woff → 正确地址 /static/fonts/x.woff；按页面 URL 解析成
+  //    /fonts/x.woff → 7 个字体全 404。字体缺失 → 回退 Arial → 字宽变宽 → 定宽盒溢出。
+  // 2. 只采地址不够，还得采 family/weight/style，否则生成端无法重建 @font-face
+  //    （产物此前从不输出 @font-face，下载到的字体等于白下）。
+  const fontFaces = [];
+  const fontFaceSeen = {};
   try {
     const walkSheets = (sheets) => {
       for (let i = 0; i < sheets.length; i++) {
@@ -552,13 +586,43 @@ export const EXTRACT_SCRIPT = `(() => {
         let rules;
         try { rules = sh.cssRules; } catch (e) { continue; }
         if (!rules) continue;
+        // 内联 <style> 没有 href，此时才退回文档地址
+        const sheetBase = sh.href || document.baseURI;
         for (let j = 0; j < rules.length; j++) {
           const r = rules[j];
           if (r.type === 5 && r.style) {
-            const src = r.style.getPropertyValue('src');
+            const src = r.style.getPropertyValue('src') || '';
             const re2 = /url\\((['"]?)(.*?)\\1\\)/g;
+            const urls = [];
             let m2;
-            while ((m2 = re2.exec(src)) !== null) addAsset(abs(m2[2]), 'font');
+            while ((m2 = re2.exec(src)) !== null) {
+              const u = abs(m2[2], sheetBase);
+              if (!u) continue;
+              if (u.indexOf('data:') === 0) {
+                // data: 字体不走下载，但要留在 srcs 里 —— Pythonicon 这类图标字体只有 .eot
+                // 的远程地址，Chrome 不认 eot，真正能用的 woff/ttf 就藏在 data: 里。
+                // 同时设上限：大体积 base64 通常是大字体的重复副本，全留会把
+                // capture.json 从 268KB 撑到 472KB（python.org 实测）。
+                if (u.length <= 65536) urls.push(u);
+                continue;
+              }
+              urls.push(u); addAsset(u, 'font');
+            }
+            if (urls.length === 0) continue;
+            // Chrome 的描述符从 style 取；少数实现把 family 挂在规则上
+            const family = ((r.style.getPropertyValue('font-family') || r.family || '') + '').trim();
+            if (!family) continue;
+            const weight = (r.style.getPropertyValue('font-weight') || '').trim();
+            const fstyle = (r.style.getPropertyValue('font-style') || '').trim();
+            const disp = (r.style.getPropertyValue('font-display') || '').trim();
+            const key = family + '|' + weight + '|' + fstyle + '|' + urls.join(',');
+            if (fontFaceSeen[key]) continue;
+            fontFaceSeen[key] = 1;
+            const face = { family: family.slice(0, 120), urls: urls };
+            if (weight) face.weight = weight.slice(0, 40);
+            if (fstyle) face.style = fstyle.slice(0, 40);
+            if (disp) face.display = disp.slice(0, 40);
+            fontFaces.push(face);
           } else if (r.cssRules) {
             walkSheets([r]);
           }
@@ -573,6 +637,7 @@ export const EXTRACT_SCRIPT = `(() => {
     assets: assets,
     risks: risks,
     stats: { nodeCount: nodes.length, hiddenCount: hidden, inlineAssetCount: inlineAssets },
+    fonts: fontFaces,
     meta: {
       url: location.href,
       title: document.title,
@@ -592,6 +657,14 @@ export interface RawExtract {
   assets: Array<{ url: string; kind: string }>;
   risks: Array<{ kind: string; nodeId?: string; message: string }>;
   stats: { nodeCount: number; hiddenCount: number; inlineAssetCount: number };
+  /** @font-face 字族元数据（0.3 新增，docs/87）。跨域样式表读不到时为缺省 */
+  fonts?: Array<{
+    family: string;
+    weight?: string;
+    style?: string;
+    display?: string;
+    urls: string[];
+  }>;
   meta: {
     url: string;
     title: string;
