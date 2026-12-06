@@ -144,6 +144,24 @@ export function parseLineHeightPx(
 }
 
 /**
+ * rect 采集保留一位小数，可能比浏览器文字宽度少最多 0.05px。
+ * 仅为单行 inline 文字补这个舍入预算，避免末字换行后整行重新居中。
+ * 多行 inline 的 rect 是多段包围盒，不能据此当作单行处理。
+ */
+export function inlineTextWidthFix(node: {
+  rect: Rect;
+  style?: Record<string, string>;
+  text?: string;
+}): number {
+  if (!node.text?.trim() || node.style?.display !== "inline") return 0;
+  const height = node.rect[3];
+  const lineHeight = parseLineHeightPx(node.style["line-height"], node.style["font-size"]);
+  if (!(node.rect[2] > 0) || !(height > 0) || lineHeight === null || !(lineHeight > 0)) return 0;
+  if (height >= lineHeight * 1.5) return 0;
+  return 0.05;
+}
+
+/**
  * inline 文字节点的「盒高修正」（R81）。
  *
  * ## 问题
@@ -164,8 +182,10 @@ export function parseLineHeightPx(
  * 在绝对定位重叠的场景（轮播帧、浮层）里画到别人身上，总分反而下降
  * （97.6 → 97.3）。撑盒子是几何等价、且保留防溢出作用的做法。
  *
- * 只对「display 以 inline 开头 + 有文字 + 行高明显大于盒高」生效，
- * 其余节点返回零修正，产物与原来逐字节相同。
+ * 正方向保留 R81 的 inline 系列修正；R82 增加单行 inline 的负方向修正：
+ * 例如标题盒高 59、行高 56，缩高 3 并下移 1.5，恢复原始基线。
+ * 负方向排除 inline-block，且用 h < 1.5 × line-height 保守筛选单行；
+ * 这是高度启发式，不能保证识别所有特殊字体/多行组合。
  */
 export function lineHeightBoxFix(node: {
   rect: Rect;
@@ -183,6 +203,8 @@ export function lineHeightBoxFix(node: {
   if (!(h > 0)) return none;
   const extra = lh - h;
   // 0.5px 以内视为相等，不动产物（避免无意义的舍入抖动）
-  if (extra <= 0.5) return none;
+  if (Math.abs(extra) <= 0.5) return none;
+  // 缩盒只适用于单行 inline；inline-block 是独立盒，多行 rect 不能当单行修。
+  if (extra < 0 && (display !== "inline" || h >= lh * 1.5)) return none;
   return { extraHeight: extra, topDelta: -extra / 2 };
 }

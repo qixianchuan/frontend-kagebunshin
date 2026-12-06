@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { transpile } from "../src/codegen/transpile";
+import { launchBrowser } from "../src/capture/launch";
 import type { CaptureResult } from "../src/ir/schema";
 
 /** 造一个最小但完整的 capture.json，覆盖直译要处理的所有形态 */
@@ -1380,6 +1381,39 @@ const FONT_ASSET: CaptureResult["assets"][number] = {
   localPath: "assets/f1.woff",
   bytes: 10,
 };
+
+describe("transpile · 单行标题舍入（R82）", () => {
+  it("浏览器中末字保持在首行，移除宽度修复必然换行", async () => {
+    const browser = await launchBrowser();
+    try {
+      const page = await browser.newPage();
+      const title = "政策问答·回应关切｜全民普法怎样实现精准滴灌";
+      await page.setContent(`<span id="source" style="font:700 44px/56px Microsoft YaHei;letter-spacing:-2.2px">${title}</span>`);
+      const measured = await page.locator("#source").evaluate((el) => el.getBoundingClientRect().width);
+      const rounded = Math.round(measured * 10) / 10;
+      expect(rounded).toBeLessThan(measured); // 夹具确实触发向下舍入
+      const cap = miniCapture({ nodes: [{ id: "n0", parent: null, depth: 0, tag: "a", rect: [0, 0, rounded, 59], text: title, style: { display: "inline", "line-height": "56px", "font-size": "44px", "font-family": "Microsoft YaHei", "font-weight": "700", "letter-spacing": "-2.2px" } }] });
+      const { html } = await buildOnce(cap, { layout: "flex", css: "inline", flow: false });
+      await page.setContent(html);
+      const lines = await page.locator("[data-tag=a]").evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      });
+      expect(lines).toBe(1);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("宽度补偿与双向盒高修正必须被生成器消费", async () => {
+    const cap = miniCapture({ nodes: [{ id: "n0", parent: null, depth: 0, tag: "a", rect: [212.5, 301, 894.9, 59], text: "政策问答·回应关切｜全民普法怎样实现精准滴灌", style: { display: "inline", "line-height": "56px", "font-size": "44px" } }] });
+    const { html } = await buildOnce(cap, { layout: "flex", css: "inline", flow: false });
+    expect(html).toContain("width:894.95px");
+    expect(html).toContain("top:302.5px");
+    expect(html).toContain("height:56px");
+  });
+});
 
 describe("transpile · 字体 @font-face（docs/87）", () => {
   it("只对「有本地 src」的字族输出 @font-face（否则产物多出一堆 404 字体）", async () => {

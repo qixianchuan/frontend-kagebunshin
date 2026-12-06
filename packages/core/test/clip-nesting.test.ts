@@ -7,6 +7,7 @@ import {
   overlapArea,
   parseLineHeightPx,
   lineHeightBoxFix,
+  inlineTextWidthFix,
 } from "../src/codegen/clip-nesting";
 
 /**
@@ -210,6 +211,32 @@ describe("parseLineHeightPx · 行高解析", () => {
   });
 });
 
+describe("inlineTextWidthFix · 单行文字的舍入预算", () => {
+  const title = { rect: [212.5, 301, 894.9, 59] as const, style: { display: "inline", "line-height": "56px" }, text: "政策问答·回应关切｜全民普法怎样实现精准滴灌" };
+
+  it("补足真实宽 894.9375px 被舍入成 894.9px 的损失", () => {
+    const width = title.rect[2] + inlineTextWidthFix(title);
+    expect(width).toBeGreaterThanOrEqual(894.9375);
+    expect(width - title.rect[2]).toBeLessThanOrEqual(0.051);
+  });
+
+  it("块级和 inline-block 有独立盒宽，不扩张", () => {
+    for (const display of ["block", "inline-block"]) {
+      expect(inlineTextWidthFix({ ...title, style: { ...title.style, display } })).toBe(0);
+    }
+  });
+
+  it("多行包围盒不能当作单行宽度", () => {
+    expect(inlineTextWidthFix({ ...title, rect: [0, 0, 100, 115] })).toBe(0);
+  });
+
+  it("无文字、零宽、未知行高不补偿", () => {
+    expect(inlineTextWidthFix({ ...title, text: " " })).toBe(0);
+    expect(inlineTextWidthFix({ ...title, rect: [0, 0, 0, 59] })).toBe(0);
+    expect(inlineTextWidthFix({ ...title, style: { display: "inline" } })).toBe(0);
+  });
+});
+
 describe("lineHeightBoxFix · inline 文字盒高修正", () => {
   it("people 跑马灯的真实形态：18px 盒 / 36px 行高 → 撑高 18、上移 9", () => {
     const fix = lineHeightBoxFix({
@@ -219,6 +246,18 @@ describe("lineHeightBoxFix · inline 文字盒高修正", () => {
     });
     expect(fix.extraHeight).toBe(18);
     expect(fix.topDelta).toBe(-9);
+  });
+
+  it("单行标题盒高 59 / 行高 56：缩高 3、下移 1.5，恢复基线", () => {
+    expect(lineHeightBoxFix({ rect: [0, 301, 894.9, 59], style: { display: "inline", "line-height": "56px" }, text: "标题" }))
+      .toEqual({ extraHeight: -3, topDelta: 1.5 });
+  });
+
+  it("多行 inline 和独立 inline-block 不缩盒", () => {
+    for (const [display, height] of [["inline", 115], ["inline-block", 59]] as const) {
+      expect(lineHeightBoxFix({ rect: [0, 0, 100, height], style: { display, "line-height": "56px" }, text: "标题" }))
+        .toEqual({ extraHeight: 0, topDelta: 0 });
+    }
   });
 
   it("行高等于盒高时不修正（产物与原来逐字节相同）", () => {

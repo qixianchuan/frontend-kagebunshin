@@ -11,7 +11,7 @@ import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan, type FlowStats } from "./layout";
 import { prunePaintless } from "./prune";
-import { mustNestForClip, mustNestForStacking, lineHeightBoxFix } from "./clip-nesting";
+import { mustNestForClip, mustNestForStacking, lineHeightBoxFix, inlineTextWidthFix } from "./clip-nesting";
 import { safeRelPath, isInsideDir } from "../util/pathsafe";
 import { isSafeLinkHref, isSafeResourceSrc } from "../util/urlattr";
 
@@ -1068,7 +1068,9 @@ export async function transpile(
     //   按原始子项数 → 「子项全被剪掉」的叶子被误判为容器，不注入 overflow，长文本溢出
     //   按 kept 子项数 → 「子项全被剪掉」或「子项都平铺到 root」的节点同样被误判为容器
     const hasInner = kids.some((k) => isNested(k));
-    const [x, yRaw, w, hRaw] = node.rect;
+    const [x, yRaw, wRaw, hRaw] = node.rect;
+    const widthFix = inlineTextWidthFix(node);
+    const w = widthFix ? Math.round((wRaw + widthFix) * 100) / 100 : wRaw;
 
     // ⛔ R81：inline 文字节点的盒高修正。
     // rect 高度是行内盒（em box）高度、不含 leading，而 line-height 常远大于它
