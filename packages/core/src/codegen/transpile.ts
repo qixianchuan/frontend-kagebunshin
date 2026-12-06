@@ -11,6 +11,7 @@ import { AlertCollector, type Alert } from "../util/alerts";
 import { rewriteCssUrls } from "../util/cssurl";
 import { buildChildIndex, planLayout, type LayoutStats, type LayoutPlan, type FlowStats } from "./layout";
 import { prunePaintless } from "./prune";
+import { mustNestForClip } from "./clip-nesting";
 import { safeRelPath, isInsideDir } from "../util/pathsafe";
 import { isSafeLinkHref, isSafeResourceSrc } from "../util/urlattr";
 
@@ -758,6 +759,7 @@ export async function transpile(
    */
   const mockNode = raw.nodes;
   const nestedMemo = new Map<number, boolean>();
+
   const isNested = (i: number): boolean => {
     const hit = nestedMemo.get(i);
     if (hit !== undefined) return hit;
@@ -768,7 +770,19 @@ export async function transpile(
     } else {
       const plan = layoutPlan.flex.get(p);
       const inFlow = plan ? plan.items.includes(i) : false;
-      v = inFlow || isNested(p);
+      // ⛔ R80：父节点裁剪且本节点越界 → 必须保持嵌套。
+      //
+      // 不加这条，people 的整条轮播会被拍平：`.swiper-container{overflow:hidden}`
+      // 的 6 个 slide 靠 position:relative + left 排开，除正中那个之外全都越界、
+      // 本该被父节点裁掉。拍平后裁剪关系消失，越界部分原样画出。
+      // 实测收益：首屏差异 234,345px → 27,170px，首屏 80.3 → 96.2，总分 95.8 → 97.6。
+      //
+      // 判据只看「父裁剪 ∧ 本节点越界」两个可观测事实，不猜布局模式。
+      // 详见 codegen/clip-nesting.ts 的推导与边界。
+      const self = mockNode[i];
+      const par = mockNode[p];
+      const clippedByParent = self && par ? mustNestForClip(self, par) : false;
+      v = inFlow || clippedByParent || isNested(p);
     }
     nestedMemo.set(i, v);
     return v;
