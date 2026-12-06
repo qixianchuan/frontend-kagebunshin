@@ -48,9 +48,14 @@
     }
   }
 
-  function progressPct(status) {
-    var i = STATUS_ORDER.indexOf(status);
-    if (status === "FAILED") return 100;
+  function progressPct(job) {
+    // 失败时不能停在 100%：满格进度条在视觉上等于「跑完了」（docs/86 模拟试用 P1）。
+    // 改为按已结束的步骤数走，并配红色进度条。
+    if (job.status === "FAILED") {
+      var done = (job.steps || []).filter(function (s) { return s.ok !== undefined; }).length;
+      return Math.max(8, Math.round((done / 3) * 100));
+    }
+    var i = STATUS_ORDER.indexOf(job.status);
     if (i < 0) return 0;
     return Math.round((i / (STATUS_ORDER.length - 1)) * 100);
   }
@@ -107,16 +112,29 @@
     row.replaceChildren();
     var s = job.score;
     if (!s) return;
+    // 口径必须自解释：模拟试用里 5 个数字并列、没有 tooltip
+    // （`docs/86` P1），用户分不清「整页像素分」和「视觉相似度」，
+    // 也不知道「综合」怎么来的。这里改名 + 补 title，并把算不出来的分项**隐藏**
+    // 而不是显示成「—」（恒为横杠的数字只会让人以为在加载）。
+    var pct = function (v) { return Math.round(v * 1000) / 10; };
     var items = [
-      { n: s.total, l: "综合评分（" + s.grade + "）", cls: gradeClass(s.grade) },
-      { n: s.pixel, l: "整页像素分", cls: "" },
-      { n: Math.round(s.visual * 1000) / 10, l: "视觉相似度", cls: "" },
-      { n: s.structure == null ? "—" : Math.round(s.structure * 1000) / 10, l: "结构相似度", cls: "" },
-      { n: s.fidelity == null ? "—" : Math.round(s.fidelity * 1000) / 10, l: "内容保真度", cls: "" },
+      {
+        n: s.total,
+        l: "综合评分（" + s.grade + "）",
+        cls: gradeClass(s.grade),
+        title: "视觉 × 0.4 + 结构 × 0.3（交互/代码质量两项 MVP 未实现，权重自动归一化 → 视觉≈57%、结构≈43%）",
+      },
+      // s.pixel 已经是 0~100 的百分制；pct() 只用于 0~1 的 visual/structure
+      { n: s.pixel, l: "整页像素一致度", cls: "", title: "整页截图逐像素比对，未按区域加权" },
+      { n: pct(s.visual), l: "分区加权分", cls: "", title: "按分区差异率加权后合成，越靠上权重越高" },
+      { n: s.structure == null ? "—" : pct(s.structure), l: "结构相似度", cls: "", title: "DOM 结构与布局的还原程度" },
     ];
+    // 内容保真度只在真算过时出现（npm run fidelity 那条链才产出）
+    if (s.fidelity != null) items.push({ n: pct(s.fidelity), l: "内容保真度", cls: "", title: "文字/图片/SVG 等内容的留存率" });
     items.forEach(function (it) {
       var d = document.createElement("div");
       d.className = "score-badge " + (it.cls || "");
+      if (it.title) d.title = it.title;
       d.appendChild(el("div", "n", it.n));
       d.appendChild(el("div", "l", it.l));
       row.appendChild(d);
@@ -158,7 +176,8 @@
   /** 主渲染：根据后端状态决定显示哪一屏、填什么内容 */
   function render(job) {
     state.current = job;
-    $("progress-fill").style.width = progressPct(job.status) + "%";
+    $("progress-fill").style.width = progressPct(job) + "%";
+    $("progress-fill").classList.toggle("failed", job.status === "FAILED");
     $("progress-msg").textContent = job.message || "—";
     $("progress-title").textContent =
       job.status === "S1" ? "正在采集…" : job.status === "S3" ? "正在生成…" : job.status === "S0" ? "排队中…" : job.status === "FAILED" ? "出错了" : "处理中…";
@@ -258,6 +277,53 @@
       });
   }
 
+  /** 打开一个已完成/已失败的任务（不改服务端状态，只是把快照画回来） */
+  function openJob(id) {
+    return fetch("/api/jobs/" + encodeURIComponent(id))
+      .then(function (r) { return r.json(); })
+      .then(function (job) {
+        if (!job || !job.id) {
+          $("url-error").hidden = false;
+          $("url-error").textContent = "这个任务已经不在服务端内存里了（可能重启过），请重新生成";
+          return;
+        }
+        state.jobId = job.id;
+        render(job);
+        if (job.status !== "S4" && job.status !== "FAILED") startSse(job.id);
+      })
+      .catch(function () {});
+  }
+
+  /** 首屏的最近任务列表：只列终态任务，最多 5 条 */
+  function renderRecent() {
+    fetch("/api/jobs")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var done = (d.jobs || []).filter(function (j) {
+          return j.status === "S4" || j.status === "FAILED";
+        });
+        done.sort(function (a, b) { return (b.updatedAt || "").localeCompare(a.updatedAt || ""); });
+        var list = done.slice(0, 5);
+        var ul = $("recent-list");
+        ul.replaceChildren();
+        if (!list.length) { $("recent").hidden = true; return; }
+        list.forEach(function (j) {
+          var li = document.createElement("li");
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "recent-item";
+          btn.appendChild(el("span", j.status === "S4" ? "ok" : "bad", j.status === "S4" ? "已完成" : "失败"));
+          btn.appendChild(el("span", "recent-url", j.url || j.id));
+          if (j.score) btn.appendChild(el("span", "recent-score", String(j.score.total)));
+          btn.addEventListener("click", function () { openJob(j.id); });
+          li.appendChild(btn);
+          ul.appendChild(li);
+        });
+        $("recent").hidden = false;
+      })
+      .catch(function () {});
+  }
+
   // ---------------- 交互绑定 ----------------
 
   $("url-form").addEventListener("submit", function (e) {
@@ -293,4 +359,10 @@
   });
 
   showScreen(1);
+  // 刷新后不该只剩空白首屏：把服务端还记着的终态任务列出来
+  renderRecent();
+  // 任务进入终态后刷新列表（回到首屏时能看到刚做完的那一次）
+  setInterval(function () {
+    if (!$("screen-1").hidden) renderRecent();
+  }, 5000);
 })();

@@ -28,7 +28,10 @@
     <h1>把这个页面变一个分身</h1>
     <p class="sub">输入一个公开网页地址，我们会采集它的结构与样式，生成一份可打开、可修改的静态克隆。</p>
     <form id="url-form" class="url-form">
-      <input id="url-input" type="url" placeholder="https://example.com" autocomplete="off" required>
+      <!-- type="text" 而非 "url"：原生校验的气泡会抢在 App 自己的红字前面（docs/86 模拟试用 P1），
+     用户看到「请输入网址」这类浏览器文案，而 CLI 那句「需要带协议，例如 https://example.com」永远出不来。
+     这里交给服务端统一校验，错误文案与 CLI 一致。 -->
+<input id="url-input" type="text" inputmode="url" placeholder="https://example.com" autocomplete="off" spellcheck="false">
       <button type="submit" id="start-btn">开始生成</button>
     </form>
     <div class="tips">
@@ -36,6 +39,13 @@
       <div>✗ 暂不支持：需要登录的页面、强交互应用（表单/购物车）</div>
     </div>
     <div class="error-box" id="url-error" role="alert" hidden></div>
+    <!-- 最近任务：服务端重启前，任务其实都还在内存与磁盘里，但页面刷新后就只剩空白首屏
+         （docs/86 模拟试用 P1「刷新或关标签后任务凭空消失」）。这里把已有任务列出来，
+         点一下即可回到它的进度/评分/下载。 -->
+    <section class="recent" id="recent" hidden>
+      <h3>最近任务</h3>
+      <ul id="recent-list"></ul>
+    </section>
   </section>
 
   <!-- 屏 2：进行中（采集 + 生成合并展示进度，单屏站会跳过屏 3） -->

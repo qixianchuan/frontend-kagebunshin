@@ -1272,3 +1272,55 @@ describe("transpile · 产物 URL 协议白名单（R44）", () => {
     expect(html).not.toContain("data:text/html");
   });
 });
+
+describe("transpile · 产物计数与覆盖备份（docs/86 模拟试用）", () => {
+  async function mkJob(): Promise<string> {
+    const d = await mkdtemp(path.join(os.tmpdir(), "kage-cnt-"));
+    await mkdir(path.join(d, "assets"), { recursive: true });
+    await writeFile(path.join(d, "capture.json"), JSON.stringify(makeFixture()));
+    return d;
+  }
+
+  it("renderedCount 数元素、topLevelCount 数顶层块（不再混为一谈）", async () => {
+    // 模拟试用：上一屏「采集完成：462 个节点」，下一屏「生成完成：2 个元素」，
+    // 因为 renderedCount 曾是 body.length（顶层块数）。
+    const d = await mkJob();
+    try {
+      const r = await transpile(d, { css: "inline" });
+      const html = await readFile(r.htmlPath, "utf8");
+      // 与产物 <body> 里的开标签数一致 —— 这就是「元素数」的定义（不含 head/meta/style）
+      const bodyHtml = html.slice(html.indexOf("<body"), html.indexOf("</body>"));
+      const inBody = (bodyHtml.match(/<[a-zA-Z]/g) ?? []).length - 2; // 减掉 <body> 与 kage-root 包装层
+      expect(r.renderedCount).toBe(inBody);
+      // fixture 是多层结构：元素数必然多于顶层块数，两者不能相等
+      expect(r.topLevelCount).toBeGreaterThan(0);
+      expect(r.renderedCount).toBeGreaterThan(r.topLevelCount);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+
+  it("重跑覆盖手改产物前，先备份到 job 根下的 .prev/", async () => {
+    // 产品定位是「可以手改的克隆」；静默冲掉手改是模拟试用里的 P0。
+    const d = await mkJob();
+    try {
+      const r1 = await transpile(d, { css: "inline" });
+      await writeFile(r1.htmlPath, "<!-- HAND EDIT -->", "utf8");
+
+      const r2 = await transpile(d, { css: "inline" });
+      const backup = path.join(d, ".prev", path.basename(path.dirname(r1.htmlPath)), r1.fileName);
+      expect(existsSync(backup)).toBe(true);
+      expect(await readFile(backup, "utf8")).toBe("<!-- HAND EDIT -->");
+      // 备份不能落在 out/ 里，否则会混进下载的 zip
+      expect(existsSync(path.join(path.dirname(r1.htmlPath), ".prev"))).toBe(false);
+      // 必带告警，CLI/Web 才能提示用户
+      expect(r2.alerts.some((a) => a.code === "output-overwritten")).toBe(true);
+
+      // 内容没变时不产生备份噪音（也不覆盖上一版真备份）
+      const r3 = await transpile(d, { css: "inline" });
+      expect(r3.alerts.some((a) => a.code === "output-overwritten")).toBe(false);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+});

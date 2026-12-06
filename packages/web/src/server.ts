@@ -3,8 +3,9 @@ import { contentTypeFor } from "../../core/src/util/mime";
 import path from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
+import { makeJobId as coreJobId, shortHash } from "../../core/src/util/hash";
 import { runCapture, runBuild } from "../../core/src/pipeline";
+import { preflight } from "../../core/src/capture/preflight";
 import { verifyJob } from "../../core/src/verify/verify";
 import type { VerifyReport } from "../../core/src/verify/report";
 import {
@@ -101,11 +102,25 @@ function resolveJobDir(id: string): string | null {
   }
 }
 
-function makeJobId(): string {
-  const d = new Date();
-  const pad = (n: number, w = 2) => String(n).padStart(w, "0");
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  return `${stamp}-${randomBytes(4).toString("hex")}`;
+/**
+ * 任务 id = 磁盘目录名，必须与 CLI 用同一套规则。
+ *
+ * 历史（`docs/86` 模拟试用 P1）：这里曾自己生成「本地时间 + randomBytes」，
+ * 而 CLI 的 `makeJobId(url)` 是「UTC 时间 + url 短哈希」。两个后果：
+ * 1. 界面上显示/复制的 id 拿去 CLI 会报「任务目录不存在」（磁盘名不一样）；
+ * 2. 两种命名混在同一个根里，按目录名排序的 `kage build latest` 会挑错任务
+ *    （实测构建进了别人的 job）。
+ *
+ * 碰撞处理：同 URL 同一秒重复提交时，换一个稳定后缀（仍满足 JOB_ID_RE）。
+ */
+function makeJobId(url: string): string {
+  const base = coreJobId(url);
+  const stamp = base.slice(0, 14);
+  for (let i = 0; i < 50; i++) {
+    const id = i === 0 ? base : `${stamp}-${shortHash(`${url}#${i}`, 8)}`;
+    if (!jobs.has(id) && !existsSync(path.join(JOBS_ROOT, id))) return id;
+  }
+  throw new Error("任务 id 冲突：同一地址在同一秒内提交过多，请稍后重试");
 }
 
 /** 把状态变更推给所有 SSE 订阅者，并记进事件缓冲 */
@@ -178,6 +193,16 @@ async function runPipeline(job: Job): Promise<void> {
     // ---- S1 采集 ----
     push("S1", { message: "正在打开页面、采集结构与素材…" });
     stepStart("capture");
+    // 采集前预检（与 CLI 的 `kage all` 同一条守卫）。
+    // 起因：`docs/86` 模拟试用里，Web 路径把一个 HTTP 404 页面采了下来，
+    // 还给了「97.4 综合评分（优秀）」—— 用户会拿 404 当成果交付。
+    // CLI 早在 R70 就有这道守卫，Web 这条流水线绕过了它，于是同一个库里两条路径的
+    // 判定不一致。这里复用之，错误页在启动浏览器之前就被拦下。
+    const pre = await preflight(job.url);
+    if (!pre.ok) {
+      stepEnd(false, pre.reason);
+      throw new Error(`${pre.reason}。${pre.advice}`);
+    }
     const cap = await runCapture({ url: job.url, channel: process.env.KAGE_CHANNEL || "chrome" });
     stepEnd(true, `${cap.result.nodes.length} 个节点`);
 
@@ -370,7 +395,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const checked = checkCaptureUrl(url);
     if (!checked.ok) return sendJson(res, 400, { error: checked.reason ?? "URL 不可用" });
 
-    const id = makeJobId();
+    const id = makeJobId(checked.href);
     const job: Job = { ...createJob(id, checked.href), events: [], running: false };
     job.jobDir = path.join(JOBS_ROOT, id);
     jobs.set(id, job);

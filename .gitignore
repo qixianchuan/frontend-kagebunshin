@@ -48,3 +48,9 @@ _z.zip
 flow-compare.html
 gap-report.html
 flow-default-demo.png
+
+# 模拟试用现场（docs/86）：过程截图与任务产物，不入库
+trial/
+
+# 会话记忆工具目录
+.memsearch/

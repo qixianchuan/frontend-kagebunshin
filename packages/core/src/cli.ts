@@ -165,7 +165,7 @@ function formatLayoutLine(layout: TranspileResult["layout"]): string {
  * 打印顺序有讲究：**按差异率降序**——第一条就是「最该去看的地方」。
  * 报告的价值不是给个总分，而是回答「哪里坏了」。
  */
-function printReport(r: VerifyReport): void {
+function printReport(r: VerifyReport, jobDir: string): void {
   const sd = r.structureDetail;
   console.log(`
   综合评分  ${r.total}（${r.grade}）  视觉 ${r.breakdown.visual.toFixed(3)}  结构 ${sd ? sd.total.toFixed(3) : "未算"}
@@ -184,7 +184,8 @@ ${r.regions
   未达标项   资产缺失 ${r.issues.asset} · 不可还原 ${r.issues.unrecoverable}${
     r.issues.style === null ? " · 样式/结构偏差：需节点级归因（下一轮）" : ""
   }
-  完整报告  ${path.join("jobs", r.jobId, "out", "report.json")}`);
+  // 不能硬编码 "jobs/"：--out 可能指向别的根（模拟试用里报告路径缺了 trial\ 前缀，却是全链路唯一打印的路径）
+  完整报告  ${path.relative(process.cwd(), path.join(jobDir, "out", "report.json"))}`);
 }
 
 function printAlerts(alerts: readonly Alert[]): void {
@@ -236,7 +237,7 @@ kage — 前端影分身之术 CLI
   kage all <url> [选项]         一条龙：采集 → 直译 → 像素比对
 
 选项：
-  --out <dir>        产物根目录（默认 jobs）
+  --out <dir>        任务根目录（任务落在 <dir>/<id>/，产物在其 out/ 下；默认 jobs）
   --channel <name>   浏览器：chrome | msedge | 留空用内置 chromium
   --viewport <WxH>   首屏视口（默认 1440x900）
   --mobile <WxH>     移动端视口（默认 375x812）
@@ -557,7 +558,7 @@ async function main(): Promise<void> {
     console.log(`
 ✔ 移动端直译  ${res.htmlPath}
   视口      375
-  节点      ${res.renderedCount}
+  元素      ${res.renderedCount}
   布局${formatLayoutLine(res.layout)}
   体积      ${formatBytes(size)}`);
     printAlerts(res.alerts);
@@ -632,7 +633,7 @@ async function main(): Promise<void> {
     console.log(`
 ✔ 直译完成  ${res.htmlPath}
   路由      ${res.route} → ${res.fileName}
-  节点      ${res.renderedCount} 个 div/img（伪元素也拍平，剪掉无像素节点 ${res.prunedCount}）
+  元素      ${res.renderedCount} 个（顶层 ${res.topLevelCount} 块，剪掉无像素节点 ${res.prunedCount}）
   布局${formatLayoutLine(res.layout)}
   令牌${formatTokensLine(res.tokens)}
   CSS       ${res.cssPath ? path.relative(dir, res.cssPath) + "（" + res.cssRuleCount + " 条规则）" : "内联"}
@@ -732,7 +733,7 @@ ${pass ? "✔" : "✖"} 还原度 ${v.score}   （差异像素 ${v.diffPixels} /
         console.log(`  可复现   ✖ 同产物渲染两次差 ${d.secondDiffPixels} 像素 —— 分数含噪声，不可当作门用`);
       }
     }
-    printReport(v.report);
+    printReport(v.report, out.dir);
     if (!pass) process.exitCode = 3;
     return;
   }

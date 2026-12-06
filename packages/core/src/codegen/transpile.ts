@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadCapture, type KageNode } from "../ir/schema";
 import { depthOf, fileNameForRoute, routeOf } from "../util/route";
@@ -155,7 +155,16 @@ export interface TranspileResult {
   fileName: string;
   route: string;
   cssPath?: string;
+  /**
+   * 实际写进产物的元素数（逐个 `<div>`/`<svg>`/`<img>` 计数）。
+   *
+   * 历史：本字段一度是 `body.length`，即**顶层块数**。vuejs/python.org 这类页面
+   * 会显示「2 个元素」，而上一屏刚说「462 个节点」——用户会以为只生成了 2 个东西
+   * （`docs/86` 模拟试用 P1）。现在这里是真实元素数，顶层块数另见 `topLevelCount`。
+   */
   renderedCount: number;
+  /** 顶层块数（`renderedCount` 从前的语义，保留给布局排查用） */
+  topLevelCount: number;
   /** 被剪掉的不产生像素的节点数 */
   prunedCount: number;
   localAssetRefs: number;
@@ -1162,6 +1171,20 @@ ${body.join("\n")}
     throw new Error(`产物路径越界（拒绝写入）：${fileName}`);
   }
   await mkdir(path.dirname(htmlPath), { recursive: true });
+  // 覆盖前先备份：产物的定位就是「可以手改的克隆」，重跑 `kage build` 会静默把手改
+  // 冲掉（`docs/86` 模拟试用 P0-B：加标记 → 重跑 → before:1 after:0）。
+  // 备份放在 job 根下的 `.prev/`，不放进 out/ —— 否则会混进下载的 zip 里。
+  const prevHtml = await readFile(htmlPath, "utf8").catch(() => null);
+  if (prevHtml !== null && prevHtml !== html) {
+    const backupDir = path.join(jobDir, ".prev", path.basename(outDir));
+    await mkdir(backupDir, { recursive: true });
+    await copyFile(htmlPath, path.join(backupDir, fileName));
+    alertBox.warn(
+      "output-overwritten",
+      `产物已重新生成，被覆盖的上一版备份在 ${path.relative(jobDir, path.join(backupDir, fileName))}`,
+      fileName,
+    );
+  }
   await writeFile(htmlPath, html, "utf8");
 
   // 清单：下游（verify、未来的 server）靠它找文件，不再硬编码 index.html
@@ -1199,7 +1222,8 @@ ${body.join("\n")}
     fileName,
     route,
     cssPath,
-    renderedCount: body.length,
+    renderedCount: (body.join("\n").match(/<[a-zA-Z]/g) ?? []).length,
+    topLevelCount: body.length,
     prunedCount,
     localAssetRefs: localRefs,
     remoteAssetRefs: remoteRefs,
