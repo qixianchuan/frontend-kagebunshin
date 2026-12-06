@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验十项（对齐 skill 要求 + 本仓库踩过的坑）
+ * ## 校验十一项（对齐项目当前口径 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -26,6 +26,7 @@
  * 10. 根 README.md 的文档索引覆盖 docs/ 全部文档且每篇恰好一次（第 75 轮加）
  *    （第 75 轮实测：根 README 索引被追加式脚本复制出 28 行重复，docs/40 单篇重复 16 次，
  *      而第 2 项只查 docs/README.md、第 8/9 项要求「连续/整段」相同，交错重复全部漏过，9/9 全 PASS）
+ * 11. README 与 docs/README.md 的当前文档篇数声明 == docs/ 下编号 Markdown 数
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -165,14 +166,13 @@ check("文档单测数与实际一致", () => {
   //
   // 历史文档里的「33 个单测」「56→77」是**当时的留痕**，按 skill 铁律不改写历史；
   // 把它们也纳入校验会让校验器天天报错（实测踩过：docs/10 写 33 是历史事实）。
-  // 当前口径 = README + docs/README + docs/22 + CHANGELOG + docs/23（规划基线）。
+  // 当前口径 = README + docs/README + docs/22。docs/23 已归档，其 868 是当时基线，不代表现状。
   // CHANGELOG 刻意排除：它的职责就是记录「旧值 → 新值」，里面必然有旧单测数，
   // 纳入校验会导致「记录口径变更」这件事本身被当成错误。
   const files = [
     path.join(ROOT, "README.md"),
     path.join(DOCS, "README.md"),
     path.join(DOCS, "22-已知限制清单.md"),
-    path.join(DOCS, "23-MVP收尾与M1.5规划.md"),
   ].filter((f) => existsSync(f));
   const bad = [];
   for (const f of files) {
@@ -318,6 +318,42 @@ check("根 README 文档索引完整且不重复", () => {
   if (unknown.length) problems.push(`指向不存在的文档:\n    ${unknown.join("\n    ")}`);
   if (problems.length) throw new Error(problems.join("\n  "));
   return `${actual.length} 篇各登记 1 次（索引行 ${targets.length} 行）`;
+});
+
+// ---- 11) 当前文档篇数声明与实际编号文档数一致 ----
+// 第 78 轮：新增文档后索引集合已正确增加，但 README 的「N 篇怎么读」仍可静默落后。
+// 校验当前口径里的两个篇数声明，历史轮次文档不参与。
+check("当前文档篇数声明与目录一致", () => {
+  const actual = readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).length;
+  const declarations = [
+    {
+      file: path.join(ROOT, "README.md"),
+      label: "README.md 文档目录说明",
+      pattern: /[（(](\d+)\s*篇怎么读[）)]/g,
+    },
+    {
+      file: path.join(DOCS, "README.md"),
+      label: "docs/README.md 篇数说明",
+      pattern: /^>\s*\*\*(\d+)\s*篇文档（01~(\d+)）\+/gm,
+    },
+  ];
+  const bad = [];
+  for (const item of declarations) {
+    const text = readDoc(item.file);
+    const matches = [...text.matchAll(item.pattern)];
+    if (matches.length !== 1) {
+      bad.push(`${item.label}声明应恰好 1 处，实际 ${matches.length} 处`);
+      continue;
+    }
+    const claimed = Number(matches[0][1]);
+    if (claimed !== actual) bad.push(`${item.label}声称 ${claimed} 篇，实际 ${actual} 篇`);
+    const claimedEnd = matches[0][2];
+    if (claimedEnd !== undefined && Number(claimedEnd) !== actual) {
+      bad.push(`${item.label}编号范围到 ${claimedEnd}，实际应到 ${actual}`);
+    }
+  }
+  if (bad.length) throw new Error(bad.join("\n    "));
+  return `两处声明均为 ${actual} 篇`;
 });
 // ---- 输出 ----
 const logDir = path.join(DOCS, "verify");

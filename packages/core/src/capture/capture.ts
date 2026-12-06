@@ -15,6 +15,7 @@ import { autoScrollFully as autoScroll } from "../util/scroll";
 import { launchBrowser } from "./launch";
 import { waitForSettle } from "../util/settle";
 import { NO_ANIM_CSS } from "./no-anim-css";
+import { freezeAutoplay, freezeVerdict } from "./freeze-autoplay";
 import { isErrorStatus, errorStatusLabel } from "../util/page-status";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
@@ -148,9 +149,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     try {
       await page.addStyleTag({ content: NO_ANIM_CSS });
       // ⚠ R73 曾尝试在这里冻结 Swiper 自动播放，实测**在 people 上不生效**
-      // （老版 Swiper 不把实例挂 el.swiper，选择器一个都没命中），
-      // 且逐站检查 3 个真实站均未触发 → 已回退，不留死代码。
-      // 结论：本仓的 CSS 冻结覆盖不到 JS 定时器轮播，这是**已知边界**，登记在 docs/83。
+      // （老版 Swiper 不把实例挂 el.swiper，选择器一个都没命中），当时回退了。
+      // R79 重新定位了失败原因：不是「不需要冻」，而是**冻结手段选错了**——
+      // 该轮播换帧靠「把 slide 节点重新 append + 重写 class 编号」，既不换 img.src
+      // 也不用 transform，所以按类名找实例、锁 transform 全都抓不到。
+      // 现在改为按行为发现 + MutationObserver 回滚，见 freeze-autoplay.ts。
     } catch (err) {
       alertBox.warn(
         "freeze-style-failed",
@@ -188,6 +191,25 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     settleSignature = settleRes.signature;
     settleDeviation = settleRes.deviation;
     timings.settle = Date.now() - tSettle;
+
+    // ⛔ R79：冻住 JS 轮播/跑马灯，否则截图与后续提取的 DOM 会落在不同帧。
+    // 必须在 settle **之后**——先让页面自然加载完，再冻运动元素；
+    // 顺序反了会把懒加载也冻在半途（R72 实测过这个坑）。
+    // 实测收益（people 移动端）：同一次采集内连拍 8 张（跨 3.6s 轮播周期），
+    // 不冻结差 494,464~494,731px，冻结后 0~321px。
+    const tFreeze = Date.now();
+    const freezeResult = await freezeAutoplay(page);
+    timings.freeze = Date.now() - tFreeze;
+    const freezeCheck = freezeVerdict(freezeResult);
+    if (!freezeCheck.ok) {
+      // 冻结没成功不阻断采集，但必须如实告警：
+      // 否则跨帧会悄悄污染分数，而门会把它当成「还原度不足」。
+      alertBox.warn(
+        "freeze-autoplay-failed",
+        "轮播/跑马灯冻结未生效，截图与 DOM 可能落在不同帧",
+        `${freezeCheck.reason}。若该页面有自动轮播，本次还原度分数可能因跨帧而偏低。`,
+      );
+    }
 
     log(`提取 DOM 与样式…`);
     const tExtract = Date.now();
