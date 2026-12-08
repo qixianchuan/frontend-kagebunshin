@@ -4,12 +4,14 @@ import { chromium } from "playwright-core";
 import { pickRecentJobs } from "./lib/pick-recent-jobs.mjs";
 import { serve } from "../packages/core/src/capture/serve.ts";
 import { isBrokenImage } from "./lib/img-health.mjs";
+import { analyzePageHealth, healthViewportsForKind } from "./lib/page-health.mjs";
 
 /**
  * 产物健康检查：把 job 的产物在真实浏览器里打开，
- * 统计 console 错误、失败请求、破图。
+ * 统计 console 错误、失败请求、破图与失效页内锚点；各类型产物按适用视口检查横向溢出并输出诊断。
+ * 检查前等待字体加载稳定，避免字体尚未就绪时误判尺寸。
  *
- * 用法：node scripts/check-output.mjs [--all] [--recent N]
+ * 用法：node scripts/check-output.mjs [--all] [--recent N] [--kind out|out-mobile|site]
  *   （默认只扫最近产物；--all 全扫，用于人工盘点）
  * 退出码：有失败请求时为 1（可接 CI）
  *
@@ -30,6 +32,13 @@ const argv = process.argv.slice(2);
 const scanAll = argv.includes("--all");
 const recentIdx = argv.indexOf("--recent");
 const recentCount = recentIdx >= 0 ? Number(argv[recentIdx + 1]) : 5;
+const kindIdx = argv.indexOf("--kind");
+const requestedKind = kindIdx >= 0 ? argv[kindIdx + 1] : null;
+const validKinds = new Set(["out", "out-mobile", "site"]);
+if (requestedKind && !validKinds.has(requestedKind)) {
+  console.error(`--kind 必须是 out、out-mobile 或 site，收到：${requestedKind}`);
+  process.exit(2);
+}
 
 /** 产物入口 mtime：entry 文件优先，否则退回产物目录 mtime */
 function artifactMtime(jobDir, kind = "out") {
@@ -62,12 +71,13 @@ function discoverArtifacts() {
   const list = [];
   for (const d of readdirSync("jobs")) {
     if (existsSync(path.join("jobs", d, "out"))) list.push({ id: d, kind: "out" });
+    if (existsSync(path.join("jobs", d, "out-mobile"))) list.push({ id: d, kind: "out-mobile" });
     if (existsSync(path.join("jobs", d, "site"))) list.push({ id: d, kind: "site" });
   }
   return list;
 }
 
-const allArtifacts = discoverArtifacts();
+const allArtifacts = discoverArtifacts().filter((artifact) => !requestedKind || artifact.kind === requestedKind);
 
 const picked = pickRecentJobs(
   allArtifacts.map((a) => ({ id: `${a.kind}/${a.id}`, mtimeMs: artifactMtime(a.id, a.kind) })),
@@ -84,7 +94,7 @@ for (const key of jobs) {
   const job = key.slice(slash + 1);
   const outDir = path.join("jobs", job, kind);
   let entry = "index.html";
-  if (kind === "out") {
+  if (kind !== "site") {
     try {
       const manifest = JSON.parse(readFileSync(path.join(outDir, "kage.manifest.json"), "utf8"));
       if (manifest.file) entry = manifest.file;
@@ -100,7 +110,10 @@ for (const key of jobs) {
       /* 回落到 index.html */
     }
   }
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const viewports = healthViewportsForKind(kind);
+  const ctx = await browser.newContext({
+    viewport: { width: viewports[0].width, height: viewports[0].height },
+  });
   const page = await ctx.newPage();
   const errors = [];
   const failed = [];
@@ -174,7 +187,38 @@ for (const key of jobs) {
     if (tempServer) await tempServer.close().catch(() => {});
     continue;
   }
+  // 等待字体请求结算，避免字体替换过程中的临时布局被当成页面最终状态。
+  let fontsReady = false;
+  try {
+    fontsReady = await page.evaluate(async () => {
+      await Promise.race([
+        document.fonts?.ready ?? Promise.resolve(),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
+      return !document.fonts || document.fonts.status === "loaded";
+    });
+  } catch {
+    fontsReady = false;
+  }
   await page.waitForTimeout(600);
+  const anchorsAndTargets = await page.evaluate(() => ({
+    anchors: Array.from(document.querySelectorAll('a[href^="#"]'), (a) => a.getAttribute("href")),
+    targets: Array.from(document.querySelectorAll("[id], a[name]"), (el) => el.id || el.getAttribute("name")),
+  }));
+  const brokenAnchors = analyzePageHealth({ ...anchorsAndTargets }).brokenAnchors;
+  const overflowDiagnostics = [];
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.waitForTimeout(100);
+    const dimensions = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    const health = analyzePageHealth(dimensions);
+    if (health.horizontalOverflow) {
+      overflowDiagnostics.push(`${viewport.label} ${dimensions.scrollWidth}/${dimensions.clientWidth}px`);
+    }
+  }
   const broken = await page.evaluate(`
     (function(){
       var out = [];
@@ -189,14 +233,17 @@ for (const key of jobs) {
       return out;
     })()
   `);
-  const ok = errors.length === 0 && failed.length === 0 && broken.length === 0;
+  const ok = errors.length === 0 && failed.length === 0 && broken.length === 0 && brokenAnchors.length === 0;
   if (!ok) bad++;
-  console.log(`${ok ? "OK " : "BAD"} ${key} | console ${errors.length} | 失败请求 ${failed.length} | 破图 ${broken.length}`);
+  console.log(`${ok ? "OK " : "BAD"} ${key} | console ${errors.length} | 失败请求 ${failed.length} | 破图 ${broken.length} | 失效页内锚点 ${brokenAnchors.length} | 字体 ${fontsReady ? "就绪" : "未确认"}`);
   if (!ok) {
     if (errors.length) console.log("   err:", [...new Set(errors)].slice(0, 2).join(" | "));
     if (failed.length) console.log("   fail:", [...new Set(failed)].slice(0, 3).join(" | "));
     if (broken.length) console.log("   broken:", broken.slice(0, 3).join(" | "));
+    if (brokenAnchors.length) console.log("   anchor:", brokenAnchors.slice(0, 5).join(" | "));
   }
+  if (!fontsReady) console.log("   诊断：字体加载在 5 秒内未确认完成（不单独判 BAD）");
+  if (overflowDiagnostics.length) console.log(`   诊断：横向溢出 ${overflowDiagnostics.join("；")}（不单独判 BAD，克隆可能忠实保留源站 min-width）`);
   await ctx.close();
   if (tempServer) await tempServer.close().catch(() => {});
 }
