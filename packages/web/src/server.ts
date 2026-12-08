@@ -1,13 +1,15 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync, readdirSync } from "node:fs";
 import { contentTypeFor } from "../../core/src/util/mime";
 import path from "node:path";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFile, mkdir } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { readFile, mkdir, realpath } from "node:fs/promises";
+import { strictRelPath, isInsideDir } from "../../core/src/util/pathsafe";
 import { makeJobId as coreJobId, shortHash } from "../../core/src/util/hash";
 import { runCapture, runBuild } from "../../core/src/pipeline";
 import { preflight } from "../../core/src/capture/preflight";
 import { verifyJob } from "../../core/src/verify/verify";
 import type { VerifyReport } from "../../core/src/verify/report";
+import { gradeOf } from "../../core/src/verify/score";
 import {
   createJob,
   failureFor,
@@ -23,8 +25,8 @@ import {
  *
  * ## 刻意的最小架构（对齐 docs/04 §3.1）
  *
- * 没有数据库、没有队列、没有对象存储。任务状态就是一个 Map，重启即丢。
- * MVP 阶段这是**特性不是缺陷**：少三个运维面，就能把精力放在「用户能否自己走通」。
+ * 没有数据库、没有队列、没有对象存储。运行态存 Map；启动时从磁盘恢复完整的已评分产物。
+ * 中断任务不自动续跑，恢复记录不伪造磁盘未保存的步骤耗时或整页像素分。
  *
  * ## 为什么裸 http 而不引 Express/Fastify
  *
@@ -48,6 +50,8 @@ interface Job extends JobState {
   events: Array<{ seq: number; payload: unknown }>;
   /** 内部：当前 pipeline 是否正在跑，防止重复触发 */
   running: boolean;
+  /** 磁盘恢复的任务不再具有原 SSE 事件序列，首次连接需发恢复快照。 */
+  recovered?: boolean;
   /** 该 job 的磁盘目录（jobs/<id>），采集完成后确定 */
   jobDir?: string;
 }
@@ -81,6 +85,131 @@ function evictOldJobs(): void {
 
 /** 真实 job id 的形状：14 位数字 + '-' + 8 位十六进制（含 makeJobId 的产出） */
 const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
+
+/**
+ * 从磁盘恢复能够证实已完成的任务。
+ * 仅当 capture、manifest、报告、HTML、渲染/差异图和源截图均存在且结构有效时恢复；
+ * 中断中的任务和半成品不猜状态，也不自动重跑。
+ */
+export async function restoreCompletedJobsFromDisk(root = JOBS_ROOT): Promise<number> {
+  const restoredIds = new Set<string>();
+  let entries: string[];
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && JOB_ID_RE.test(entry.name))
+      .map((entry) => entry.name);
+  } catch {
+    return 0;
+  }
+
+  for (const id of entries) {
+    if (jobs.has(id)) continue;
+    const jobDir = path.join(root, id);
+    try {
+      const actualRoot = await realpath(root);
+      const actualJob = await realpath(jobDir);
+      if (!isInsideDir(actualRoot, actualJob)) continue;
+      for (const rel of ["capture.json", "out/report.json", "out/kage.manifest.json"]) {
+        if (!isInsideDir(actualJob, await realpath(path.join(jobDir, rel)))) throw new Error("恢复元数据越界");
+      }
+      const capture = JSON.parse(await readFile(path.join(jobDir, "capture.json"), "utf8")) as {
+        meta?: { url?: unknown; capturedAt?: unknown; viewport?: { width?: unknown; height?: unknown }; scrollHeight?: unknown };
+      };
+      const report = JSON.parse(await readFile(path.join(jobDir, OUT_DIR_NAME, "report.json"), "utf8")) as {
+        score?: unknown;
+        total?: unknown;
+        grade?: unknown;
+        breakdown?: { visual?: unknown; structure?: unknown };
+      };
+      const manifest = JSON.parse(await readFile(path.join(jobDir, OUT_DIR_NAME, "kage.manifest.json"), "utf8")) as {
+        file?: unknown;
+        css?: unknown;
+      };
+      const rawUrl = capture.meta?.url;
+      if (typeof rawUrl !== "string") continue;
+      const sourceUrl = new URL(rawUrl);
+      if (!['http:', 'https:'].includes(sourceUrl.protocol)) continue;
+      const total = report.total === undefined ? report.score : report.total;
+      const visual = report.breakdown?.visual;
+      const structure = report.breakdown?.structure;
+      if (
+        typeof total !== "number" || !Number.isFinite(total) || total < 0 || total > 100 ||
+        typeof report.grade !== "string" || report.grade.length === 0 ||
+        typeof visual !== "number" || !Number.isFinite(visual) || visual < 0 || visual > 1 ||
+        (structure !== null && (typeof structure !== "number" || !Number.isFinite(structure) || structure < 0 || structure > 1)) ||
+        typeof manifest.file !== "string"
+      ) continue;
+      if (report.grade !== gradeOf(total)) continue;
+
+      const htmlRel = strictRelPath(manifest.file, "index.html", "manifest.file");
+      const cssRel = typeof manifest.css === "string"
+        ? strictRelPath(manifest.css, "css/style.css", "manifest.css")
+        : undefined;
+      const width = capture.meta?.viewport?.width;
+      if (typeof width !== "number" || !Number.isInteger(width) || width <= 0) continue;
+      const required = [
+        path.join(jobDir, OUT_DIR_NAME, htmlRel),
+        path.join(jobDir, OUT_DIR_NAME, "render.png"),
+        path.join(jobDir, OUT_DIR_NAME, "diff.png"),
+        path.join(jobDir, "shots", `${width}.png`),
+        ...(cssRel ? [path.join(jobDir, OUT_DIR_NAME, cssRel)] : []),
+      ];
+      const actualJobDir = await realpath(jobDir);
+      if (!isInsideDir(await realpath(root), actualJobDir)) continue;
+      const actualFiles = await Promise.all(required.map((file) => realpath(file)));
+      if (!actualFiles.every((file) => isInsideDir(actualJobDir, file) && statSync(file).isFile())) continue;
+
+      const reportAt = typeof capture.meta?.capturedAt === "string" ? capture.meta.capturedAt : null;
+      const stamp = id.slice(0, 14);
+      const idDate = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}Z`;
+      const rawCreatedAt = reportAt ?? idDate;
+      if (Number.isNaN(Date.parse(rawCreatedAt))) continue;
+      const createdAt = new Date(rawCreatedAt).toISOString();
+      const scoredAt = new Date(statSync(path.join(jobDir, "out", "report.json")).mtimeMs).toISOString();
+      const viewportHeight = capture.meta?.viewport?.height;
+      const scrollHeight = capture.meta?.scrollHeight;
+      const job: Job = {
+        id,
+        url: rawUrl,
+        status: "S4",
+        seq: 1,
+        createdAt,
+        updatedAt: scoredAt,
+        message: "已从磁盘恢复已完成任务",
+        steps: [], // 磁盘没有各步骤耗时，不伪造运行记录。
+        singlePage: typeof viewportHeight === "number" && typeof scrollHeight === "number"
+          ? scrollHeight <= viewportHeight * 1.2
+          : undefined,
+        artifacts: {
+          html: `${OUT_DIR_NAME}/${htmlRel}`,
+          css: cssRel ? `${OUT_DIR_NAME}/${cssRel}` : undefined,
+          report: `${OUT_DIR_NAME}/report.json`,
+          diffPng: `${OUT_DIR_NAME}/diff.png`,
+          shots: [`shots/${capture.meta?.viewport?.width ?? 1440}.png`],
+        },
+        score: {
+          total,
+          grade: report.grade,
+          pixel: null,
+          visual,
+          structure: typeof structure === "number" ? structure : null,
+          fidelity: null,
+        },
+        events: [],
+        running: false,
+        recovered: true,
+        jobDir,
+      };
+      jobs.set(id, job);
+      evictOldJobs(); // 扫描历史目录时也维持内存上限，避免先加载全部再淘汰。
+      restoredIds.add(id);
+    } catch {
+      // 忽略不完整或损坏的旧目录；启动恢复不得阻断工作台。
+    }
+  }
+  evictOldJobs();
+  return [...restoredIds].filter((id) => jobs.has(id)).length;
+}
 
 /**
  * 解析任务目录：**先查内存表，查不到回退到磁盘**（R59）。
@@ -144,10 +273,11 @@ function emit(job: Job): void {
  * 保留 `events`/`running` 原有的剔除逻辑。
  */
 function snapshot(job: Job): JobState {
-  const { events: _e, running: _r, jobDir: _d, ...rest } = job;
+  const { events: _e, running: _r, jobDir: _d, recovered: _h, ...rest } = job;
   void _e;
   void _r;
   void _d;
+  void _h;
   return rest as JobState;
 }
 
@@ -449,7 +579,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     // 只有「补发里没包含当前最新状态」且客户端确实落后时才补推一次。
     // `lastId >= seq` 说明客户端已是最新（或更新），再推一遍会产生同一个 seq 的重复事件
     // —— 注释早就写了这条，但原条件漏了 lastId 判断，实测 Last-Event-ID=3 仍会收到 seq=3。
-    if (!sentLatest && lastId < job.seq) writeSse(res, job.seq, snapshot(job));
+    if (!sentLatest && (job.recovered || lastId < job.seq)) writeSse(res, job.seq, snapshot(job));
 
     let set = subscribers.get(job.id);
     if (!set) {
@@ -548,13 +678,24 @@ export function __getJobs(): Map<string, Job> {
   return jobs;
 }
 
-export async function listenWebServer(): Promise<void> {
+export async function listenWebServer(port = PORT, host = HOST): Promise<Server> {
   await mkdir(JOBS_ROOT, { recursive: true });
-  createWebServer().listen(PORT, HOST, () => {
-    console.log(`kage 工作台已启动：http://${HOST}:${PORT}`);
-    console.log(`产物根目录：${JOBS_ROOT}`);
-    if (ALLOW_LOOPBACK) console.log("授权试用模式：仅额外放行环回地址");
+  const restored = await restoreCompletedJobsFromDisk();
+  const server = createWebServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
   });
+  const address = server.address();
+  const actualPort = address && typeof address === "object" ? address.port : port;
+  console.log(`kage 工作台已启动：http://${host}:${actualPort}`);
+  console.log(`产物根目录：${JOBS_ROOT}`);
+  if (restored > 0) console.log(`已从磁盘恢复 ${restored} 个已完成任务`);
+  if (ALLOW_LOOPBACK) console.log("授权试用模式：仅额外放行环回地址");
+  return server;
 }
 
 // 直接运行时 listen

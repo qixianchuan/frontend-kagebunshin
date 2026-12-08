@@ -30,12 +30,87 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const get = (p: string) => fetch(base + p);
+
 const mkJob = (id: string, status: string, createdAt: string) => ({
   id, url: "https://x.test", status, seq: 1, createdAt, updatedAt: createdAt,
   message: "", steps: [], events: [], running: false,
 });
 
 describe("磁盘回退：重启后产物仍可访问（R59）", () => {
+  it("启动恢复只登记证据完整的已完成任务，供列表和详情继续打开", async () => {
+    const id = "20261203121111-abcdef02";
+    const jobDir = path.join(root, id);
+    await mkdir(path.join(jobDir, "out", "css"), { recursive: true });
+    await mkdir(path.join(jobDir, "shots"), { recursive: true });
+    await writeFile(path.join(jobDir, "capture.json"), JSON.stringify({
+      meta: {
+        url: "https://x.test/page",
+        capturedAt: "2026-12-03T12:11:11.000Z",
+        viewport: { width: 1440, height: 900 },
+        scrollHeight: 900,
+      },
+    }));
+    await writeFile(path.join(jobDir, "out", "report.json"), JSON.stringify({
+      total: 97.5,
+      grade: "优秀",
+      breakdown: { visual: 0.98, structure: 0.94 },
+    }));
+    await writeFile(path.join(jobDir, "out", "kage.manifest.json"), JSON.stringify({
+      file: "index.html",
+      css: "css/style.css",
+    }));
+    for (const file of [
+      "out/index.html",
+      "out/css/style.css",
+      "out/render.png",
+      "out/diff.png",
+      "shots/1440.png",
+    ]) await writeFile(path.join(jobDir, file), "fixture");
+
+    const incompleteId = "20261203121112-abcdef03";
+    await mkdir(path.join(root, incompleteId, "out"), { recursive: true });
+    await writeFile(path.join(root, incompleteId, "capture.json"), JSON.stringify({ meta: { url: "https://x.test" } }));
+    await writeFile(path.join(root, incompleteId, "out", "report.json"), JSON.stringify({ total: 90, grade: "优秀", breakdown: { visual: 0.9, structure: 0.9 } }));
+
+    const jobs = mod.__getJobs() as Map<string, unknown>;
+    jobs.clear(); // 模拟进程重启后的空内存表
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    server = await mod.listenWebServer(0, "127.0.0.1");
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    expect(jobs.size).toBe(1); // 必须由真实启动入口恢复，不手工调用恢复函数
+    const restored = (await (await get(`/api/jobs/${id}`)).json()) as {
+      status: string;
+      score: { total: number; pixel: number | null };
+      artifacts: { html?: string };
+      singlePage?: boolean;
+    };
+    expect(restored.status).toBe("S4");
+    expect(restored.score).toMatchObject({ total: 97.5, pixel: null });
+    expect(restored.artifacts.html).toBe("out/index.html");
+    expect((await get(`/files/${id}/${restored.artifacts.html}`)).status).toBe(200);
+    expect((await get(`/api/jobs/${id}/download`)).status).toBe(200);
+    expect(await (await get(`/api/jobs/${id}`)).text()).not.toContain(jobDir);
+    const sse = await fetch(`${base}/api/jobs/${id}/events`, { headers: { "Last-Event-ID": "999" } });
+    const sseText = await sse.text().catch(() => "");
+    expect(sseText).toContain(`"id":"${id}"`);
+    expect(sseText).toContain('"status":"S4"');
+    expect(sseText).not.toContain("recovered");
+    expect(sseText).not.toContain("jobDir");
+    expect(restored.singlePage).toBe(true);
+
+    const listed = (await (await get("/api/jobs")).json()) as { jobs: Array<{ id: string }> };
+    expect(listed.jobs.map((job) => job.id)).toContain(id);
+    expect(listed.jobs.map((job) => job.id)).not.toContain(incompleteId);
+    expect(await mod.restoreCompletedJobsFromDisk()).toBe(0); // 幂等，不覆盖内存任务
+    jobs.clear();
+    await writeFile(path.join(jobDir, "out", "kage.manifest.json"), JSON.stringify({ file: "../capture.json" }));
+    expect(await mod.restoreCompletedJobsFromDisk()).toBe(0); // 清单越界不可恢复
+    await writeFile(path.join(jobDir, "out", "kage.manifest.json"), JSON.stringify({ file: "index.html", css: "missing.css" }));
+    expect(await mod.restoreCompletedJobsFromDisk()).toBe(0); // 缺样式不能称完整
+    jobs.clear();
+  });
+
   it("磁盘上存在但内存里没有的 job → /files 返回 200", async () => {
     const id = "20261203111111-abcdef01";
     await mkdir(path.join(root, id, "out"), { recursive: true });

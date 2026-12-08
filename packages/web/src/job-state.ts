@@ -57,11 +57,11 @@ export interface JobState {
     diffPng?: string;
     shots?: string[];
   };
-  /** 评分摘要（S4 后填充） */
+  /** 评分摘要（S4 后填充；磁盘恢复的任务没有原始整页像素分，故 pixel 可为 null） */
   score?: {
     total: number;
     grade: string;
-    pixel: number;
+    pixel: number | null;
     visual: number;
     structure: number | null;
     fidelity: number | null;

@@ -125,7 +125,7 @@
         title: "视觉 × 0.4 + 结构 × 0.3（交互/代码质量两项 MVP 未实现，权重自动归一化 → 视觉≈57%、结构≈43%）",
       },
       // s.pixel 已经是 0~100 的百分制；pct() 只用于 0~1 的 visual/structure
-      { n: s.pixel, l: "整页像素一致度", cls: "", title: "整页截图逐像素比对，未按区域加权" },
+      ...(s.pixel == null ? [] : [{ n: s.pixel, l: "整页像素一致度", cls: "", title: "整页截图逐像素比对，未按区域加权" }]),
       { n: pct(s.visual), l: "分区加权分", cls: "", title: "按分区差异率加权后合成，越靠上权重越高" },
       { n: s.structure == null ? "—" : pct(s.structure), l: "结构相似度", cls: "", title: "DOM 结构与布局的还原程度" },
     ];

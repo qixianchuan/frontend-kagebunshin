@@ -99,6 +99,22 @@ async function openWithJob(job: Job): Promise<import("playwright-core").Page> {
 }
 
 describe("工作台前端 · 失败交互与安全（R41）", () => {
+  it("磁盘恢复的任务不把未知像素分显示成零，仍可预览下载", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({
+      ...BASE_JOB, status: "S4", failure: undefined,
+      score: { total: 97.5, grade: "优秀", pixel: null, visual: 0.98, structure: 0.94, fidelity: null },
+      artifacts: { html: "out/page.html" },
+    });
+    try {
+      await page.waitForSelector("#screen-4:not([hidden])");
+      expect(await page.locator("#score-row").innerText()).toContain("97.5");
+      expect(await page.locator("#score-row").innerText()).not.toContain("整页像素一致度");
+      await page.click("#to-download");
+      expect(await page.locator("#preview-btn").getAttribute("href")).toBe("/files/J1/out/page.html");
+      expect(await page.locator("#download-btn").getAttribute("href")).toBe("/api/jobs/J1/download");
+    } finally { await page.close(); }
+  });
   it("CAPTURE_FAILED 点「重试」回输入页、保留 URL、不重复提交", async () => {
     if (!browser) return void expect(skipReason).toBeTruthy();
     const page = await openWithJob(BASE_JOB);
