@@ -185,4 +185,41 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     expect(await page.inputValue("#url-input")).toBe("");
     await page.close();
   });
+
+  it("灯箱拖动改变擦除位置（只改 CSS 变量，不重排图片）", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const page = await openWithJob({
+      ...BASE_JOB,
+      status: "S4",
+      failure: undefined,
+      score: { total: 97.5, grade: "优秀", pixel: 98.8, visual: 0.98, structure: 0.94, fidelity: null },
+      artifacts: { html: "out/page.html" },
+    });
+    try {
+      await page.waitForSelector("#screen-4:not([hidden])");
+      const r = (await page.evaluate(`(function(){
+        var range = document.getElementById("wipe-range");
+        var wipe = document.getElementById("wipe");
+        var before = wipe.style.getPropertyValue("--x");
+        range.value = "24";
+        range.dispatchEvent(new Event("input", { bubbles: true }));
+        return {
+          before: before,
+          after: wipe.style.getPropertyValue("--x"),
+          touched: wipe.classList.contains("is-touched"),
+        };
+      })()`)) as { before: string; after: string; touched: boolean };
+      expect(r.before).toBe("50%");
+      expect(r.after).toBe("24%");
+      expect(r.touched).toBe(true);
+    } finally { await page.close(); }
+  });
+
+  it("失败时收起扫描台，不让它看起来还在跑", async () => {
+    if (!browser) return void expect(skipReason).toBeTruthy();
+    const page = await openWithJob(BASE_JOB);
+    await page.waitForSelector("#failure-box:not([hidden])");
+    expect(await page.locator("#scanner").isHidden()).toBe(true);
+    await page.close();
+  });
 });

@@ -5,105 +5,261 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>分身工作台 · 前端影分身之术</title>
 <!-- 内联 favicon，避免浏览器自动请求 /favicon.ico 产生 404 噪音 -->
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2342b883%22/><text x=%2216%22 y=%2222%22 font-size=%2218%22 text-anchor=%22middle%22 fill=%22white%22>分</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%230b0e12%22/><rect x=%227%22 y=%227%22 width=%2213%22 height=%2213%22 rx=%223%22 fill=%22none%22 stroke=%22%2346d9a2%22 stroke-width=%221.6%22 opacity=%22.45%22/><rect x=%2212%22 y=%2212%22 width=%2213%22 height=%2213%22 rx=%223%22 fill=%22%2346d9a2%22/></svg>">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
 <header class="topbar">
-  <div class="brand">前端影分身之术<span class="tag">工作台</span></div>
-  <div class="hint">粘贴网址 → 采集 → 生成 → 评分 → 下载</div>
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+      <rect x="6.5" y="6.5" width="13" height="13" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".4"/>
+      <rect x="12" y="12" width="13" height="13" rx="3.2" fill="currentColor" opacity=".92"/>
+    </svg>
+    <span class="brand-name">前端影分身之术</span>
+    <span class="tag">工作台</span>
+  </div>
+  <div class="topbar-meta">
+    <span class="live-dot" aria-hidden="true"></span>
+    <span>本地运行 · 不上传页面</span>
+  </div>
 </header>
 
-<nav class="steps" id="steps">
-  <div class="step" data-step="1"><b>①</b> 粘 URL</div>
-  <div class="step" data-step="2"><b>②</b> 采集</div>
-  <div class="step" data-step="3"><b>③</b> 采集报告</div>
-  <div class="step" data-step="4"><b>④</b> 生成 + 评分</div>
-  <div class="step" data-step="5"><b>⑤</b> 下载</div>
+<nav class="steps" id="steps" aria-label="流程">
+  <div class="step" data-step="1"><b>01</b><span>粘 URL</span></div>
+  <div class="step" data-step="2"><b>02</b><span>采集</span></div>
+  <div class="step" data-step="3"><b>03</b><span>采集报告</span></div>
+  <div class="step" data-step="4"><b>04</b><span>生成 + 评分</span></div>
+  <div class="step" data-step="5"><b>05</b><span>下载</span></div>
 </nav>
 
-<main>
+<main id="main">
   <!-- 屏 1：粘 URL -->
   <section class="screen" id="screen-1">
-    <h1>把这个页面变一个分身</h1>
-    <p class="sub">输入一个公开网页地址，我们会采集它的结构与样式，生成一份可打开、可修改的静态克隆。</p>
+    <div class="hero">
+      <div class="hero-main">
+        <p class="eyebrow">输入 / Input</p>
+        <h1>把这个页面，<br class="br-m">变一个分身</h1>
+        <p class="sub">输入一个公开网页地址。我们会采集它的结构与样式，<br class="br-d">生成一份可打开、可修改的静态克隆。</p>
+
     <form id="url-form" class="url-form">
       <!-- type="text" 而非 "url"：原生校验的气泡会抢在 App 自己的红字前面（docs/86 模拟试用 P1），
-     用户看到「请输入网址」这类浏览器文案，而 CLI 那句「需要带协议，例如 https://example.com」永远出不来。
-     这里交给服务端统一校验，错误文案与 CLI 一致。 -->
-<input id="url-input" type="text" inputmode="url" placeholder="https://example.com" autocomplete="off" spellcheck="false">
-      <button type="submit" id="start-btn">开始生成</button>
+      用户看到「请输入网址」这类浏览器文案，而 CLI 那句「需要带协议，例如 https://example.com」永远出不来。
+      这里交给服务端统一校验，错误文案与 CLI 一致。 -->
+      <label class="field" for="url-input">
+        <span class="field-prefix" aria-hidden="true">URL</span>
+        <input id="url-input" type="text" inputmode="url" placeholder="https://example.com" autocomplete="off" spellcheck="false">
+      </label>
+      <button type="submit" id="start-btn" class="primary">
+        <span>开始生成</span>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 8h10M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </form>
+
     <div class="tips">
-      <div>✓ 支持：静态站、文档站、企业官网</div>
-      <div>✗ 暂不支持：需要登录的页面、强交互应用（表单/购物车）</div>
+      <div><span class="yes" aria-hidden="true">✓</span> 支持：静态站、文档站、企业官网</div>
+      <div><span class="no" aria-hidden="true">✗</span> 暂不支持：需要登录的页面、强交互应用（表单 / 购物车）</div>
     </div>
+
     <div class="error-box" id="url-error" role="alert" hidden></div>
+      </div>
+
+      <!-- 分身铸造台：两帧同一副骨架，后帧缓慢漂移、前帧有扫描光带。
+           纯 CSS 动画，无外部资源；prefers-reduced-motion 下自动静止。 -->
+      <aside class="hero-aside" aria-hidden="true">
+        <div class="stage">
+          <div class="frame frame-back">
+            <div class="frame-bar"><i></i><i></i><i></i><span class="frame-tag">源</span></div>
+            <div class="frame-body">
+              <span class="sk w60 h12"></span>
+              <span class="sk w92"></span>
+              <span class="sk w80"></span>
+              <div class="sk-grid"><span></span><span></span><span></span></div>
+            </div>
+          </div>
+          <div class="frame frame-front">
+            <div class="frame-bar"><i></i><i></i><i></i><span class="frame-tag is-clone">分身</span></div>
+            <div class="frame-body">
+              <span class="sk w60 h12"></span>
+              <span class="sk w92"></span>
+              <span class="sk w80"></span>
+              <div class="sk-grid"><span></span><span></span><span></span></div>
+            </div>
+            <div class="beam"></div>
+          </div>
+          <span class="stage-badge">×2</span>
+        </div>
+      </aside>
+    </div>
+
     <!-- 最近任务：服务端重启前，任务其实都还在内存与磁盘里，但页面刷新后就只剩空白首屏
          （docs/86 模拟试用 P1「刷新或关标签后任务凭空消失」）。这里把已有任务列出来，
          点一下即可回到它的进度/评分/下载。 -->
-    <section class="recent" id="recent" hidden>
-      <h3>最近任务</h3>
+    <section class="recent" id="recent" aria-labelledby="recent-title" hidden>
+      <div class="section-head">
+        <h2 id="recent-title">最近任务</h2>
+        <span class="section-hint">点击回到结果</span>
+      </div>
       <ul id="recent-list"></ul>
     </section>
+
+    <!-- 流程说明：不写任何会漂移的数字，只解释「三步在做什么」 -->
+    <div class="flow-strip">
+      <div>
+        <b>01</b>
+        <span>采集</span>
+        <em>DOM 结构 · computedStyle · 素材</em>
+      </div>
+      <div>
+        <b>02</b>
+        <span>重建</span>
+        <em>几何反推 · 可读类名 · 干净 HTML</em>
+      </div>
+      <div>
+        <b>03</b>
+        <span>评分</span>
+        <em>逐像素 · 分区域 · 结构相似度</em>
+      </div>
+    </div>
   </section>
 
   <!-- 屏 2：进行中（采集 + 生成合并展示进度，单屏站会跳过屏 3） -->
   <section class="screen" id="screen-2" hidden>
-    <h1 id="progress-title">正在采集…</h1>
-    <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+    <div class="screen-head">
+      <div>
+        <p class="eyebrow" id="progress-eyebrow">运行 / Running</p>
+        <h1 id="progress-title">正在采集…</h1>
+        <p class="job-url" id="job-url"></p>
+      </div>
+      <div class="readout" id="progress-readout" aria-hidden="true">
+        <span id="progress-pct">0</span><small>%</small>
+      </div>
+    </div>
+
+    <div class="progress-bar" id="progress-track" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
     <p class="sub" id="progress-msg" aria-live="polite">—</p>
-    <ul class="step-log" id="step-log"></ul>
+
+    <!-- 扫描台：把「正在读页面」这件事画出来。纯装饰，不承载任何数据；
+         失败时由 app.js 隐藏，避免「都失败了还在扫」的错觉。 -->
+    <div class="scanner" id="scanner" aria-hidden="true">
+      <div class="scanner-bar">
+        <span class="scanner-dots"><i></i><i></i><i></i></span>
+        <span class="scanner-url" id="scan-url"></span>
+        <span class="scanner-live">LIVE</span>
+      </div>
+      <div class="scanner-body">
+        <div class="scan-line w55 h14"></div>
+        <div class="scan-line w88"></div>
+        <div class="scan-line w76"></div>
+        <div class="scan-cards"><span></span><span></span><span></span></div>
+        <div class="scan-beam"></div>
+      </div>
+    </div>
+
+    <ol class="step-log" id="step-log"></ol>
+
     <div class="failure" id="failure-box" role="alert" aria-live="assertive" hidden>
-      <h3>这一步没成功</h3>
+      <div class="failure-head">
+        <span class="failure-mark" aria-hidden="true">!</span>
+        <h2>这一步没成功</h2>
+      </div>
       <p id="failure-reason"></p>
       <div class="failure-actions">
         <button id="act-retry" class="primary"></button>
-        <button id="act-fallback"></button>
+        <button id="act-fallback" class="secondary"></button>
       </div>
     </div>
   </section>
 
   <!-- 屏 3：采集报告（单屏站自动跳过） -->
   <section class="screen" id="screen-3" hidden>
-    <h1>采集完成</h1>
+    <div class="screen-head">
+      <div>
+        <p class="eyebrow">采集报告 / Capture</p>
+        <h1>采集完成</h1>
+        <p class="job-url" id="capture-url"></p>
+      </div>
+      <span class="done-mark" aria-hidden="true">✓</span>
+    </div>
+    <p class="sub">页面结构与样式已经拿到，接下来把它重建成干净、可读的 HTML。</p>
     <div class="cards" id="capture-cards"></div>
-    <button class="primary" id="to-generate">继续生成分身 →</button>
+    <button class="primary wide" id="to-generate">
+      <span>继续生成分身</span>
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 8h10M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
   </section>
 
   <!-- 屏 4：生成 + 评分卡 -->
   <section class="screen" id="screen-4" hidden>
-    <h1>分身评分</h1>
+    <div class="screen-head">
+      <div>
+        <p class="eyebrow">评分 / Score</p>
+        <h1>分身评分</h1>
+      </div>
+      <p class="head-note">三个数会不一致是正常的，<br>各有各的盲区。</p>
+    </div>
+
     <div class="score-row" id="score-row"></div>
-    <div class="compare">
-      <figure>
-        <figcaption>原站截图</figcaption>
-        <img id="img-orig" alt="原站截图">
-      </figure>
-      <figure>
-        <figcaption>分身截图</figcaption>
-        <img id="img-render" alt="分身截图">
-      </figure>
-      <figure>
-        <figcaption>差异热力图</figcaption>
-        <img id="img-diff" alt="差异图">
+
+    <!-- 灯箱：原站 / 分身 可拖动擦除对比，比三张静态图更能看出「哪里不一样」。
+         img-orig / img-render / img-diff 三个 id 仍由 app.js 直接赋值。 -->
+    <div class="lighttable">
+      <div class="wipe" id="wipe">
+        <img id="img-orig" class="wipe-img" alt="原站截图">
+        <div class="wipe-clip">
+          <img id="img-render" class="wipe-img" alt="分身截图">
+        </div>
+        <div class="wipe-line"><span class="wipe-knob">↔</span></div>
+        <input id="wipe-range" class="wipe-range" type="range" min="0" max="100" value="50"
+               aria-label="左右拖动，对比原站与分身">
+        <span class="wipe-label is-left">原站</span>
+        <span class="wipe-label is-right">分身</span>
+        <span class="wipe-hint" id="wipe-hint">拖动对比</span>
+      </div>
+
+      <figure class="diff-panel">
+        <figcaption><span class="dot dot-diff" aria-hidden="true"></span>差异热力图</figcaption>
+        <div class="diff-shot"><img id="img-diff" alt="差异图"></div>
       </figure>
     </div>
-    <button class="primary" id="to-download">下一步：下载产物 →</button>
+
+    <button class="primary wide" id="to-download">
+      <span>下一步：下载产物</span>
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 8h10M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
   </section>
 
   <!-- 屏 5：下载 + 预览 -->
   <section class="screen" id="screen-5" hidden>
+    <p class="eyebrow">交付 / Handoff</p>
     <h1>拿到你的分身</h1>
-    <p class="sub">解压后双击 <code>index.html</code> 即可在浏览器打开，无需服务器。</p>
-    <div class="download-row">
-      <a id="download-btn" class="primary" href="#">下载 zip</a>
-      <a id="preview-btn" class="secondary" target="_blank" rel="noopener">在新标签打开预览</a>
+    <p class="sub">解压后双击 <code>index.html</code> 即可在浏览器打开，不需要服务器。</p>
+
+    <div class="handoff">
+      <div class="handoff-actions">
+        <a id="download-btn" class="primary big" href="#">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M2.5 12.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>下载 zip</span>
+        </a>
+        <a id="preview-btn" class="secondary big" target="_blank" rel="noopener">
+          <span>在新标签打开预览</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 6.5 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+      </div>
+      <div class="artifacts" id="artifacts"></div>
     </div>
-    <div class="artifacts" id="artifacts"></div>
+
     <button class="link-btn" id="new-job">← 再做一个</button>
   </section>
 </main>
+
+<footer class="footer">
+  <span>kage · 本地工作台</span>
+  <span>产物为静态克隆，不含原站脚本与交互</span>
+</footer>
 
 <script src="/app.js"></script>
 </body>

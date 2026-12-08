@@ -23,6 +23,13 @@
     return d;
   }
 
+  /** ISO 时间 → HH:MM（最近任务列表用，本地时区） */
+  function hhmm(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
   /** 把 Sx 映射到「第几屏」 */
   function screenOf(status) {
     switch (status) {
@@ -36,8 +43,17 @@
     }
   }
 
+  var lastScreen = null;
+
   function showScreen(n) {
     for (var i = 1; i <= 5; i++) $("screen-" + i).hidden = i !== n;
+    // 换屏时回到顶部：SSE 每推一次都会调 showScreen，只有真正换屏才滚，
+    // 否则用户正在读的评分卡会被反复拽回页首。
+    if (lastScreen !== null && lastScreen !== n) {
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+    }
+    lastScreen = n;
     var steps = document.querySelectorAll(".step");
     for (var j = 0; j < steps.length; j++) {
       var s = steps[j];
@@ -65,10 +81,11 @@
     ul.replaceChildren();
     (job.steps || []).forEach(function (s) {
       var li = document.createElement("li");
+      li.className = s.ok === undefined ? "running" : s.ok ? "done" : "fail";
       var name = s.step === "capture" ? "采集页面" : s.step === "build" ? "生成分身" : "比对还原度";
       var tail = s.ok === undefined ? "进行中…" : s.ok ? "✓ " + (s.ms || 0) + "ms" : "✗ " + (s.detail || "失败");
       li.appendChild(el("span", null, name));
-      li.appendChild(el("span", s.ok === false ? "bad" : "ok", tail));
+      li.appendChild(el("span", s.ok === undefined ? "pending" : s.ok ? "ok" : "bad", tail));
       ul.appendChild(li);
     });
   }
@@ -86,16 +103,23 @@
   function renderCaptureCards(job) {
     var box = $("capture-cards");
     box.replaceChildren();
+    $("capture-url").textContent = job.url || "";
+    // 采集耗时从 steps 里取真实值；没有就不显示数字，不编一个「约 X 秒」
+    var capMs = 0;
+    (job.steps || []).forEach(function (s) {
+      if (s.step === "capture" && typeof s.ms === "number") capMs += s.ms;
+    });
     var cards = [
       { k: "状态", v: job.message || "—" },
       { k: "页面类型", v: job.singlePage ? "单屏页" : "多屏页" },
+      { k: "采集耗时", v: capMs ? (capMs / 1000).toFixed(1) + " s" : "—" },
+      { k: "任务 ID", v: job.id || "—", small: true },
     ];
     cards.forEach(function (c) {
       var d = document.createElement("div");
       d.className = "card";
       d.appendChild(el("div", "k", c.k));
-      var v = el("div", "v", c.v);
-      v.style.fontSize = "15px";
+      var v = el("div", "v" + (c.small ? " small" : ""), c.v);
       d.appendChild(v);
       box.appendChild(d);
     });
@@ -120,7 +144,8 @@
     var items = [
       {
         n: s.total,
-        l: "综合评分（" + s.grade + "）",
+        l: "综合评分",
+        grade: s.grade,
         cls: gradeClass(s.grade),
         title: "视觉 × 0.4 + 结构 × 0.3（交互/代码质量两项 MVP 未实现，权重自动归一化 → 视觉≈57%、结构≈43%）",
       },
@@ -135,6 +160,8 @@
       var d = document.createElement("div");
       d.className = "score-badge " + (it.cls || "");
       if (it.title) d.title = it.title;
+      // 等级做成一枚角标：比塞进标签括号里更容易扫读。
+      if (it.grade) d.appendChild(el("span", "grade", it.grade));
       d.appendChild(el("div", "n", it.n));
       d.appendChild(el("div", "l", it.l));
       row.appendChild(d);
@@ -176,11 +203,22 @@
   /** 主渲染：根据后端状态决定显示哪一屏、填什么内容 */
   function render(job) {
     state.current = job;
-    $("progress-fill").style.width = progressPct(job) + "%";
+    var pct = progressPct(job);
+    $("progress-fill").style.width = pct + "%";
+    $("progress-pct").textContent = String(pct);
+    $("progress-track").setAttribute("aria-valuenow", String(pct));
     $("progress-fill").classList.toggle("failed", job.status === "FAILED");
+    $("progress-readout").classList.toggle("failed", job.status === "FAILED");
+    $("progress-eyebrow").textContent =
+      job.status === "FAILED" ? "失败 / Failed" : job.status === "S4" ? "完成 / Done" : "运行 / Running";
     $("progress-msg").textContent = job.message || "—";
+    $("job-url").textContent = job.url || "";
+    $("scan-url").textContent = job.url || "";
+    // 失败时收起扫描台：都失败了还在扫，会让人以为任务还在跑
+    $("scanner").hidden = job.status === "FAILED";
     $("progress-title").textContent =
       job.status === "S1" ? "正在采集…" : job.status === "S3" ? "正在生成…" : job.status === "S0" ? "排队中…" : job.status === "FAILED" ? "出错了" : "处理中…";
+    document.title = (job.status === "S4" ? "评分完成" : job.status === "FAILED" ? "出错了" : "处理中") + " · 分身工作台";
 
     renderSteps(job);
     renderFailure(job);
@@ -232,6 +270,7 @@
   function backToInput(url) {
     closeSse();
     showScreen(1);
+    document.title = "分身工作台 · 前端影分身之术";
     $("url-input").value = url || "";
     $("url-error").hidden = true;
     $("failure-box").hidden = true;
@@ -314,6 +353,7 @@
           btn.className = "recent-item";
           btn.appendChild(el("span", j.status === "S4" ? "ok" : "bad", j.status === "S4" ? "已完成" : "失败"));
           btn.appendChild(el("span", "recent-url", j.url || j.id));
+          if (j.updatedAt) btn.appendChild(el("span", "recent-time", hhmm(j.updatedAt)));
           if (j.score) btn.appendChild(el("span", "recent-score", String(j.score.total)));
           btn.addEventListener("click", function () { openJob(j.id); });
           li.appendChild(btn);
@@ -357,6 +397,17 @@
     // 通用兜底：回到输入屏换一个页面（与后端 actionFallback 文案一致）
     $("new-job").click();
   });
+
+  // 灯箱擦除对比：一个透明 range 覆盖整块，拖动只改 CSS 变量，不重排图片
+  var wipe = $("wipe");
+  var wipeRange = $("wipe-range");
+  if (wipe && wipeRange) {
+    wipe.style.setProperty("--x", wipeRange.value + "%");
+    wipeRange.addEventListener("input", function () {
+      wipe.style.setProperty("--x", wipeRange.value + "%");
+      wipe.classList.add("is-touched");
+    });
+  }
 
   showScreen(1);
   // 刷新后不该只剩空白首屏：把服务端还记着的终态任务列出来
