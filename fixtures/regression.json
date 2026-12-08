@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "回归集：覆盖不同渲染难点的站点。R30 建立 flow 默认开启后的桌面 1440 / 移动 375 基线，后续修订见各站 layouts 与轮次说明；当前值以实际配置为准。匹配布局后使用其 baseline / tolerance，未匹配时按 e2e 规则处理；people 的 9453/9588px 布局容差为 1.5，9318px 为 2.0，旧 4.0 口径已过时。移动端使用 mobileBaseline，沿用匹配桌面布局的有效容差。判定规则见 packages/core/src/verify/verdict.ts：桌面退化超容差 → FAIL；移动端退化超容差 → WARN；桌面高于基线超容差 → WARN（基线过期）。people 移动端已发现截图与 DOM 跨轮播帧，告警保留，数值基线与容差不因此放宽。",
+  "note": "回归集：覆盖不同渲染难点的站点。R30 建立 flow 默认开启后的桌面 1440 / 移动 375 基线，后续修订见各站 layouts 与轮次说明；当前值以实际配置为准。匹配布局后使用其 baseline / tolerance，未匹配时按 e2e 规则处理；people 的 9453/9588px 布局容差为 1.5，9318px 为 2.0，旧 4.0 口径已过时。移动端使用 mobileBaseline，沿用匹配桌面布局的有效容差。判定规则见 packages/core/src/verify/verdict.ts：桌面退化超容差 → FAIL；移动端退化超容差 → WARN；桌面高于基线超容差 → WARN（基线过期）。people 移动端跨轮播帧已由 R79 冻结 JS 轮播修复（三次采集 95.8，极差 0.0，见 docs/88），数值基线与容差未因此放宽。",
   "sites": [
     {
       "id": "example",

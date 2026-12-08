@@ -46,7 +46,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（95 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（96 篇怎么读）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -143,6 +143,7 @@
 | [docs/93-R84固定试用与冻结复测.md](docs/93-R84固定试用与冻结复测.md) | 第84轮：固定授权样例、任务卡、六站冻结复测与显式环回试用模式；自用走查完成，真人验收待执行 | v1 |
 | [docs/94-R85静态产物浏览器验收.md](docs/94-R85静态产物浏览器验收.md) | 第85轮：吸收多视口浏览器验收思想，补页内锚点、字体稳定与横向溢出诊断；克隆忠实度优先 | v1 |
 | [docs/95-R86重启恢复已完成任务.md](docs/95-R86重启恢复已完成任务.md) | 第86轮：启动从完整磁盘产物恢复最近任务；重启后可查看、预览和下载，不伪造未知指标 | v1 |
+| [docs/96-第87轮文档与实况对齐.md](docs/96-第87轮文档与实况对齐.md) | 第87轮：文档与实况对账——目录补全 25 个源文件、清掉 3 处停在旧轮的结论、校验器加第 12 项 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -211,7 +212,8 @@ npm run kage -- tokens latest    # 提取设计令牌 → jobs/<id>/design-syste
 npm run check-output        # 最近产物真实浏览器验收：console/请求/破图/页内锚点；溢出仅诊断
 npm run check-output -- --kind out-mobile --recent 1  # 移动 375 + 窄屏 320
 npm run check-output -- --kind site --recent 1        # archive 最近产物：桌面/平板/移动/窄屏
-npm run check-docs          # 文档一致性校验（断链/索引/旧值残留/单测数）
+npm run check-docs          # 文档一致性校验（断链/索引/旧值残留/单测数/目录覆盖）
+npm run verify-offline      # 零外联门：产物与脚本不得依赖外部域名
 npm run check               # 一条命令跑全部：typecheck + 单测 + 文档校验
 ```
 
@@ -255,35 +257,60 @@ packages/
     src/capture/capture.ts  浏览器生命周期、多视口、截图、编排
     src/capture/assets.ts   素材下载（并发 + 失败降级）
     src/capture/assetrefs.ts  从节点树收集素材引用（桌面/移动端共用）
+    src/capture/launch.ts     采集/归档共用的浏览器启动参数（含 --disable-gpu）
+    src/capture/preflight.ts  采集前预检：一条 GET 先判掉 404/错误页/不可做
+    src/capture/freeze-autoplay.ts  冻结 JS 轮播/跑马灯（行为发现 + !important 锁值）
+    src/capture/no-anim-css.ts     冻结 CSS 动画的样式（采集与渲染共用同一份）
+    src/capture/archive.ts    扒源码：渲染后 HTML + 全部资源原样存档
+    src/capture/rewrite.ts    扒源码的引用重写（镜像原站目录结构）
+    src/capture/serve.ts      本地静态服务（ES module 必须走 HTTP）
     src/codegen/transpile.ts  直译：capture.json → index.html + css/style.css
     src/codegen/prune.ts      剪枝：只剪叶子空壳，保留承载布局的结构容器
     src/codegen/layout.ts     布局推断：兄弟节点几何反推 flex row/column（纯函数）
+    src/codegen/clip-nesting.ts  「父裁剪 ∧ 子越界」保持嵌套（轮播不被拍平）
+    src/codegen/templates.ts  五类模板识别 + 可读类名（btn-docsearch 之类）
+    src/codegen/tokenvars.ts  令牌接入：padding-top:16px → var(--space-4)（R4）
     src/distill/color.ts      颜色科学：sRGB↔OKLCH、ΔE 感知距离、色阶生成
     src/distill/tokens.ts     令牌提取：颜色/字体/间距/圆角/阴影（纯函数）
+    src/plan/rebuild-plan.ts  改造蓝图 kage plan：产物 → AI 可读的组件清单
     src/verify/verify.ts      渲染分身 + pixelmatch 比对 + 评分
     src/verify/regions.ts     分区域划分（内容块 + 视口权重带）
     src/verify/score.ts       分项加权评分（权重重新归一化）
     src/verify/structure.ts   结构相似度（节点保留率 + 结构组织度）
     src/verify/report.ts      report.json：区域明细 / 差异热点 / 未达标项
     src/verify/fidelity.ts    内容保真度（文字/SVG/图片/交互），补像素分的盲区
-    src/codegen/templates.ts  五类模板识别 + 可读类名（btn-docsearch 之类）
-    src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
+    src/verify/verdict.ts     e2e 单站判定（纯函数：FAIL/WARN/SKIP 与容差）
+    src/verify/health.ts      全站体检 kage health：现场原站 vs 产物保真度
+    src/verify/gap.ts         内化差距 kage diff：扒源码基准 vs 重建产物
+    src/verify/bandwidth.ts   自比带宽：这道门本身能分辨多小的差异
+    src/verify/consistency.ts 双抓一致性：这一页两次访问是不是同一页
+    src/verify/feasibility.ts 采集后可做性预判（poor / caution / good）
+    src/verify/frame-census.ts 帧普查：颜色种类 <8 判白屏，堵「两白屏差异 0」
     src/verify/refs.ts        产物引用完整性校验（返回 checked 计数证明真的查了）
-    src/codegen/tokenvars.ts  令牌接入：padding-top:16px → var(--space-4)（R4）
+    src/util/border.ts        边框可见性判定（style 缺失时 width 不占位）
+    src/util/mime.ts          扩展名 → Content-Type（CLI 与 Web 预览唯一来源）
+    src/util/page-status.ts   「这是不是错误页」的统一判定与告警文案
+    src/util/entry-file.ts    从产物目录/manifest 推断入口文件名
+    src/util/serve-target.ts  kage serve 托管哪个目录、入口是谁
+    src/util/pathsafe.ts      用户传入的名字 → 只能落在目标目录内的相对路径
     src/util/hash.ts          内容哈希（素材文件名、jobId 后缀）
     src/util/route.ts         从 URL 路径推断产物文件名（/about → about.html）
-    src/index.ts              库入口（供 Web/脚本直接 import，绕过 CLI）
     src/util/jobdir.ts        解析任务目录（latest 会跳过采集失败的空壳）
     src/util/args.ts          命令行参数解析（布尔开关不吞位置参数）
     src/util/url.ts           协议白名单（拒绝 file:// 等非 http(s) 协议）
     src/util/cssurl.ts        url() 解析统一实现（此前有 3 份不一致的正则）
+    src/util/urlattr.ts       产物 href/src 协议白名单（拦 javascript: 等）
     src/util/alerts.ts        非致命问题收集器（素材失败/样式注入失败不再静默吞掉）
     src/util/urlguard.ts      SSRF 防护：拒绝内网/元数据端点/非 http(s) 协议
     src/util/cssguard.ts      CSS 值校验：拦截可闭合规则的注入字符
+    src/util/asset-error.ts   素材失败分类：外部 404 vs 我方瞬时（决定是否重试）
+    src/util/scroll.ts        滚动触发懒加载（先找「真正在滚的那个容器」）
+    src/util/settle.ts        状态化 settle：墙钟地板 + 页面状态签名稳定
     src/pipeline/index.ts     编排层：采集→直译→比对，参数归一化唯一入口
-    src/cli.ts              命令行入口（capture / build / build-mobile / tokens / all）
+    src/index.ts              库入口（供 Web/脚本直接 import，绕过 CLI）
+    src/cli.ts              命令行入口（capture/archive/serve/diff/health/build/build-mobile/tokens/plan/all 共 10 条）
   web/                      D10~D12 Web 工作台（无构建步骤，裸 http）
-    src/server.ts           6 条路由 + SSE + 静态服务 + zip 下载
+    src/server.ts           6 条路由（含 SSE）+ 静态服务 + zip 下载
     src/job-state.ts        S0~S4 状态机（纯函数，转移白名单）
     src/zip.ts              产物打包（jszip，保留目录结构）
     public/index.html       5 屏前端（原生 JS，无框架）
@@ -337,8 +364,11 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 > 内容保真来自 `kage health`（全站体检），像素分来自 `npm run e2e`。
 > 两个口径不同（像素看「像不像」，保真看「全不全」），都看才对。
 
-> ⚠️ 页面高度不变也不代表截图与 DOM 属于同一时刻。2026-12-06 的 people 移动端得分 92.9/93.1，相对基线 95.7 触发 WARN；旧快照重放稳定为 96.1。像素取证已确认第二份快照的源截图仍为上一张轮播图，而 DOM 和重建图已切到下一张：采集流程先截图、后提取移动 DOM，存在跨帧窗口。下一轮优先验证截图与 DOM 的一致性采集方案。
-> 这组证据更支持源站内容变化影响评分，但不排除渲染差异；保留告警，先比较采集快照与产物，不放宽容差、不覆盖基线。
+> ⚠️ **已解决（第 79 轮）**：2026-12-06 的 people 移动端 92.9/93.1 曾相对基线 95.7 触发 WARN。
+> 根因是「截图与 DOM 跨轮播帧」——采集先截图、后提取移动端 DOM，CSS 冻结不覆盖 JS 定时轮播。
+> R79 用 `capture/freeze-autoplay.ts` 按行为发现运动元素（样式表 `!important` 锁几何 + MutationObserver 回滚子序），
+> 三次独立采集全部 95.8、极差 **0.0**，轮播帧三次一致，冻结告警 0/3；**数值基线与容差未改**。
+> 详见 [docs/88](docs/88-轮播跨帧与冻结.md)。本条留作「同一页面两次采集不可比」的判例，不再是待办。
 
 ### 质量保障
 
@@ -361,7 +391,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 |---|---|---|
 | 1 | **D13 真实用户试用** | 需 3 人独立走通 ≥2 人。这一步无法自动化，是 MVP 之后唯一没做的验收 |
 | 2 | ~~**混排文字**~~ | ✅ **已完成**（R19~R23，文字 60%→97%，flow 默认开）|
-| 3 | **图片内文字识别** | apple 类站点 84% 的剩余缺口（位图文字，需 OCR，非克隆范畴）|
+| 3 | **图片内文字识别** | apple 类站点保真 **90%**（R27 时 84%）的剩余缺口是位图文字，需 OCR，非克隆范畴 |
 | 4 | **SPA 采集提速 / 深色 / 多视口** | M2 范围 |
 
 完整的分期整改记录见 [docs/16](docs/16-CodeReview与分期整改.md)。

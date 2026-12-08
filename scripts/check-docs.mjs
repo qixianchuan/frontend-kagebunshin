@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验十一项（对齐项目当前口径 + 本仓库踩过的坑）
+ * ## 校验十二项（对齐项目当前口径 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -27,6 +27,9 @@
  *    （第 75 轮实测：根 README 索引被追加式脚本复制出 28 行重复，docs/40 单篇重复 16 次，
  *      而第 2 项只查 docs/README.md、第 8/9 项要求「连续/整段」相同，交错重复全部漏过，9/9 全 PASS）
  * 11. README 与 docs/README.md 的当前文档篇数声明 == docs/ 下编号 Markdown 数
+ * 12. README 目录章节**覆盖**全部源文件（每文件恰好一次，集合口径；第 87 轮加）
+ *    （第 87 轮实测：60 个 .ts 只登记 35 个，25 个从未出现，而 11/11 全 PASS ——
+ *      第 4 项只查「列出的存在」，不查「该列的有没有列」，与第 75 轮同形）
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -117,6 +120,9 @@ check("当前口径文档无旧值残留", () => {
     { file: "README.md", pattern: /390 个单测/, why: "更旧的单测数" },
     { file: "README.md", pattern: /437 个单测/, why: "更旧的单测数" },
     { file: "README.md", pattern: /412 个单测/, why: "更旧的单测数" },
+    // 第 87 轮：结论已被后续轮次推翻，但原文还挂在「当前状态」里当待办
+    { file: "README.md", pattern: /下一轮优先验证截图与 DOM 的一致性采集方案/, why: "R79 已修（冻结 JS 轮播），见 docs/88" },
+    { file: "README.md", pattern: /84% 的剩余缺口/, why: "apple 保真当前 90%，84% 是 R27 当时值" },
   ];
   const hit = [];
   for (const { file, pattern, why } of STALE) {
@@ -354,6 +360,51 @@ check("当前文档篇数声明与目录一致", () => {
   }
   if (bad.length) throw new Error(bad.join("\n    "));
   return `两处声明均为 ${actual} 篇`;
+});
+// ---- 12) README 目录章节必须覆盖全部源文件（每文件恰好一次）----
+// 为什么需要（第 87 轮）：第 4 项只校验「目录里列出的文件真实存在」，
+// 对「仓库里有、目录里没写」完全无感。实测 60 个 .ts 只登记 35 个，
+// 25 个（capture 7 / codegen 1 / plan 1 / util 9 / verify 7）从未出现在目录里，
+// 而 check-docs 11/11 全 PASS。与第 75 轮同形：判据只覆盖已知事故形态。
+// 按集合口径写：src 下每个 .ts 必须出现且只出现一次，与排在哪、顺序如何无关。
+check("README 目录章节覆盖全部源文件", () => {
+  const txt = readDoc(path.join(ROOT, "README.md"));
+  const start = txt.indexOf("## 目录");
+  const end = txt.indexOf("## 当前状态");
+  if (start < 0 || end < 0) throw new Error("README 找不到「目录」或「当前状态」章节");
+  const block = txt.slice(start, end);
+  let base = "packages/core";
+  const listed = new Map();
+  for (const line of block.split("\n")) {
+    if (/^\s*web\//.test(line)) base = "packages/web";
+    if (/^\s*core\//.test(line)) base = "packages/core";
+    const m = line.match(/(src\/[\w/.-]+\.ts)/);
+    if (!m) continue;
+    const key = `${base}/${m[1]}`;
+    listed.set(key, (listed.get(key) ?? 0) + 1);
+  }
+  const walk = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+      const p = path.join(dir, d.name);
+      return d.isDirectory() ? walk(p) : [p];
+    });
+  const actual = [];
+  for (const pkg of ["packages/core/src", "packages/web/src"]) {
+    const dir = path.join(ROOT, pkg);
+    if (!existsSync(dir)) continue;
+    for (const f of walk(dir)) {
+      if (f.endsWith(".ts")) actual.push(path.relative(ROOT, f).split(path.sep).join("/"));
+    }
+  }
+  const missing = actual.filter((f) => !listed.has(f));
+  const dup = [...listed.entries()].filter(([f, n]) => n > 1 && actual.includes(f)).map(([f, n]) => `${f} ×${n}`);
+  const unknown = [...listed.keys()].filter((f) => !actual.includes(f));
+  const problems = [];
+  if (missing.length) problems.push(`漏登记 ${missing.length} 个:\n    ${missing.join("\n    ")}`);
+  if (dup.length) problems.push(`重复登记 ${dup.length} 个:\n    ${dup.join("\n    ")}`);
+  if (unknown.length) problems.push(`指向不存在的文件:\n    ${unknown.join("\n    ")}`);
+  if (problems.length) throw new Error(problems.join("\n  "));
+  return `${actual.length} 个源文件各登记 1 次`;
 });
 // ---- 输出 ----
 const logDir = path.join(DOCS, "verify");
