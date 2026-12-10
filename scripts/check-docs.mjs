@@ -36,7 +36,7 @@
  */
 
 import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const ROOT = process.cwd();
@@ -158,15 +158,17 @@ check("README 目录章节的文件真实存在", () => {
 check("文档单测数与实际一致", () => {
   let actual;
   try {
-    const raw = execSync("npx vitest run --reporter=basic 2>&1", { encoding: "utf8", timeout: 300000 });
+    const raw = execFileSync(process.execPath, [path.join(ROOT, "node_modules/vitest/vitest.mjs"), "run", "--reporter=basic"], {
+      cwd: ROOT, encoding: "utf8", timeout: 300000, maxBuffer: 16 * 1024 * 1024,
+    });
     // 剥离 ANSI 颜色码（vitest 彩色输出会插 \x1b[32m 之类，导致正则匹配不到）
     const out = raw.replace(/\x1b\[[0-9;]*m/g, "");
     const m = out.match(/Tests\s+(\d+)\s+passed/);
     if (!m) throw new Error("无法从 vitest 输出解析测试数");
     actual = Number(m[1]);
   } catch (e) {
-    // 解析失败时不判 FAIL（工具问题不等于文档错误），但要在 detail 里说清
-    return `跳过：无法运行 vitest（${String(e).slice(0, 60)}）`;
+    // 未取得实测结果就不能宣称文档计数一致，执行失败必须使门禁失败。
+    throw new Error(`无法完成测试数核对：${String(e).slice(0, 240)}`);
   }
   // 只查「当前口径」文档，不查历史落地记录。
   //

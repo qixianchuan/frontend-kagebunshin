@@ -99,6 +99,70 @@ async function openWithJob(job: Job): Promise<import("playwright-core").Page> {
 }
 
 describe("工作台前端 · 失败交互与安全（R41）", () => {
+  it("比对失败不能显示完成100%，包括无效的超额步骤", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({
+      ...BASE_JOB,
+      steps: [
+        { step: "capture", ok: true }, { step: "build", ok: true },
+        { step: "verify", ok: false }, { step: "verify", ok: false },
+      ],
+    });
+    try {
+      await page.waitForSelector("#failure-box:not([hidden])");
+      const value = Number(await page.locator("#progress-track").getAttribute("aria-valuenow"));
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThan(100);
+      expect(Number(await page.locator("#progress-pct").innerText())).toBe(value);
+      await page.evaluate(() => {
+        const w = window as unknown as { __es: { emit: (job: unknown) => void } };
+        w.__es.emit({ id: "J1", status: "FAILED", steps: [
+          { step: "capture", ok: true }, { step: "build", ok: true }, { step: "verify", ok: false },
+        ] });
+      });
+      expect(await page.locator("#progress-track").getAttribute("aria-valuenow")).toBe("67");
+      for (const [steps, expected] of [
+        [[{ step: "capture", ok: false }], "8"],
+        [[{ step: "capture", ok: true }, { step: "build", ok: false }], "33"],
+        [[{ step: "capture", ok: true }, { step: "build", ok: true }, { step: "verify", ok: true }], "99"],
+      ] as const) {
+        await page.evaluate((records) => {
+          const w = window as unknown as { __es: { emit: (job: unknown) => void } };
+          w.__es.emit({ id: "J1", status: "FAILED", steps: records });
+        }, steps);
+        expect(await page.locator("#progress-track").getAttribute("aria-valuenow")).toBe(expected);
+        expect(await page.locator("#progress-pct").innerText()).toBe(expected);
+      }
+    } finally { await page.close(); }
+  });
+
+  it("可用等级不标记为低分失败色", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({
+      ...BASE_JOB, status: "S4", failure: undefined,
+      score: { total: 85, grade: "可用", pixel: 90, visual: 0.9, structure: 0.8, fidelity: null },
+    });
+    try {
+      await page.waitForSelector("#screen-4:not([hidden])");
+      expect(await page.locator(".score-badge").first().getAttribute("class")).toContain("mid");
+      expect(await page.locator(".score-badge").first().getAttribute("class")).not.toContain("lo");
+    } finally { await page.close(); }
+  });
+
+  it("切换到多屏任务时清除上一任务跳过报告的标记", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({ ...BASE_JOB, status: "S2", failure: undefined, singlePage: true });
+    try {
+      await page.waitForSelector('.step.skipped[data-step="3"]');
+      await page.evaluate(() => {
+        const w = window as unknown as { __es: { emit: (job: unknown) => void } };
+        w.__es.emit({ id: "J2", url: "https://multi.test", status: "S2", seq: 2,
+          singlePage: false, message: "多屏采集完成", steps: [] });
+      });
+      await page.waitForSelector("#screen-3:not([hidden])");
+      expect(await page.locator('.step[data-step="3"]').getAttribute("class")).not.toContain("skipped");
+    } finally { await page.close(); }
+  });
   it("磁盘恢复的任务不把未知像素分显示成零，仍可预览下载", async () => {
     expect(browser, skipReason).not.toBeNull();
     const page = await openWithJob({

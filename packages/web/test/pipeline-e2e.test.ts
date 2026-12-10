@@ -102,7 +102,7 @@ describe("Web 工作台 · 真实端到端（R64）", () => {
 
     // ① 状态机确实推进了（不是一步跳到终态）
     expect(events).toBeGreaterThanOrEqual(3);
-    expect(last.status).toBe("S4");
+    expect(last.status, JSON.stringify(last.failure ?? last.message)).toBe("S4");
 
     // ② 评分卡有值
     const score = last.score as Record<string, unknown>;

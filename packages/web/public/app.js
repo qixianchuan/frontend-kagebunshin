@@ -66,10 +66,10 @@
 
   function progressPct(job) {
     // 失败时不能停在 100%：满格进度条在视觉上等于「跑完了」（docs/86 模拟试用 P1）。
-    // 改为按已结束的步骤数走，并配红色进度条。
+    // 仅统计成功步骤，并配红色进度条；异常重复步骤也不能使失败进度达到 100%。
     if (job.status === "FAILED") {
-      var done = (job.steps || []).filter(function (s) { return s.ok !== undefined; }).length;
-      return Math.max(8, Math.round((done / 3) * 100));
+      var done = (job.steps || []).filter(function (s) { return s.ok === true; }).length;
+      return Math.min(99, Math.max(8, Math.round((done / 3) * 100)));
     }
     var i = STATUS_ORDER.indexOf(job.status);
     if (i < 0) return 0;
@@ -127,7 +127,7 @@
 
   function gradeClass(grade) {
     if (grade === "优秀" || grade === "高") return "hi";
-    if (grade === "需修" || grade === "中") return "mid";
+    if (grade === "可用" || grade === "需修" || grade === "中") return "mid";
     return "lo";
   }
 
@@ -223,9 +223,8 @@
     renderSteps(job);
     renderFailure(job);
 
-    if (job.singlePage) {
-      state.skippedScreen3 = true;
-    }
+    // 每份快照独立决定报告屏状态，历史任务切换时不能继承上一任务的标记。
+    state.skippedScreen3 = job.singlePage === true;
 
     var screen = screenOf(job.status);
     // 单屏站跳过屏 3：状态一旦从 S2 越过（或标记 singlePage），直接去 2/4
