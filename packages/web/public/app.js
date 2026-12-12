@@ -76,16 +76,39 @@
     return Math.round((i / (STATUS_ORDER.length - 1)) * 100);
   }
 
+  var STAGES = [
+    { key: "capture", name: "采集页面" },
+    { key: "build", name: "生成分身" },
+    { key: "verify", name: "比对还原度" },
+  ];
+
   function renderSteps(job) {
     var ul = $("step-log");
     ul.replaceChildren();
-    (job.steps || []).forEach(function (s) {
+    var byStep = {};
+    (job.steps || []).forEach(function (s) { byStep[s.step] = s; });
+    // 三个阶段是流水线的固定结构，不是数据：已完成/进行中来自后端 steps，
+    // 尚未开始的两行只是把「接下来还会做什么」摆出来，不编造耗时或进度。
+    STAGES.forEach(function (st) {
+      var s = byStep[st.key];
+      var cls, tail;
+      if (!s) {
+        cls = "wait";
+        tail = job.status === "FAILED" ? "未执行" : "等待中";
+      } else if (s.ok === undefined) {
+        cls = "running";
+        tail = "进行中…";
+      } else if (s.ok) {
+        cls = "done";
+        tail = "✓ " + (s.ms || 0) + "ms";
+      } else {
+        cls = "fail";
+        tail = "✗ " + (s.detail || "失败");
+      }
       var li = document.createElement("li");
-      li.className = s.ok === undefined ? "running" : s.ok ? "done" : "fail";
-      var name = s.step === "capture" ? "采集页面" : s.step === "build" ? "生成分身" : "比对还原度";
-      var tail = s.ok === undefined ? "进行中…" : s.ok ? "✓ " + (s.ms || 0) + "ms" : "✗ " + (s.detail || "失败");
-      li.appendChild(el("span", null, name));
-      li.appendChild(el("span", s.ok === undefined ? "pending" : s.ok ? "ok" : "bad", tail));
+      li.className = cls;
+      li.appendChild(el("span", null, st.name));
+      li.appendChild(el("span", cls === "done" ? "ok" : cls === "fail" ? "bad" : "pending", tail));
       ul.appendChild(li);
     });
   }
@@ -140,7 +163,7 @@
     // （`docs/86` P1），用户分不清「整页像素分」和「视觉相似度」，
     // 也不知道「综合」怎么来的。这里改名 + 补 title，并把算不出来的分项**隐藏**
     // 而不是显示成「—」（恒为横杠的数字只会让人以为在加载）。
-    var pct = function (v) { return Math.round(v * 1000) / 10; };
+    var pct = function (v) { return (Math.round(v * 1000) / 10).toFixed(1); };
     var items = [
       {
         n: s.total,
@@ -200,6 +223,32 @@
     });
   }
 
+  /** 运行计时：只在非终态走秒，证明「还在跑」而不是卡死 */
+  var elapsedTimer = null;
+
+  function stopElapsed() {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    }
+  }
+
+  function syncElapsed(job) {
+    stopElapsed();
+    var node = $("elapsed");
+    if (!node) return;
+    var t0 = job.createdAt ? new Date(job.createdAt).getTime() : NaN;
+    if (isNaN(t0) || job.status === "S4" || job.status === "FAILED") {
+      node.textContent = "";
+      return;
+    }
+    var tick = function () {
+      node.textContent = "已用时 " + Math.max(0, Math.round((Date.now() - t0) / 1000)) + "s";
+    };
+    tick();
+    elapsedTimer = setInterval(tick, 1000);
+  }
+
   /** 主渲染：根据后端状态决定显示哪一屏、填什么内容 */
   function render(job) {
     state.current = job;
@@ -214,6 +263,7 @@
     $("progress-msg").textContent = job.message || "—";
     $("job-url").textContent = job.url || "";
     $("scan-url").textContent = job.url || "";
+    syncElapsed(job);
     // 失败时收起扫描台：都失败了还在扫，会让人以为任务还在跑
     $("scanner").hidden = job.status === "FAILED";
     $("progress-title").textContent =
@@ -268,6 +318,7 @@
   /** 回到输入屏；url 传值则保留，方便用户改一个字符后重试 */
   function backToInput(url) {
     closeSse();
+    stopElapsed();
     showScreen(1);
     document.title = "分身工作台 · 前端影分身之术";
     $("url-input").value = url || "";

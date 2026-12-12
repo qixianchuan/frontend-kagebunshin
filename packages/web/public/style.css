@@ -318,6 +318,7 @@ h2 { font-size: 15px; font-weight: 650; letter-spacing: -.01em; margin: 0; }
 
 .readout {
   display: flex;
+  flex: none;
   align-items: baseline;
   gap: 2px;
   font-family: var(--mono);
@@ -329,7 +330,8 @@ h2 { font-size: 15px; font-weight: 650; letter-spacing: -.01em; margin: 0; }
 .readout small { font-size: 14px; color: var(--muted); }
 .readout.failed { color: var(--coral); }
 
-.br-m, .br-d { display: none; }
+.br-m { display: none; }
+.br-d { display: inline; }
 
 /* ---------------- 按钮 ---------------- */
 
@@ -395,41 +397,40 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 52px;
+  grid-template-columns: minmax(0, 1fr) 420px;
+  gap: 44px;
   align-items: start;
 }
 .hero-main { min-width: 0; }
 
-/* 分身铸造台：两帧同一副骨架，后帧漂移、前帧扫描 */
+/* 分身铸造台：两帧真实截图，后帧漂移、前帧扫描 */
 .stage {
   position: relative;
-  width: 300px;
-  height: 252px;
+  width: 420px;
+  height: 306px;
   margin: 4px auto 0;
 }
 .frame {
   position: absolute;
-  width: 220px;
-  height: 156px;
+  width: 320px;
+  height: 226px;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: linear-gradient(180deg, #131a22, #0f141b);
-  box-shadow: 0 28px 70px rgba(0, 0, 0, .5);
+  border-radius: 14px;
+  background: #0f141b;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, .55);
   overflow: hidden;
 }
 .frame-back {
-  left: 80px;
+  left: 100px;
   top: 0;
-  opacity: .72;
-  filter: saturate(.55);
+  opacity: .55;
   animation: drift 7s var(--ease) infinite;
 }
 .frame-front {
   left: 0;
-  top: 76px;
+  top: 80px;
   border-color: rgba(70, 217, 162, .34);
-  box-shadow: 0 28px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(70, 217, 162, .06);
+  box-shadow: 0 32px 80px rgba(0, 0, 0, .6), 0 0 0 1px rgba(70, 217, 162, .06);
 }
 .frame-bar {
   display: flex;
@@ -438,6 +439,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   height: 26px;
   padding: 0 10px;
   border-bottom: 1px solid var(--line-soft);
+  background: #0f141b;
 }
 .frame-bar i { width: 5px; height: 5px; border-radius: 50%; background: #2b3542; }
 .frame-tag {
@@ -448,19 +450,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   letter-spacing: .12em;
 }
 .frame-tag.is-clone { color: var(--jade); }
-.frame-body { display: grid; gap: 9px; padding: 14px; }
-.sk { display: block; height: 7px; border-radius: 3px; background: rgba(255, 255, 255, .07); }
-.sk.h12 { height: 12px; background: rgba(255, 255, 255, .13); }
-.sk.w60 { width: 60%; }
-.sk.w92 { width: 92%; }
-.sk.w80 { width: 80%; }
-.sk-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 4px; }
-.sk-grid span {
-  height: 46px;
-  border: 1px solid rgba(255, 255, 255, .045);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, .035);
-}
+.frame-shot { display: block; width: 100%; height: auto; }
 .beam {
   position: absolute;
   left: 0;
@@ -469,19 +459,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   height: 46%;
   background: linear-gradient(180deg, transparent, rgba(70, 217, 162, .16), rgba(70, 217, 162, .01));
   animation: scanY 3.8s var(--ease) infinite;
-}
-.stage-badge {
-  position: absolute;
-  right: 2px;
-  bottom: 26px;
-  padding: 4px 10px;
-  border: 1px solid rgba(70, 217, 162, .32);
-  border-radius: 999px;
-  background: var(--jade-dim);
-  color: var(--jade);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: .12em;
 }
 @keyframes scanY {
   0% { top: -50%; }
@@ -692,8 +669,16 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 #progress-msg { margin-bottom: 8px; font-family: var(--mono); font-size: 12.5px; }
 
-.job-url {
+.job-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
   margin: 10px 0 0;
+}
+.job-url {
+  flex: 1;
+  min-width: 0;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 11.5px;
@@ -702,6 +687,14 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.elapsed {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.screen-head .job-url { margin-top: 8px; }
 
 /* 扫描台 */
 .scanner {
@@ -798,6 +791,11 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 }
 .step-log li.done::before { background: var(--jade); }
 .step-log li.fail::before { background: var(--coral); box-shadow: 0 0 0 4px rgba(242, 114, 111, .12); }
+.step-log li.wait::before {
+  background: transparent;
+  border: 1px solid var(--line-strong);
+}
+.step-log li.wait > span:first-child { color: var(--muted); }
 
 @keyframes pulse {
   0%, 100% { box-shadow: 0 0 0 3px rgba(70, 217, 162, .1); }
@@ -812,9 +810,11 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .step-log .ok { color: var(--jade); }
 .step-log .bad { color: var(--coral); }
 .step-log .pending { color: var(--muted); }
-/* 失败详情可能是一长串 URL/报错，不能把行撑出容器 */
+/* 失败详情可能是一长串 URL/报错，不能把行撑出容器。
+   这里用绝对上限而不是百分比：百分比在 auto 轨道上会形成循环依赖，
+   实测把状态列压到 31px，四个字竖着排。 */
 .step-log li > span:last-child {
-  max-width: 62%;
+  max-width: 420px;
   overflow-wrap: anywhere;
   text-align: right;
 }
@@ -898,6 +898,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 }
 .score-badge {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1 1 150px;
   min-width: 150px;
   padding: 18px 20px 16px;
@@ -952,7 +954,8 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 }
 .score-badge:first-child .n { font-size: 54px; }
 .score-badge .l {
-  margin-top: 6px;
+  margin-top: auto;
+  padding-top: 10px;
   color: var(--muted);
   font-size: 11.5px;
   letter-spacing: .02em;
@@ -1106,7 +1109,10 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center;
+  object-position: top center;
+  /* 差异图是白底彩点；反色 + 补 180° 色相后，白底变黑、彩色仍留在暖色端，
+     在深色界面里才看得出「哪里有差异」。图注已注明反色显示。 */
+  filter: invert(1) hue-rotate(180deg);
 }
 .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .dot-diff { background: var(--coral); }
@@ -1175,13 +1181,12 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 /* ---------------- 响应式 ---------------- */
 
-@media (max-width: 1000px) {
-  .hero { grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; }
-  .stage { width: 258px; height: 262px; }
-  .frame { width: 212px; height: 154px; }
-  .frame-back { left: 44px; }
-  .frame-front { top: 50px; }
-  .sk-grid span { height: 38px; }
+@media (max-width: 1180px) {
+  .hero { grid-template-columns: minmax(0, 1fr) 360px; gap: 36px; }
+  .stage { width: 360px; height: 270px; }
+  .frame { width: 280px; height: 201px; }
+  .frame-back { left: 80px; }
+  .frame-front { top: 69px; }
 }
 
 @media (max-width: 900px) {
@@ -1214,9 +1219,29 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 }
 
 @media (max-width: 520px) {
+  /* 窄屏把步骤条压成进度点：5 个编号 + 虚线在 390px 下会挤成乱码 */
+  .steps { padding: 12px 18px; }
+  .step { padding: 0; margin-right: 10px; gap: 0; }
+  .step::after { display: none; }
   .step span { display: none; }
-  .step { padding-right: 14px; margin-right: 10px; }
-  .step b { min-width: 30px; }
+  .step b {
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: var(--line-strong);
+    color: transparent;
+    font-size: 0;
+    transition: width .2s var(--ease), background .2s var(--ease);
+  }
+  .step.done b { background: rgba(70, 217, 162, .45); }
+  .step.active b {
+    width: 22px;
+    background: var(--jade);
+    box-shadow: 0 0 14px rgba(70, 217, 162, .4);
+  }
   .score-badge { min-width: 120px; padding: 15px 16px 14px; }
   .score-badge:first-child .n { font-size: 44px; }
   .handoff-actions { flex-direction: column; }

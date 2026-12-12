@@ -65,30 +65,19 @@
     <div class="error-box" id="url-error" role="alert" hidden></div>
       </div>
 
-      <!-- 分身铸造台：两帧同一副骨架，后帧缓慢漂移、前帧有扫描光带。
-           纯 CSS 动画，无外部资源；prefers-reduced-motion 下自动静止。 -->
+      <!-- 分身铸造台：两帧同一页面，后帧是源站、前帧是产物，均为项目自有试用样例的真实截图。
+           前帧的扫描光带是唯一动效；prefers-reduced-motion 下静止。 -->
       <aside class="hero-aside" aria-hidden="true">
         <div class="stage">
           <div class="frame frame-back">
             <div class="frame-bar"><i></i><i></i><i></i><span class="frame-tag">源</span></div>
-            <div class="frame-body">
-              <span class="sk w60 h12"></span>
-              <span class="sk w92"></span>
-              <span class="sk w80"></span>
-              <div class="sk-grid"><span></span><span></span><span></span></div>
-            </div>
+            <img class="frame-shot" src="/stage-source.jpg" alt="" width="480" height="300" loading="lazy">
           </div>
           <div class="frame frame-front">
             <div class="frame-bar"><i></i><i></i><i></i><span class="frame-tag is-clone">分身</span></div>
-            <div class="frame-body">
-              <span class="sk w60 h12"></span>
-              <span class="sk w92"></span>
-              <span class="sk w80"></span>
-              <div class="sk-grid"><span></span><span></span><span></span></div>
-            </div>
+            <img class="frame-shot" src="/stage-clone.jpg" alt="" width="480" height="300" loading="lazy">
             <div class="beam"></div>
           </div>
-          <span class="stage-badge">×2</span>
         </div>
       </aside>
     </div>
@@ -130,7 +119,10 @@
       <div>
         <p class="eyebrow" id="progress-eyebrow">运行 / Running</p>
         <h1 id="progress-title">正在采集…</h1>
-        <p class="job-url" id="job-url"></p>
+        <div class="job-meta">
+          <span class="job-url" id="job-url"></span>
+          <span class="elapsed" id="elapsed"></span>
+        </div>
       </div>
       <div class="readout" id="progress-readout" aria-hidden="true">
         <span id="progress-pct">0</span><small>%</small>
@@ -221,7 +213,7 @@
       </div>
 
       <figure class="diff-panel">
-        <figcaption><span class="dot dot-diff" aria-hidden="true"></span>差异热力图</figcaption>
+        <figcaption><span class="dot dot-diff" aria-hidden="true"></span>差异热力图 · 暗底反色显示</figcaption>
         <div class="diff-shot"><img id="img-diff" alt="差异图"></div>
       </figure>
     </div>
