@@ -46,7 +46,9 @@ beforeAll(async () => {
   await writeFile(path.join(dir, "capture.json"), JSON.stringify(mkCapture()));
   await writeFile(
     path.join(dir, "out", "index.html"),
-    "<!DOCTYPE html><html><body><div style='width:200px;height:200px;background:#fff'></div></body></html>",
+    `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div id="章" style="width:200px;height:200px;background:#fff"></div>
+     <a href="#%E7%AB%A0"></a><a href="#missing"></a><a href="#top"></a><a href="https://demo.com/#x"></a>
+     <img src="data:image/png;base64,AA==" hidden><form hidden><button></button></form></body></html>`,
   );
   await writeFile(path.join(dir, "shots", "1440.png"), png(200, 200, [255, 255, 255]));
 });
@@ -62,6 +64,8 @@ describe("verifyJob · measuredAt 与确定性（R51）", () => {
       throw e;
     });
     if (r === null) return; // 环境缺浏览器，优雅跳过
+    expect(r.report.pageChecks).toEqual({ anchors: 3, missing: 1, otherLinks: 1, images: 1, broken: 1,
+      forms: 1, buttons: 1, sourceForms: 0, sourceButtons: 0 });
     const m = r.report.measuredAt;
     expect(m.viewport.width).toBe(200);
     expect(typeof m.docHeight).toBe("number");

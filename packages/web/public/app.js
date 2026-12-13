@@ -223,6 +223,7 @@
     $("handoff-score").textContent = job.score ? job.score.total + " · " + job.score.grade : "";
     $("handoff-url").textContent = job.url || "";
     setupReview(base, files);
+    showPageChecks(job, files.report && base + files.report);
     if (!job.artifacts) return;
 
     var rows = [
@@ -560,6 +561,33 @@
     if (pending) text = "正在加载截图…";
     else if (view && (!ready.split || !ready.diff)) text += " 部分截图不可用。";
     $("review-msg").textContent = text;
+  }
+
+  async function showPageChecks(job, path) {
+    var box = $("page-checks");
+    var unknown = "暂无检查记录，可重新生成或打开预览核对。";
+    box.textContent = path ? "正在读取评分时的检查记录…" : unknown;
+    if (!path) return;
+    try {
+      var response = await fetch(path, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+      if (!response.ok) throw new Error("report");
+      var c = (await response.json()).pageChecks;
+      if (state.current !== job) return;
+      var keys = ["anchors", "missing", "otherLinks", "images", "broken", "sourceForms", "forms", "sourceButtons", "buttons"];
+      if (!c || !keys.every(function (k) { return Number.isSafeInteger(c[k]) && c[k] >= 0; }) || c.missing > c.anchors || c.broken > c.images) {
+        box.textContent = unknown;
+        return;
+      }
+      box.replaceChildren();
+      function item(text, warn) { box.appendChild(el("span", warn ? "attention" : null, text)); }
+      item("页内链接 " + c.anchors + " 个，缺少目标 " + c.missing + " 个", c.missing);
+      item("图片 " + c.images + " 张，未加载 " + c.broken + " 张", c.broken);
+      if (c.otherLinks) item("其他链接 " + c.otherLinks + " 个，未访问");
+      item("表单（采集 → 产物）" + c.sourceForms + " → " + c.forms, c.sourceForms > c.forms);
+      item("按钮（采集 → 产物）" + c.sourceButtons + " → " + c.buttons, c.sourceButtons > c.buttons);
+    } catch (error) {
+      if (state.current === job) box.textContent = "检查报告读取失败，仍可预览或下载。";
+    }
   }
 
   function setupReview(base, files) {

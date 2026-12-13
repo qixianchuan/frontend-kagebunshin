@@ -333,6 +333,11 @@ export const EXTRACT_SCRIPT = `(() => {
     if (role) node.role = role;
     const idAttr = el.getAttribute('id');
     if (idAttr) node.domId = idAttr.slice(0, 60);
+    // 折叠组件的显式标记：只照抄，不推断。产物端据此生成最小切换脚本。
+    const controls = el.getAttribute('aria-controls');
+    if (controls) node.ariaControls = controls.slice(0, 120);
+    const expanded = el.getAttribute('aria-expanded');
+    if (expanded === 'true' || expanded === 'false') node.ariaExpanded = expanded;
 
     // 文字记录策略（保守版，经三轮验证）：
     //

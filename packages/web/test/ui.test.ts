@@ -306,14 +306,21 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     const page = await browser!.newPage({viewport:{width:390,height:844}, reducedMotion:"reduce"});
     const job = { ...BASE_JOB, status: "S4", failure: undefined,
       score: {total:100, grade:"优秀", visual:1, structure:1, pixel:100},
-      artifacts: { html:"out/guide/page.html", shots:["shots/1440.png"], diffPng:"out/diff.png" } };
+      artifacts: { html:"out/guide/page.html", shots:["shots/1440.png"], diffPng:"out/diff.png", report:"out/report.json" } };
     try {
       await page.route("**/api/jobs", r => r.fulfill({json:{jobs:[job]}}));
       await page.route("**/api/jobs/J1", r => r.fulfill({json:job}));
       await page.route("**/files/J1/**", r => r.fulfill({contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="2000"><rect width="400" height="2000" fill="white"/></svg>'}));
+      await page.route("**/files/J1/out/report.json", r => r.fulfill({json:{pageChecks:{
+        anchors:3, missing:1, otherLinks:2, images:4, broken:0, sourceForms:1, forms:0, sourceButtons:2, buttons:2
+      }}}));
       await page.goto(server!.url);
       await page.click(".recent-item");
       await page.waitForSelector('#wipe[data-view="split"]:visible');
+      await page.getByText("页内链接 3 个，缺少目标 1 个").waitFor();
+      expect(await page.locator("#page-checks .attention").allTextContents()).toEqual([
+        "页内链接 3 个，缺少目标 1 个", "表单（采集 → 产物）1 → 0"
+      ]);
       expect(await page.locator(".short-mark").count()).toBe(0);
       const pos = await page.locator("#wipe").evaluate(e => { e.scrollTop = e.scrollHeight; return e.scrollTop; });
       expect(pos).toBeGreaterThan(500);
@@ -338,6 +345,7 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     const page = await openWithJob({ ...BASE_JOB, status:"S4", failure:undefined, artifacts:{html:"out/entry.html"} });
     try {
       await page.getByText("截图不可用，可继续查看交付文件。", {exact:true}).waitFor();
+      expect(await page.locator("#page-checks").innerText()).toContain("暂无检查记录");
       expect(await page.locator(".view-modes button:disabled").count()).toBe(4);
       expect(await page.locator("#wipe").isHidden()).toBe(true);
       await page.click("#to-download");

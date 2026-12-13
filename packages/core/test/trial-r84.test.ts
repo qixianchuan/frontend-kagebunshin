@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { access } from "node:fs/promises";
+import { startTestListener } from "../../../scripts/lib/test-listener";
 import { startTrialServers } from "../../../scripts/serve-trial";
 // @ts-expect-error -- 仓库脚本库使用原生 .mjs，无独立类型声明
 import { MOBILE_REPLAY_SITES, replayPassed, replayRow, requiredReplayPaths } from "../../../scripts/lib/trial-r84.mjs";
 
 describe("R84 授权试用样例", () => {
   it("同时托管简单页和深层路径长正文页", async () => {
-    const running = await startTrialServers(process.cwd(), 0);
+    const running = await startTestListener(
+      () => startTrialServers(process.cwd(), 0), sites => sites.map(site => site.handle.url),
+      sites => Promise.all(sites.map(site => site.handle.close())),
+    );
     try {
       expect(running).toHaveLength(2);
       const ports = running.map((site) => Number(new URL(site.handle.url).port));

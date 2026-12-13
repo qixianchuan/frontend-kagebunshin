@@ -14,6 +14,8 @@ import type { Server } from "node:http";
  * - POST 非法 JSON：旧实现 500，应为 400
  */
 
+import { startTestListener } from "../../../scripts/lib/test-listener";
+
 let root = "";
 let server: Server;
 let base = "";
@@ -26,8 +28,12 @@ beforeAll(async () => {
   const mod = await import("../src/server");
   jobs = mod.__getJobs() as Map<string, unknown>;
   server = mod.createWebServer();
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  base = await startTestListener(
+    async () => {
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    }, url => [url], () => new Promise<void>(resolve => server.close(() => resolve())),
+  );
 
   // 造两个任务目录：a 有产物，b 是「别的任务」（越界目标）
   await mkdir(path.join(root, "a"), { recursive: true });

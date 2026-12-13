@@ -148,6 +148,7 @@ export async function verifyJob(
   // 渲染一次产物（主比对 + 确定性自检共用）。
   // 抽成函数的原因：确定性自检要对「同一产物」再渲染一次，两处必须走完全相同的
   // 视口/等待/截图参数，否则测的不是同一件事。
+  let pageChecks: VerifyReport["pageChecks"];
   const doRender = async (
     htmlFile: string,
     outPng: string,
@@ -193,6 +194,32 @@ export async function verifyJob(
           .catch(() => 0)) as number) || 0;
 
       if (wantStructure) {
+        // 在主截图后只读检查，不点击外链或提交表单。
+        const counts = await page.evaluate(() => {
+          if (!document.body || location.protocol !== "file:") return null;
+          const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"));
+          const names = new Set(Array.from(document.querySelectorAll<HTMLAnchorElement>("a[name]"), a => a.name));
+          let anchors = 0, missing = 0;
+          for (const link of links) {
+            const url = link.href;
+            if (typeof url !== "string" || url.includes(":~:")) continue;
+            const hash = url.indexOf("#");
+            if (hash < 0 || url.slice(0, hash) !== location.href.split("#")[0]) continue;
+            anchors++;
+            const fragment = url.slice(hash + 1);
+            if (!fragment || document.getElementById(fragment) || names.has(fragment)) continue;
+            let id = fragment;
+            try { id = decodeURIComponent(fragment); } catch { /* 保留原值 */ }
+            if (id.toLowerCase() !== "top" && !document.getElementById(id) && !names.has(id)) missing++;
+          }
+          const images = Array.from(document.images);
+          return { anchors, missing, otherLinks: links.length - anchors, images: images.length,
+            broken: images.filter(img => !img.naturalWidth).length,
+            forms: document.forms.length, buttons: document.querySelectorAll("button").length };
+        }).catch(() => null);
+        if (counts) pageChecks = { ...counts,
+          sourceForms: raw.nodes.filter(n => n.tag.toLowerCase() === "form").length,
+          sourceButtons: raw.nodes.filter(n => n.tag.toLowerCase() === "button").length };
         // **必须用字符串形式的 evaluate，不能传函数**：tsx 的 keepNames 会给具名函数
         // 注入 `__name` 包装，序列化进浏览器后抛 ReferenceError（实测 100% 报错）。
         structure = (await page
@@ -355,6 +382,7 @@ export async function verifyJob(
 
   const score = Math.round((1 - ratio) * 1000) / 10;
   const report: VerifyReport = {
+    ...(pageChecks ? { pageChecks } : {}),
     jobId: path.basename(path.resolve(jobDir)),
     scoredAt: new Date().toISOString(),
     score,

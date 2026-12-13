@@ -118,6 +118,47 @@ describe("transpile · 离线页内导航", () => {
   });
 });
 
+describe("transpile · 折叠组件", () => {
+  it("显式标记的折叠按钮离线可展开收起；无标记按钮不生成脚本", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-toggle-"));
+    const browser = await launchBrowser("chrome");
+    try {
+      const fixture = makeFixture();
+      fixture.nodes = [
+        { id: "n0", parent: null, depth: 0, tag: "button", text: "菜单", domId: "menu-btn",
+          ariaControls: "menu-panel", ariaExpanded: "false", rect: [20,20,120,30], style: {} },
+        { id: "n1", parent: null, depth: 0, tag: "div", text: "菜单内容", domId: "menu-panel",
+          rect: [20,60,200,40], style: { position: "absolute" } },
+        { id: "n2", parent: null, depth: 0, tag: "button", text: "普通按钮",
+          rect: [20,120,120,30], style: {} },
+      ];
+      fixture.assets = [];
+      await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+      const output = await transpile(dir, { flow: true });
+      const html = await readFile(output.htmlPath, "utf8");
+      expect(html).toContain('id="menu-btn" aria-controls="menu-panel" aria-expanded="false"');
+      expect(html.match(/<script>/g)).toHaveLength(1);
+
+      const context = await browser.newContext({ offline: true });
+      const page = await context.newPage();
+      const { pathToFileURL } = await import("node:url");
+      await page.goto(pathToFileURL(output.htmlPath).href);
+      const panel = page.locator("#menu-panel");
+      const trigger = page.locator("#menu-btn");
+      expect(await panel.count()).toBe(1);
+      expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+      await trigger.click();
+      // 收起状态的唯一判据：面板真实不可见（产物是绝对定位，hidden 会被样式覆盖）
+      expect(await panel.evaluate((e) => getComputedStyle(e).display)).toBe("none");
+      expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+      await trigger.click();
+      expect(await panel.evaluate((e) => getComputedStyle(e).display)).not.toBe("none");
+      expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+      await context.close();
+    } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
+  });
+});
+
 describe("transpile", () => {
   let dir: string;
 

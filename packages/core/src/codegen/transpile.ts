@@ -14,6 +14,7 @@ import { prunePaintless } from "./prune";
 import { mustNestForClip, mustNestForStacking, lineHeightBoxFix, inlineTextWidthFix } from "./clip-nesting";
 import { safeRelPath, isInsideDir } from "../util/pathsafe";
 import { isSafeLinkHref, isSafeResourceSrc } from "../util/urlattr";
+import { toggleOf, renderToggleScript, type ToggleSpec } from "./toggle";
 
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
@@ -521,6 +522,8 @@ export async function transpile(
 
   const renderTagOf = (node: KageNode): string => {
     const t = node.tag.toLowerCase();
+    // 无 href 但带折叠标记：保留 <button> 才有键盘操作
+    if (t === "a" && toggleOf(node)) return "button";
     // a 必须有 href 才有意义（无 href 的 a 是锚点占位，保持 div 更安全）
     if (t === "a") return node.href && isSafeLinkHref(node.href) ? "a" : "div";
     // svg / path：只有拿到了形状数据才值得输出真标签，否则空 svg 反而多一层
@@ -590,14 +593,22 @@ export async function transpile(
     } catch { return href; }
   };
 
+  const toggleSpecs: ToggleSpec[] = [];
   /** 仅将目标存在的同页链接本地化；跨页、外链、mailto 保持源站语义。 */
   const renderExtraAttrs = (node: KageNode): string => {
     const t = node.tag.toLowerCase();
+    const toggle = toggleOf(node);
+    if (toggle) toggleSpecs.push(toggle);
+    const fold = toggle
+      ? ` id="${esc(node.domId!)}" aria-controls="${esc(node.ariaControls!)}" aria-expanded="${node.ariaExpanded!}"`
+      : "";
+    // 折叠标记只挂在 a / button 上；其他元素只在有独立定位锚点需求时保留 id
+    const foldAttr = t === "a" || t === "button" ? fold : "";
     if (t === "a" && node.href) {
       // 协议白名单：javascript:/vbscript:/data:text/html 点击即执行脚本，
       // 直接写进产物等于把后门带进用户自己的站点（实测可复现）。
-      if (!isSafeLinkHref(node.href)) return "";
-      return ` href="${esc(localHref(node.href))}" rel="noopener noreferrer"`;
+      if (!isSafeLinkHref(node.href)) return foldAttr;
+      return `${foldAttr} href="${esc(localHref(node.href))}" rel="noopener noreferrer"`;
     }
     // SVG：viewBox 决定坐标系，d 决定形状。两者都从采集的 IR 来。
     // 注意 <path> 必须放在 <svg> 内部才有意义——采集时 path 的 parent 就是 svg，
@@ -619,7 +630,7 @@ export async function transpile(
       }
       return attrs;
     }
-    return "";
+    return foldAttr;
   };
 
   // D6：模板识别与可读类名。声明放前面（emitStyle 要用），
@@ -697,11 +708,24 @@ export async function transpile(
   //
   // D4 起判据加「无子节点」：现在的产物会按父子关系嵌套，布局信息全在
   // 父子关系里，把结构容器剪掉等于先把要推断的对象删了（1118→1003 而非 592）。
-  const { kept, keptIndex, prunedCount } = options.prune === false
+  // 折叠面板的控制目标必须存活：即使它因 visibility:hidden 被判无绘制，
+  // 删掉后切换脚本就没有可切换的对象，交互直接失效。
+  const controlled = new Set<ToggleSpec>();
+  for (const node of raw.nodes) {
+    const spec = toggleOf(node);
+    if (spec) controlled.add(spec);
+  }
+  const isControlled = (node: KageNode): boolean => node.domId !== undefined && [...controlled].some((spec) => spec.controls === node.domId);
+
+  const pruned = options.prune === false
     ? { kept: raw.nodes, keptIndex: raw.nodes.map((_n, i) => i), prunedCount: 0 }
     // 显式传 keepContainers: true —— 默认值恰好是 true，但 D4 的布局推断完全依赖
     // 结构容器存活，靠默认值兜着太脆（改一次默认值就静默毁掉整个推断）。
     : prunePaintless(raw.nodes, { keepContainers: true });
+  // 救回被剪掉的控制目标（保持原顺序，剪枝结果之外的节点追加在后面）
+  const kept = [...pruned.kept, ...raw.nodes.filter((node, i) => !pruned.keptIndex.includes(i) && isControlled(node))];
+  const keptIndex = [...pruned.keptIndex, ...raw.nodes.map((_n, i) => i).filter((i) => !pruned.keptIndex.includes(i) && isControlled(raw.nodes[i] as KageNode))];
+  const prunedCount = pruned.prunedCount - (kept.length - pruned.kept.length);
   const keptSet = new Set(keptIndex);
 
   // D6：模板识别（需要 kept 的兄弟关系）。只影响类名与注释，不影响样式与几何。
@@ -1071,12 +1095,15 @@ export async function transpile(
     }
     const meta = (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"` + ` data-flow="${esc(node.id)}"`;
     const tag = renderTagOf(node);
-    return `<${tag}${meta} class="${cls}">${innerParts.join("")}${afterPse ?? ""}</${tag}>`;
+    const flowId = isControlled(node) ? ` id="${esc(node.domId!)}"` : "";
+    return `<${tag}${flowId}${meta} class="${cls}">${innerParts.join("")}${afterPse ?? ""}</${tag}>`;
   };
 
   const renderNode = (i: number, origin: readonly [number, number], inFlow: boolean): string => {
     const node = raw.nodes[i] as KageNode;
     const plan = layoutPlan.flex.get(i);
+    // 折叠面板被脚本按 id 找回，必须带上原 id；其余节点沿用原有的锚点机制
+    const idAttr = isControlled(node) ? ` id="${esc(node.domId!)}"` : "";
 
     // ---- flow 分支（R20 T3，docs/23 §3.5）----
     // 只在 flex 模式 + options.flow 开启 + 该节点被 planFlow 选中时走。
@@ -1250,7 +1277,7 @@ export async function transpile(
     (beforeHtml ?? "") + (node.text ? esc(node.text) : "") + children.join("") + (afterHtml ?? "");
   const tag = renderTagOf(node);
   const extra = renderExtraAttrs(node);
-  return `<${tag}${meta}${extra}${style}>${innerHtml}</${tag}>`;
+  return `<${tag}${idAttr}${meta}${extra}${style}>${innerHtml}</${tag}>`;
 };
 
   /**
@@ -1360,6 +1387,9 @@ img{display:block}
   const htmlLang = esc(raw.meta.lang || "zh-CN");
   const layoutWidth = Math.max(1, Math.round(raw.meta.viewport.width || 1440));
 
+  // 必须在 body 渲染完之后再取：渲染过程才会把触发元素登记进 toggleSpecs
+  const toggleScript = renderToggleScript(toggleSpecs);
+
   const html = `<!DOCTYPE html>
 <html lang="${htmlLang}">
 <head>
@@ -1374,6 +1404,7 @@ ${headLinks}${inlineStyle}
 ${body.join("\n")}
 ${[...anchorTargets.values()].filter((target) => usedAnchors.has(target.id)).map((target) => `<span id="${target.id}" aria-hidden="true" style="position:absolute;left:${Number.isFinite(target.x) ? target.x : 0}px;top:${Number.isFinite(target.y) ? target.y : 0}px;width:0;height:0;pointer-events:none${target.hidden ? ";visibility:hidden" : ""}"></span>`).join("\n")}
 </div>
+${toggleScript}
 </body>
 </html>
 `;

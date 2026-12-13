@@ -58,6 +58,12 @@ export interface IssueCounts {
 }
 
 export interface VerifyReport {
+  /** 评分时的静态检查，旧报告可能缺失。控件数不代表行为可用。 */
+  pageChecks?: {
+    anchors: number; missing: number; otherLinks: number;
+    images: number; broken: number;
+    sourceForms: number; sourceButtons: number; forms: number; buttons: number;
+  };
   jobId: string;
   scoredAt: string;
   /** 整页口径分数，与 VerifyResult.score 一致 */
