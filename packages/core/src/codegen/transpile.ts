@@ -564,14 +564,40 @@ export async function transpile(
     return [];
   };
 
-  /** 生成标签额外属性（目前只有 a 的 href）。href 是外部链接，加 rel 防反向 tabnabbing */
+  // 无可见尺寸的定位锚点独立于剪枝后的节点树，避免空 section 被剪掉后目录失效。
+  const anchorTargets = new Map<string, { id: string; x: number; y: number; hidden: boolean }>();
+  for (const node of raw.nodes) {
+    const id = node.domId;
+    if (id && !anchorTargets.has(id)) {
+      anchorTargets.set(id, {
+        id: `kage-anchor-${anchorTargets.size}`,
+        x: node.rect[0],
+        y: node.rect[1],
+        hidden: node.visHidden === true,
+      });
+    }
+  }
+  const usedAnchors = new Set<string>();
+  const localHref = (href: string): string => {
+    try {
+      const source = new URL(raw.meta.finalUrl || raw.meta.url);
+      const link = new URL(href, source);
+      if (link.origin !== source.origin || link.pathname !== source.pathname || link.search !== source.search || !link.hash) return href;
+      const target = anchorTargets.get(decodeURIComponent(link.hash.slice(1)));
+      if (!target) return href;
+      usedAnchors.add(target.id);
+      return `#${target.id}`;
+    } catch { return href; }
+  };
+
+  /** 仅将目标存在的同页链接本地化；跨页、外链、mailto 保持源站语义。 */
   const renderExtraAttrs = (node: KageNode): string => {
     const t = node.tag.toLowerCase();
     if (t === "a" && node.href) {
       // 协议白名单：javascript:/vbscript:/data:text/html 点击即执行脚本，
       // 直接写进产物等于把后门带进用户自己的站点（实测可复现）。
       if (!isSafeLinkHref(node.href)) return "";
-      return ` href="${esc(node.href)}" rel="noopener noreferrer"`;
+      return ` href="${esc(localHref(node.href))}" rel="noopener noreferrer"`;
     }
     // SVG：viewBox 决定坐标系，d 决定形状。两者都从采集的 IR 来。
     // 注意 <path> 必须放在 <svg> 内部才有意义——采集时 path 的 parent 就是 svg，
@@ -1346,6 +1372,7 @@ ${headLinks}${inlineStyle}
 <body>
 <div id="kage-root">
 ${body.join("\n")}
+${[...anchorTargets.values()].filter((target) => usedAnchors.has(target.id)).map((target) => `<span id="${target.id}" aria-hidden="true" style="position:absolute;left:${Number.isFinite(target.x) ? target.x : 0}px;top:${Number.isFinite(target.y) ? target.y : 0}px;width:0;height:0;pointer-events:none${target.hidden ? ";visibility:hidden" : ""}"></span>`).join("\n")}
 </div>
 </body>
 </html>

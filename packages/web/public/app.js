@@ -23,11 +23,14 @@
     return d;
   }
 
-  /** ISO 时间 → HH:MM（最近任务列表用，本地时区） */
-  function hhmm(iso) {
+  /** 跨日任务显示日期，避免把上周记录误认为今天。 */
+  function recentTime(iso) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return "";
-    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    var today = new Date();
+    var two = function (v) { return String(v).padStart(2, "0"); };
+    if (d.toDateString() === today.toDateString()) return two(d.getHours()) + ":" + two(d.getMinutes());
+    return (d.getFullYear() === today.getFullYear() ? "" : d.getFullYear() + "/") + two(d.getMonth() + 1) + "/" + two(d.getDate());
   }
 
   /** 把 Sx 映射到「第几屏」 */
@@ -59,6 +62,9 @@
       var s = steps[j];
       var n2 = Number(s.getAttribute("data-step"));
       s.classList.toggle("active", n2 === n);
+      if (n2 === n) s.setAttribute("aria-current", "step");
+      else s.removeAttribute("aria-current");
+      s.setAttribute("aria-label", s.querySelector("span").textContent);
       s.classList.toggle("done", n2 < n);
       s.classList.toggle("skipped", n2 === 3 && state.skippedScreen3);
     }
@@ -174,17 +180,23 @@
       },
       // s.pixel 已经是 0~100 的百分制；pct() 只用于 0~1 的 visual/structure
       ...(s.pixel == null ? [] : [{ n: s.pixel, l: "整页像素一致度", cls: "", title: "整页截图逐像素比对，未按区域加权" }]),
-      { n: pct(s.visual), l: "分区加权分", cls: "", title: "按分区差异率加权后合成，越靠上权重越高" },
-      { n: s.structure == null ? "—" : pct(s.structure), l: "结构相似度", cls: "", title: "DOM 结构与布局的还原程度" },
+      { n: pct(s.visual), raw: s.visual, weighted: true, l: "分区加权分", cls: "", title: "按分区差异率加权后合成，越靠上权重越高" },
+      { n: s.structure == null ? "—" : pct(s.structure), raw: s.structure, weighted: true, l: "结构相似度", cls: "", title: "DOM 结构与布局的还原程度" },
     ];
     // 内容保真度只在真算过时出现（npm run fidelity 那条链才产出）
     if (s.fidelity != null) items.push({ n: pct(s.fidelity), l: "内容保真度", cls: "", title: "文字/图片/SVG 等内容的留存率" });
+    // 比较界面上实际显示的分数。相同分值不做标记，分项高低也不等于扣分权重。
+    var weighted = items.filter(function (it) { return it.weighted && typeof it.raw === "number"; });
+    if (weighted.length === 2 && weighted[0].n !== weighted[1].n) {
+      weighted[Number(weighted[0].n) < Number(weighted[1].n) ? 0 : 1].short = true;
+    }
     items.forEach(function (it) {
       var d = document.createElement("div");
       d.className = "score-badge " + (it.cls || "");
       if (it.title) d.title = it.title;
       // 等级做成一枚角标：比塞进标签括号里更容易扫读。
       if (it.grade) d.appendChild(el("span", "grade", it.grade));
+      if (it.short) d.appendChild(el("span", "short-mark", "分项较低"));
       d.appendChild(el("div", "n", it.n));
       d.appendChild(el("div", "l", it.l));
       row.appendChild(d);
@@ -194,15 +206,24 @@
   function renderArtifacts(job) {
     var a = $("artifacts");
     a.replaceChildren();
+    var files = job.artifacts || {};
+    var base = "/files/" + encodeURIComponent(job.id) + "/";
+    var entry = files.html || "";
+    [$("preview-btn"), $("score-preview")].forEach(function (btn) {
+      btn.hidden = !entry;
+      if (entry) btn.href = base + entry;
+      else btn.removeAttribute("href");
+    });
+    $("entry-file").textContent = entry.replace(/^out\//, "");
+    $("entry-guide").hidden = !entry;
+    $("download-btn").href = "/api/jobs/" + encodeURIComponent(job.id) + "/download";
+    $("handoff-shot").closest("figure").hidden = !entry;
+    if (entry) $("handoff-shot").src = base + "out/render.png";
+    else $("handoff-shot").removeAttribute("src");
+    $("handoff-score").textContent = job.score ? job.score.total + " · " + job.score.grade : "";
+    $("handoff-url").textContent = job.url || "";
+    setupReview(base, files);
     if (!job.artifacts) return;
-    if (job.artifacts.html) {
-      var link = "/files/" + job.id + "/" + job.artifacts.html;
-      $("preview-btn").href = link;
-      $("img-render").src = "/files/" + job.id + "/out/render.png";
-    }
-    $("download-btn").href = "/api/jobs/" + job.id + "/download";
-    if (job.artifacts.diffPng) $("img-diff").src = "/files/" + job.id + "/" + job.artifacts.diffPng;
-    if (job.artifacts.shots && job.artifacts.shots[0]) $("img-orig").src = "/files/" + job.id + "/" + job.artifacts.shots[0];
 
     var rows = [
       ["HTML", job.artifacts.html],
@@ -253,7 +274,7 @@
   function render(job) {
     state.current = job;
     var pct = progressPct(job);
-    $("progress-fill").style.width = pct + "%";
+    $("progress-fill").style.transform = "scaleX(" + pct / 100 + ")";
     $("progress-pct").textContent = String(pct);
     $("progress-track").setAttribute("aria-valuenow", String(pct));
     $("progress-fill").classList.toggle("failed", job.status === "FAILED");
@@ -322,17 +343,34 @@
     showScreen(1);
     document.title = "分身工作台 · 前端影分身之术";
     $("url-input").value = url || "";
-    $("url-error").hidden = true;
+    clearUrlError();
     $("failure-box").hidden = true;
     $("start-btn").disabled = false;
     $("url-input").focus();
   }
 
+  $("flip-stage").addEventListener("click", function () {
+    var source = $("stage").classList.toggle("show-source");
+    $("stage-name").textContent = source ? "原站" : "静态分身";
+    this.querySelector("span").textContent = source ? "查看分身" : "查看原站";
+  });
+
+  function setSubmitting(pending) {
+    $("url-form").setAttribute("aria-busy", String(pending));
+    $("start-btn").querySelector("span").textContent = pending ? "正在提交…" : "开始生成";
+    $("start-btn").disabled = $("use-example").disabled = pending;
+    $("act-retry").disabled = $("act-fallback").disabled = pending;
+    $("url-input").readOnly = pending;
+  }
+
   /** 提交任务（表单与「重试」共用） */
   function submitJob(url) {
+    if ($("start-btn").disabled) return;
     var err = $("url-error");
-    err.hidden = true;
-    $("start-btn").disabled = true;
+    clearUrlError();
+    opening++;
+    $("recent-error").hidden = true;
+    setSubmitting(true);
     var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
     return fetch("/api/jobs", {
       method: "POST",
@@ -345,9 +383,10 @@
       })
       .then(function (x) {
         if (!x.res.ok) {
+          if ($("screen-1").hidden) backToInput(url);
           err.hidden = false;
           err.textContent = x.body.error || "启动失败";
-          $("start-btn").disabled = false;
+          if (x.res.status === 400) $("url-input").setAttribute("aria-invalid", "true");
           return false;
         }
         state.jobId = x.body.id;
@@ -357,30 +396,45 @@
         return true;
       })
       .catch(function (ex) {
+        if ($("screen-1").hidden) backToInput(url);
         err.hidden = false;
         err.textContent = ex && ex.name === "TimeoutError"
           ? "请求超时：本地服务可能未响应"
           : "网络错误：" + ((ex && ex.message) || ex);
-        $("start-btn").disabled = false;
         return false;
-      });
+      })
+      .finally(function () { setSubmitting(false); });
   }
 
-  /** 打开一个已完成/已失败的任务（不改服务端状态，只是把快照画回来） */
+  // 多次点选或转去提交新任务时，旧响应不能把页面切回上一个任务。
+  var opening = 0;
   function openJob(id) {
+    if ($("start-btn").disabled) return;
+    var request = ++opening;
+    var error = $("recent-error");
+    error.hidden = true;
     return fetch("/api/jobs/" + encodeURIComponent(id))
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error("无法读取任务");
+        return r.json();
+      })
       .then(function (job) {
-        if (!job || !job.id) {
-          $("url-error").hidden = false;
-          $("url-error").textContent = "这个任务已经不在服务端内存里了（可能重启过），请重新生成";
+        if (request !== opening) return;
+        if (!job || job.id !== id) {
+          error.textContent = "找不到这条记录，请用原网址重新生成。";
+          error.hidden = false;
           return;
         }
         state.jobId = job.id;
         render(job);
         if (job.status !== "S4" && job.status !== "FAILED") startSse(job.id);
       })
-      .catch(function () {});
+      .catch(function () {
+        if (request !== opening) return;
+        error.textContent = "暂时无法打开任务，请检查本地服务后再次选择。";
+        error.hidden = false;
+      });
   }
 
   /** 首屏的最近任务列表：只列终态任务，最多 5 条 */
@@ -394,6 +448,8 @@
         done.sort(function (a, b) { return (b.updatedAt || "").localeCompare(a.updatedAt || ""); });
         var list = done.slice(0, 5);
         var ul = $("recent-list");
+        // 列表定时刷新时不替换正在操作的按钮，保留键盘焦点。
+        if (ul.contains(document.activeElement)) return;
         ul.replaceChildren();
         if (!list.length) { $("recent").hidden = true; return; }
         list.forEach(function (j) {
@@ -403,7 +459,12 @@
           btn.className = "recent-item";
           btn.appendChild(el("span", j.status === "S4" ? "ok" : "bad", j.status === "S4" ? "已完成" : "失败"));
           btn.appendChild(el("span", "recent-url", j.url || j.id));
-          if (j.updatedAt) btn.appendChild(el("span", "recent-time", hhmm(j.updatedAt)));
+          if (j.updatedAt) {
+            var updated = el("time", "recent-time", recentTime(j.updatedAt));
+            updated.dateTime = j.updatedAt;
+            updated.title = new Date(j.updatedAt).toLocaleString();
+            btn.appendChild(updated);
+          }
           if (j.score) btn.appendChild(el("span", "recent-score", String(j.score.total)));
           btn.addEventListener("click", function () { openJob(j.id); });
           li.appendChild(btn);
@@ -416,6 +477,18 @@
 
   // ---------------- 交互绑定 ----------------
 
+  function clearUrlError() {
+    $("url-error").hidden = true;
+    $("url-input").removeAttribute("aria-invalid");
+  }
+  $("url-input").addEventListener("input", clearUrlError);
+  $("use-example").addEventListener("click", function () {
+    var input = $("url-input");
+    input.value = "https://example.com";
+    clearUrlError();
+    input.focus();
+    input.select();
+  });
   $("url-form").addEventListener("submit", function (e) {
     e.preventDefault();
     submitJob($("url-input").value.trim());
@@ -424,7 +497,11 @@
   $("to-generate").addEventListener("click", function () { showScreen(2); });
   $("to-download").addEventListener("click", function () {
     showScreen(5);
-    if (state.current) renderArtifacts(state.current);
+    $("download-btn").focus({ preventScroll: true });
+  });
+  $("back-score").addEventListener("click", function () {
+    showScreen(4);
+    $("to-download").focus({ preventScroll: true });
   });
   $("new-job").addEventListener("click", function () {
     state = { jobId: null, current: null, es: null, skippedScreen3: false };
@@ -448,14 +525,76 @@
     $("new-job").click();
   });
 
-  // 灯箱擦除对比：一个透明 range 覆盖整块，拖动只改 CSS 变量，不重排图片
   var wipe = $("wipe");
   var wipeRange = $("wipe-range");
-  if (wipe && wipeRange) {
+  var viewButtons = document.querySelectorAll(".view-modes button");
+  var shots = { original: $("img-orig"), render: $("img-render"), diff: $("img-diff") };
+  var viewHints = {
+    split: "左侧原站，右侧分身。左右拖动分隔线，上下滚动查看长页。",
+    original: "原站截图",
+    render: "分身截图",
+    diff: "差异图已反色显示，亮色标出像素差异。"
+  };
+  var chosenView = null;
+
+  function updateReview() {
+    var ready = {};
+    var pending = false;
+    Object.keys(shots).forEach(function (key) {
+      var img = shots[key];
+      if (img.hasAttribute("src") && !img.complete) pending = true;
+      ready[key] = img.hasAttribute("src") && img.complete && img.naturalWidth > 0;
+      img.hidden = !ready[key];
+    });
+    ready.split = ready.original && ready.render;
+    // 加载顺序不能抢走用户主动选中的视图。缺图时仍允许查看其余截图。
+    var view = [chosenView, "split", "render", "original", "diff"].find(function (key) { return ready[key]; });
+    viewButtons.forEach(function (btn) {
+      btn.disabled = !ready[btn.dataset.view];
+      btn.setAttribute("aria-pressed", String(btn.dataset.view === view));
+    });
+    wipe.hidden = !view;
+    wipe.dataset.view = view || "none";
+    $("reset-view").disabled = !view;
+    var text = view ? viewHints[view] : "截图不可用，可继续查看交付文件。";
+    if (pending) text = "正在加载截图…";
+    else if (view && (!ready.split || !ready.diff)) text += " 部分截图不可用。";
+    $("review-msg").textContent = text;
+  }
+
+  function setupReview(base, files) {
+    chosenView = null;
+    wipe.scrollTop = 0;
+    wipeRange.value = "50";
+    wipe.style.setProperty("--x", "50%");
+    wipe.classList.remove("is-touched");
+    var paths = { original: files.shots && files.shots[0], render: files.html && "out/render.png", diff: files.diffPng };
+    Object.keys(shots).forEach(function (key) {
+      var img = shots[key];
+      img.onload = img.onerror = updateReview;
+      if (paths[key]) img.src = base + paths[key];
+      else img.removeAttribute("src");
+    });
+    updateReview();
+  }
+  viewButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      chosenView = btn.dataset.view;
+      updateReview();
+    });
+  });
+  wipeRange.addEventListener("input", function () {
     wipe.style.setProperty("--x", wipeRange.value + "%");
-    wipeRange.addEventListener("input", function () {
-      wipe.style.setProperty("--x", wipeRange.value + "%");
-      wipe.classList.add("is-touched");
+    wipe.classList.add("is-touched");
+  });
+  $("reset-view").addEventListener("click", function () { wipe.scrollTop = 0; });
+
+  // 交付页预览：产物缺失时收起整块，不留一个破图
+  var handoffShot = $("handoff-shot");
+  if (handoffShot) {
+    handoffShot.addEventListener("error", function () {
+      var fig = handoffShot.closest(".handoff-preview");
+      if (fig) fig.hidden = true;
     });
   }
 

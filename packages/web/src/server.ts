@@ -337,6 +337,8 @@ async function runPipeline(job: Job): Promise<void> {
     }
     const cap = await runCapture({
       url: job.url,
+      outRoot: JOBS_ROOT,
+      jobId: job.id,
       channel: process.env.KAGE_CHANNEL || "chrome",
       allowLoopback: ALLOW_LOOPBACK,
     });

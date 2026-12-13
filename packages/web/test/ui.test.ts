@@ -279,6 +279,72 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     } finally { await page.close(); }
   });
 
+  it("示例地址只填入不提交，截图支持切换，窄屏输入无横向溢出", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await browser!.newPage();
+    try {
+      let posts = 0;
+      await page.route("**/api/jobs", (route) => {
+        if (route.request().method() === "POST") posts++;
+        return route.fulfill({ json: { jobs: [] } });
+      });
+      await page.goto(server!.url);
+      await page.click("#flip-stage");
+      expect(await page.locator("#stage-name").innerText()).toBe("原站");
+      await page.click("#flip-stage");
+      expect(await page.locator("#stage-name").innerText()).toBe("静态分身");
+      await page.setViewportSize({width: 320, height: 640});
+      await page.click("#use-example");
+      expect(await page.getByLabel("网页地址").inputValue()).toBe("https://example.com");
+      expect(posts).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    } finally { await page.close(); }
+  });
+
+  it("长截图可滚到末尾，切换差异图、进交付再返回均保留位置和嵌套入口", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await browser!.newPage({viewport:{width:390,height:844}, reducedMotion:"reduce"});
+    const job = { ...BASE_JOB, status: "S4", failure: undefined,
+      score: {total:100, grade:"优秀", visual:1, structure:1, pixel:100},
+      artifacts: { html:"out/guide/page.html", shots:["shots/1440.png"], diffPng:"out/diff.png" } };
+    try {
+      await page.route("**/api/jobs", r => r.fulfill({json:{jobs:[job]}}));
+      await page.route("**/api/jobs/J1", r => r.fulfill({json:job}));
+      await page.route("**/files/J1/**", r => r.fulfill({contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="2000"><rect width="400" height="2000" fill="white"/></svg>'}));
+      await page.goto(server!.url);
+      await page.click(".recent-item");
+      await page.waitForSelector('#wipe[data-view="split"]:visible');
+      expect(await page.locator(".short-mark").count()).toBe(0);
+      const pos = await page.locator("#wipe").evaluate(e => { e.scrollTop = e.scrollHeight; return e.scrollTop; });
+      expect(pos).toBeGreaterThan(500);
+      await page.click('button[data-view="diff"]');
+      expect(await page.locator("#img-diff").isVisible()).toBe(true);
+      expect(await page.locator("#img-render").isVisible()).toBe(false);
+      expect(await page.locator("#wipe").evaluate(e => e.scrollTop)).toBe(pos);
+      await page.click("#to-download");
+      expect(await page.locator("#entry-file").innerText()).toBe("guide/page.html");
+      expect(await page.locator("#preview-btn").getAttribute("href")).toBe("/files/J1/out/guide/page.html");
+      await page.click("#back-score");
+      expect(await page.locator("#wipe").evaluate(e => e.scrollTop)).toBe(pos);
+      expect(await page.locator("#wipe").getAttribute("data-view")).toBe("diff");
+      await page.click("#reset-view");
+      expect(await page.locator("#wipe").evaluate(e => e.scrollTop)).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    } finally { await page.close(); }
+  });
+
+  it("历史任务缺图会明确提示，仍能进入交付页", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({ ...BASE_JOB, status:"S4", failure:undefined, artifacts:{html:"out/entry.html"} });
+    try {
+      await page.getByText("截图不可用，可继续查看交付文件。", {exact:true}).waitFor();
+      expect(await page.locator(".view-modes button:disabled").count()).toBe(4);
+      expect(await page.locator("#wipe").isHidden()).toBe(true);
+      await page.click("#to-download");
+      expect(await page.locator("#download-btn").getAttribute("href")).toBe("/api/jobs/J1/download");
+    } finally { await page.close(); }
+  });
+
   it("失败时收起扫描台，不让它看起来还在跑", async () => {
     if (!browser) return void expect(skipReason).toBeTruthy();
     const page = await openWithJob(BASE_JOB);

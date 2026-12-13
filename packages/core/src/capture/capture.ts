@@ -24,6 +24,8 @@ export interface CaptureOptions {
   url: string;
   /** 产物根目录，默认 jobs/ */
   outRoot?: string;
+  /** Web 已分配的任务标识，避免预检跨秒后重新生成另一个目录名。 */
+  jobId?: string;
   /** chrome | msedge | 留空用 Playwright 自带 chromium */
   channel?: string;
   /** 首屏视口，默认 1440x900 */
@@ -65,7 +67,10 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
   /** R72：settle 的可比性指纹与偏离登记（写进产物 meta） */
   let settleSignature = "";
   let settleDeviation = "";
-  const jobId = makeJobId(checked.href);
+  if (options.jobId !== undefined && !/^\d{14}-[0-9a-f]{8}$/.test(options.jobId)) {
+    throw new Error("非法任务标识");
+  }
+  const jobId = options.jobId ?? makeJobId(checked.href);
   const dir = path.join(options.outRoot ?? "jobs", jobId);
   const shotsDir = path.join(dir, "shots");
   const assetsDir = path.join(dir, "assets");

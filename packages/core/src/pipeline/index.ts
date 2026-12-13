@@ -67,6 +67,7 @@ export interface BuildRequest {
 export interface CaptureRequest {
   url: string;
   outRoot?: string;
+  jobId?: string;
   channel?: string;
   viewport?: { width: number; height: number };
   mobileViewport?: { width: number; height: number };
@@ -109,6 +110,7 @@ export async function runCapture(req: CaptureRequest): Promise<CaptureOutput> {
   return capture({
     url: req.url,
     ...(req.outRoot === undefined ? {} : { outRoot: req.outRoot }),
+    ...(req.jobId === undefined ? {} : { jobId: req.jobId }),
     ...(req.channel === undefined ? {} : { channel: req.channel }),
     ...(req.viewport === undefined ? {} : { viewport: req.viewport }),
     ...(req.mobileViewport === undefined ? {} : { mobileViewport: req.mobileViewport }),

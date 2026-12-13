@@ -80,6 +80,44 @@ function makeFixture(): CaptureResult {
   };
 }
 
+describe("transpile · 离线页内导航", () => {
+  it("本地化同页锚点，鼠标与Enter均滚动；保留跨页和不同查询链接", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-anchor-"));
+    const browser = await launchBrowser("chrome");
+    try {
+      const fixture = makeFixture();
+      fixture.meta.scrollHeight = 2200;
+      fixture.nodes = [
+        { id: "n0", parent: null, depth: 0, tag: "a", text: "跳转", href: "https://demo.com/news/list#section", rect: [20,20,100,30], style: {} },
+        { id: "n1", parent: null, depth: 0, tag: "h2", text: "目标章节", domId: "section", rect: [20,1500,300,40], style: {} },
+        { id: "n2", parent: null, depth: 0, tag: "a", text: "外页", href: "https://demo.com/other#section", rect: [140,20,100,30], style: {} },
+        { id: "n3", parent: null, depth: 0, tag: "a", text: "查询", href: "https://demo.com/news/list?q=1#section", rect: [260,20,100,30], style: {} },
+      ];
+      fixture.assets = [];
+      await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+      const output = await transpile(dir, { flow: true });
+      const html = await readFile(output.htmlPath, "utf8");
+      expect(html).toContain('href="#kage-anchor-0"');
+      expect(html).toContain('href="https://demo.com/other#section"');
+      expect(html).toContain('href="https://demo.com/news/list?q=1#section"');
+      const context = await browser.newContext({ offline: true, viewport: {width: 1440, height: 900} });
+      const page = await context.newPage();
+      const { pathToFileURL } = await import("node:url");
+      const url = pathToFileURL(output.htmlPath).href;
+      await page.goto(url);
+      await page.getByText("跳转", {exact:true}).click();
+      expect(page.url()).toBe(url + "#kage-anchor-0");
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
+      await page.goto(url);
+      await page.getByText("跳转", {exact:true}).focus();
+      await page.keyboard.press("Enter");
+      expect(page.url()).toBe(url + "#kage-anchor-0");
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
+      await context.close();
+    } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
+  });
+});
+
 describe("transpile", () => {
   let dir: string;
 

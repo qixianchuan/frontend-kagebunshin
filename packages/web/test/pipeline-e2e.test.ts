@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
@@ -130,6 +130,16 @@ describe("Web 工作台 · 真实端到端（R64）", () => {
     // 说明文件里必须写对真实入口名（曾经写死 index.html，实际是 quick-start.html）
     const readme = await zip.file("如何查看.txt")!.async("string");
     expect(readme).toMatch(/双击\s*\S*index\.html/);
+    // 配置的根目录必须同时用于写入和恢复，不能只在内存中指向默认 jobs。
+    expect((await stat(path.join(root, created.id, String(artifacts.html)))).isFile()).toBe(true);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    mod.__getJobs().clear();
+    server = await mod.listenWebServer(0, "127.0.0.1");
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const restored = await fetch(`${base}/api/jobs/${created.id}`);
+    expect(restored.status).toBe(200);
+    expect(((await restored.json()) as { status: string }).status).toBe("S4");
     online = true;
   }, 180_000);
 });
