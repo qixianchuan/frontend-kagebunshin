@@ -194,9 +194,11 @@ export async function verifyJob(
           .catch(() => 0)) as number) || 0;
 
       if (wantStructure) {
-        // 在主截图后只读检查，不点击外链或提交表单。
+        // 主截图后只读检查：不点外链、不提交表单。跨域资源在这里最容易暴露
+        // （字体/图片 404），所以文件源和 http 源都跑一遍。
         const counts = await page.evaluate(() => {
-          if (!document.body || location.protocol !== "file:") return null;
+          if (!document.body) return null;
+          const base = location.href.split("#")[0];
           const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"));
           const names = new Set(Array.from(document.querySelectorAll<HTMLAnchorElement>("a[name]"), a => a.name));
           let anchors = 0, missing = 0;
@@ -204,7 +206,7 @@ export async function verifyJob(
             const url = link.href;
             if (typeof url !== "string" || url.includes(":~:")) continue;
             const hash = url.indexOf("#");
-            if (hash < 0 || url.slice(0, hash) !== location.href.split("#")[0]) continue;
+            if (hash < 0 || url.slice(0, hash) !== base) continue;
             anchors++;
             const fragment = url.slice(hash + 1);
             if (!fragment || document.getElementById(fragment) || names.has(fragment)) continue;

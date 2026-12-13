@@ -14,6 +14,8 @@
 
   var STATUS_ORDER = ["S0", "S1", "S2", "S3", "S4"];
   var state = { jobId: null, current: null, es: null, skippedScreen3: false };
+  /** 静态检查的字段清单，与 core/src/verify/page-checks.ts 保持一致 */
+  var PAGE_CHECK_KEYS = ["anchors", "missing", "otherLinks", "images", "broken", "forms", "buttons", "sourceForms", "sourceButtons"];
 
   /** 建节点并设置文本：所有服务端文本一律走 textContent，不拼 innerHTML */
   function el(tag, cls, text) {
@@ -563,6 +565,13 @@
     $("review-msg").textContent = text;
   }
 
+  /** 与 core 侧 page-checks 同口径：先严格校验再展示，旧报告一律显示暂无记录。 */
+  function checkNumbers(c) {
+    return c && typeof c === "object" && PAGE_CHECK_KEYS.every(function (k) {
+      return Number.isSafeInteger(c[k]) && c[k] >= 0;
+    }) && c.missing <= c.anchors && c.broken <= c.images;
+  }
+
   async function showPageChecks(job, path) {
     var box = $("page-checks");
     var unknown = "暂无检查记录，可重新生成或打开预览核对。";
@@ -573,16 +582,17 @@
       if (!response.ok) throw new Error("report");
       var c = (await response.json()).pageChecks;
       if (state.current !== job) return;
-      var keys = ["anchors", "missing", "otherLinks", "images", "broken", "sourceForms", "forms", "sourceButtons", "buttons"];
-      if (!c || !keys.every(function (k) { return Number.isSafeInteger(c[k]) && c[k] >= 0; }) || c.missing > c.anchors || c.broken > c.images) {
+      if (!checkNumbers(c)) {
         box.textContent = unknown;
         return;
       }
       box.replaceChildren();
       function item(text, warn) { box.appendChild(el("span", warn ? "attention" : null, text)); }
-      item("页内链接 " + c.anchors + " 个，缺少目标 " + c.missing + " 个", c.missing);
-      item("图片 " + c.images + " 张，未加载 " + c.broken + " 张", c.broken);
-      if (c.otherLinks) item("其他链接 " + c.otherLinks + " 个，未访问");
+      if (c.missing) item("页内链接 " + c.anchors + " 个，缺少目标 " + c.missing + " 个", true);
+      else item("页内链接 " + c.anchors + " 个，目标齐全", false);
+      if (c.broken) item("图片 " + c.images + " 张，未加载 " + c.broken + " 张", true);
+      else item("图片 " + c.images + " 张，全部加载", false);
+      if (c.otherLinks) item("其他链接 " + c.otherLinks + " 个，未访问", false);
       item("表单（采集 → 产物）" + c.sourceForms + " → " + c.forms, c.sourceForms > c.forms);
       item("按钮（采集 → 产物）" + c.sourceButtons + " → " + c.buttons, c.sourceButtons > c.buttons);
     } catch (error) {
