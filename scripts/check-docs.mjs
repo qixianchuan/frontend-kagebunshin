@@ -354,14 +354,20 @@ check("变更史章节与索引表一致", () => {
   const dup = rows.filter((n, i) => rows.indexOf(n) !== i);
   if (dup.length) problems.push(`索引序号重复：${[...new Set(dup)].join(", ")}`);
   const sorted = [...new Set(rows)].sort((a, b) => a - b);
-  // 删末尾行会让「元素 == 下标+1」全部成立，必须独立校验末位：索引末行的文档链接
-  // 必须指向 docs 里编号最大的一篇。基准取自文件系统，不取自索引表自身，删行不会把它一起带偏。
-  const lastRow = [...text.split("\n")].reverse().find((l) => /^\|\s*\d+\s*\|\s*`/.test(l)) ?? "";
-  const linked = lastRow.match(/`(\d{2})`\s*\|/);
-  if (!linked) problems.push("索引末行没有文档编号列");
+  // 删末尾行会让「元素 == 下标+1」全部成立，必须独立校验末位：索引表里
+  // **最后一个带文档编号的行**必须指向 docs 编号最大的一篇。基准取自文件系统，删行不会把它带偏。
+  // 注意：没有新文档的轮次（纯代码/校验器轮）文档列是「—」，因此末尾可能连续多行不带编号，
+  // 不能拿「最后一行」当基准——要取「最后一行仍带 2 位编号的」。
+  const indexRows = text.split("\n").filter((l) => /^\|\s*\d+\s*\|\s*`/.test(l));
+  let linkedDoc = null;
+  for (const row of indexRows) {
+    const m = row.match(/`(\d{2})`\s*\|/);
+    if (m) linkedDoc = Number(m[1]); // 取最后一个带编号的
+  }
   const maxDoc = Math.max(...readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).map((f) => Number(f.slice(0, 2))));
-  if (linked && Number(linked[1]) < maxDoc) {
-    problems.push(`索引末行指向 docs/${linked[1]}，最新文档已是 ${maxDoc}，末尾缺行`);
+  if (linkedDoc === null) problems.push("索引表没有任何文档编号列");
+  else if (linkedDoc < maxDoc) {
+    problems.push(`索引最后一个带编号行指向 docs/${linkedDoc}，最新文档已是 ${maxDoc}，末尾缺行`);
   }
   const gap = sorted.findIndex((n, i) => n !== i + 1);
 
