@@ -655,6 +655,25 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   font-size: 11px;
   text-align: right;
 }
+/* 失败原因：只占剩余空间并省略，避免长报错把时间/分数挤出可视区 */
+.recent-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--coral);
+  font-size: 12px;
+}
+.recent-retry {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 11px;
+}
 
 /* 流程说明 */
 .flow-strip {

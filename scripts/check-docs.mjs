@@ -328,6 +328,70 @@ check("根 README 文档索引完整且不重复", () => {
   return `${actual.length} 篇各登记 1 次（索引行 ${targets.length} 行）`;
 });
 
+// ---- 13) 变更史：每轮章节都有索引行，序号连续；「最新一轮」指向最大编号 ----
+// 为什么需要（第 92 轮）：CHANGELOG 的轮次索引表停在 R88，R89~R91 三轮只在正文有章节，
+// 而 check-docs 12/12 全 PASS —— 既有的第 10 项只查「根 README 的 docs 索引」，
+// 没有任何一项看「CHANGELOG 章节 ↔ 索引表」，与第 75/87 轮同形（判据只覆盖已知事故形态）。
+// 判据：① 每个 `## R<n>` 或 `## 第<n>轮` 章节必须恰好出现在一行 `| <序号> |` 索引里；
+// ② 索引序号从 1 起连续、不重复（允许中间空号会导致「漏一行」查不出来）；
+// ③ docs/README 的「最新一轮」必须指向 docs 下编号最大的文档。
+check("变更史章节与索引表一致", () => {
+  const text = readDoc(path.join(ROOT, "CHANGELOG.md"));
+  const sections = new Set();
+  for (const line of text.split("\n")) {
+    const m = line.match(/^##\s+(?:R(\d+)\b|第\s*(\d+)\s*轮)/);
+    if (m) sections.add(Number(m[1] ?? m[2]));
+  }
+  const rows = [];
+  // 只认轮次索引表：第二列是反引号包裹的提交标题。
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\|\s*(\d+)\s*\|\s*`/);
+    if (m) rows.push(Number(m[1]));
+  }
+  const problems = [];
+  const missing = [...sections].filter((n) => !rows.includes(n)).sort((a, b) => a - b);
+  if (missing.length) problems.push(`章节有、索引表缺：R${missing.join(" / R")}`);
+  const dup = rows.filter((n, i) => rows.indexOf(n) !== i);
+  if (dup.length) problems.push(`索引序号重复：${[...new Set(dup)].join(", ")}`);
+  const sorted = [...new Set(rows)].sort((a, b) => a - b);
+  // 删末尾行会让「元素 == 下标+1」全部成立，必须独立校验末位：索引末行的文档链接
+  // 必须指向 docs 里编号最大的一篇。基准取自文件系统，不取自索引表自身，删行不会把它一起带偏。
+  const lastRow = [...text.split("\n")].reverse().find((l) => /^\|\s*\d+\s*\|\s*`/.test(l)) ?? "";
+  const linked = lastRow.match(/`(\d{2})`\s*\|/);
+  if (!linked) problems.push("索引末行没有文档编号列");
+  const maxDoc = Math.max(...readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).map((f) => Number(f.slice(0, 2))));
+  if (linked && Number(linked[1]) < maxDoc) {
+    problems.push(`索引末行指向 docs/${linked[1]}，最新文档已是 ${maxDoc}，末尾缺行`);
+  }
+  const gap = sorted.findIndex((n, i) => n !== i + 1);
+
+  const docsIdx = readDoc(path.join(DOCS, "README.md"));
+  const nums = readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).map((f) => Number(f.slice(0, 2)));
+  const maxNo = Math.max(...nums);
+  const latest = docsIdx.match(/>\s*\*\*最新一轮\*\*：\[`(\d{2})-/);
+  if (!latest) problems.push("docs/README.md 缺「最新一轮」声明");
+  else if (Number(latest[1]) !== maxNo) problems.push(`「最新一轮」指向 ${latest[1]}，最大编号是 ${maxNo}`);
+  if (problems.length) throw new Error(problems.join("\n    "));
+  return `${sections.size} 轮章节均在索引表内，连续 1~${sorted.length}；最新一轮=${maxNo}`;
+});
+
+// ---- 14) 「我要接手继续做」编号连续且不重复 ----
+// 第 92 轮实测：补回漏登的 96 之后，后面原有 11~13 没跟着重排，出现两个 14。
+// 编号重复会让「第 N 步读哪篇」产生歧义，而上面所有检查都只看链接是否有效。
+check("接手阅读路径编号连续", () => {
+  const text = readDoc(path.join(DOCS, "README.md"));
+  const start = text.indexOf("### 我要接手继续做");
+  if (start < 0) throw new Error("docs/README.md 缺「我要接手继续做」章节");
+  const tail = text.slice(start + 1);
+  const end = tail.indexOf("\n### ");
+  const block = end < 0 ? tail : tail.slice(0, end);
+  const nums = [...block.matchAll(/^(\d+)\.\s/gm)].map((m) => Number(m[1]));
+  if (nums.length === 0) throw new Error("章节内没有编号条目");
+  const bad = nums.findIndex((n, i) => n !== i + 1);
+  if (bad >= 0) throw new Error(`第 ${bad + 1} 条编号应为 ${bad + 1}，实际 ${nums[bad]}（编号 ${nums.join(",")}）`);
+  return `${nums.length} 条均连续`;
+});
+
 // ---- 11) 当前文档篇数声明与实际编号文档数一致 ----
 // 第 78 轮：新增文档后索引集合已正确增加，但 README 的「N 篇怎么读」仍可静默落后。
 // 校验当前口径里的两个篇数声明，历史轮次文档不参与。

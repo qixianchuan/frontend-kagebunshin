@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createWebServer, __getJobs } from "../src/server";
+import { startTestListener } from "../../../scripts/lib/test-listener";
 
 /**
  * SSE 断线续传契约：`Last-Event-ID` 之后只补发增量，已是最新时不重复推。
@@ -56,8 +57,14 @@ async function collect(headers: Record<string, string>): Promise<number[]> {
 
 beforeAll(async () => {
   server = createWebServer();
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  base = await startTestListener(
+    async () => {
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    },
+    (url) => [url],
+    () => new Promise<void>((r) => server.close(() => r())),
+  );
 });
 
 afterAll(async () => {

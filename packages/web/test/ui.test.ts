@@ -353,6 +353,29 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     } finally { await page.close(); }
   });
 
+  it("最近任务行直接显示失败原因，可重跑的才标「可重试」", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await browser!.newPage();
+    const buildFail = { ...BASE_JOB, id: "F1", status: "FAILED",
+      failure: { code: "BUILD_FAILED", reason: "生成阶段遇到不支持的样式\n请重试", actionRetry: "x", actionFallback: "y" } };
+    const captureFail = { ...BASE_JOB, id: "F2", status: "FAILED",
+      failure: { code: "CAPTURE_FAILED", reason: "页面打不开", actionRetry: "x", actionFallback: "y" } };
+    try {
+      await page.route("**/api/jobs", r => r.fulfill({ json: { jobs: [buildFail, captureFail] } }));
+      await page.goto(server!.url);
+      await page.locator(".recent-item").first().waitFor();
+      const rows = await page.locator(".recent-item").evaluateAll((els) => els.map((e) => ({
+        reason: e.querySelector(".recent-reason")?.textContent ?? "",
+        retry: !!e.querySelector(".recent-retry"),
+      })));
+      // 原因要展示，且换行被压平（行高不被撑开）
+      expect(rows.some((r) => r.reason === "生成阶段遇到不支持的样式 请重试")).toBe(true);
+      // 构建失败可重跑，采集失败必须先改地址
+      expect(rows.find((r) => r.reason.startsWith("生成阶段"))!.retry).toBe(true);
+      expect(rows.find((r) => r.reason === "页面打不开")!.retry).toBe(false);
+    } finally { await page.close(); }
+  });
+
   it("失败时收起扫描台，不让它看起来还在跑", async () => {
     if (!browser) return void expect(skipReason).toBeTruthy();
     const page = await openWithJob(BASE_JOB);

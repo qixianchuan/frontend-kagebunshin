@@ -162,6 +162,24 @@
     return "lo";
   }
 
+  /**
+   * 最近任务行的失败摘要。与 scripts/lib/recent-summary.mjs 逻辑一致（那边有单测）：
+   * 前端是零构建的普通脚本，不能 import 模块，所以这里保留一份同步实现。
+   */
+  var REASON_MAX = 60;
+  function shortReason(reason) {
+    var flat = String(reason == null ? "" : reason).replace(/\s+/g, " ").trim();
+    return flat.length > REASON_MAX ? flat.slice(0, REASON_MAX - 1) + "…" : flat;
+  }
+  function recentSummary(job) {
+    var failed = job.status === "FAILED";
+    var label = job.status === "S4" ? "已完成" : failed ? "失败" : (job.status || "");
+    if (!failed) return { label: label, reason: "", retryable: false };
+    var f = job.failure || {};
+    var code = f.code || "";
+    return { label: label, reason: f.reason ? shortReason(f.reason) : "", retryable: code !== "" && code.indexOf("CAPTURE_FAILED") !== 0 };
+  }
+
   function renderScore(job) {
     var row = $("score-row");
     row.replaceChildren();
@@ -460,8 +478,16 @@
           var btn = document.createElement("button");
           btn.type = "button";
           btn.className = "recent-item";
-          btn.appendChild(el("span", j.status === "S4" ? "ok" : "bad", j.status === "S4" ? "已完成" : "失败"));
+          var summary = recentSummary(j);
+          btn.appendChild(el("span", j.status === "S4" ? "ok" : "bad", summary.label));
           btn.appendChild(el("span", "recent-url", j.url || j.id));
+          // 失败原因直接显示在行内：只有一个「失败」标签时，用户必须点进去才知道为什么失败。
+          if (summary.reason) {
+            var why = el("span", "recent-reason", summary.reason);
+            why.title = summary.reason;
+            btn.appendChild(why);
+          }
+          if (summary.retryable) btn.appendChild(el("span", "recent-retry", "可重试"));
           if (j.updatedAt) {
             var updated = el("time", "recent-time", recentTime(j.updatedAt));
             updated.dateTime = j.updatedAt;

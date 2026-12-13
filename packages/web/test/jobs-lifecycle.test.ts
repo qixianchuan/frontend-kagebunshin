@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { startTestListener } from "../../../scripts/lib/test-listener";
 
 /**
  * Web 服务任务表的生命周期（R59）。
@@ -22,8 +23,14 @@ beforeAll(async () => {
   process.env.KAGE_JOBS_ROOT = root;
   mod = await import("../src/server");
   server = mod.createWebServer();
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  base = await startTestListener(
+    async () => {
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    },
+    (url) => [url],
+    () => new Promise<void>((r) => server.close(() => r())),
+  );
 });
 afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
