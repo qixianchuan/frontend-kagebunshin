@@ -534,7 +534,7 @@
 | ~~Web 任务列表重启即失~~ | R86 启动恢复完整已评分产物，列表/详情/预览/下载回归通过（`docs/95`） | 已修；中断任务不续跑，未知历史指标不伪造 |
 | ~~模拟试用发现的视觉类 P1~~ | **已修**（第 77 轮）：三条根因在 `docs/87` —— 字体 URL 按页面解析致 7 个 404、伪元素恒绝对定位、只有行内子元素的容器进不了 flow；python.org 四条现象全消 | 已销账 |
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
-| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:347-354` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
+| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:381-382` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
 | 跨域 `@font-face` | `packages/core/src/capture/script.ts` 的 `walkSheets` 跨域 CSSOM 抛错即跳过（第 77 轮只修了**同源**样式表的 `url()` base）| 未做（跨域需 Node 侧抓 CSS 文本再正则）|
 | 图片内文字 | apple 类站点剩余缺口（位图文字）| 不在克隆范畴（需 OCR，非还原问题）|
