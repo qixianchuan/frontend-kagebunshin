@@ -5,6 +5,13 @@
 
 ---
 
+## 第 96 轮：折叠面板隐藏内容补采
+
+- 探查确认：显式折叠按钮（有 id + aria-controls + 合法 aria-expanded）控制的 `display:none` 面板在采集阶段被整棵跳过，产物里按钮在、面板节点为 0（真实采集→生成端到端复现）。
+- 采集端：`walk` 遇到此类受控隐藏面板时临时设 `display:block !important` 采到内容与几何，采完恢复原 `display`；节点标 `toggleHidden`，子节点继承同名标记。非受控 `display:none` 仍整棵跳过（既有测试不变）。
+- 生成端：`toggleHidden` 且为控制目标的面板初始输出 `display:none`；布局推断的 flow 集合排除 `toggleHidden`，避免临时展开态触发重排；切换脚本初始化读计算样式，展开时覆盖类规则里的 `display:none`。
+- 新增 4 条测试（采集补采 3 条 + 生成端到端 1 条），单测 986→990（79 文件）。
+
 ## 第 93 轮：最近任务显式失败原因
 
 - 起因：最近任务行只有一个「失败」标签，用户必须点进去才知道为什么失败；可重跑的任务与需要先改地址的任务在列表上无法区分。
@@ -514,7 +521,7 @@
 
 | 验证类型 | 命令 | 证据位置 |
 |---|---|---|
-| 单测（986 条 / 79 文件） | `npm test` | 终端输出 |
+| 单测（990 条 / 79 文件） | `npm test` | 终端输出 |
 | 6 站像素回归 | `npm run e2e` | `fixtures/results/<时间戳>.json` |
 | 内容保真度 | `npm run fidelity` | `fixtures/results/<时间戳>-fidelity.json` |
 | 产物健康 | `npm run check-output` | 终端输出 |

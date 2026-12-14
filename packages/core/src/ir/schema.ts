@@ -131,6 +131,8 @@ export const NodeSchema = z.object({
    * 渲染时据此输出 visibility:hidden，避免「原站看不到的内容出现在产物里」。
    */
   visHidden: z.boolean().optional(),
+  /** 采集时该节点 display:none 但被显式折叠按钮控制（临时展开采到），初始仍应隐藏 */
+  toggleHidden: z.boolean().optional(),
   /** 折叠组件标记（原样保留，仅用于生成切换脚本；不做猜测推断） */
   ariaControls: z.string().max(120).optional(),
   ariaExpanded: z.enum(["true", "false"]).optional(),

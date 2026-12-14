@@ -472,6 +472,8 @@ export function planLayout(
     if (!kept.has(idx)) continue;
     const node = nodes[idx] as KageNode;
     if (!node.flow) continue; // 采集端没标 flow 的，不猜
+    // 折叠面板初始隐藏，临时展开只为补采内容；不参与 flow 排版，避免展开时重排。
+    if (node.toggleHidden) continue;
     if (flex.has(idx)) {
       flowRejects.push({ parentIdx: idx, reason: "flex-wins", detail: "该容器已被 flex 收拢" });
       continue;

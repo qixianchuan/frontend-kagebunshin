@@ -28,10 +28,38 @@ export function toggleOf(node: { domId?: string; ariaControls?: string; ariaExpa
  *
  * 为什么用 display 而不是 hidden 属性：产物是绝对定位复刻，很多容器带 `display`
  * 声明，`hidden`（UA 样式 display:none）会被作者样式覆盖，收起根本不生效。
- * 状态判据也只取面板自身可见性——源站的 aria-expanded 只是初值。
+ * 按触发器声明初始化，同一面板的多个按钮同步变化。重新展开时还原原有布局。
  */
 export function renderToggleScript(specs: ToggleSpec[]): string {
   if (specs.length === 0) return "";
-  return `<script>document.addEventListener("click",function(ev){var t=ev.target;if(!t||!t.closest)return;var btn=t.closest("[aria-controls]");if(!btn)return;var box=document.getElementById(btn.getAttribute("aria-controls"));if(!box)return;
-var on=box.style.display!=="none";box.style.display=on?"none":"block";btn.setAttribute("aria-expanded",on?"false":"true")});</script>`;
+  return `<script>(function(){
+var groups=new Map();
+document.querySelectorAll("button[aria-controls][aria-expanded]").forEach(function(btn){
+  var box=document.getElementById(btn.getAttribute("aria-controls"));
+  if(!box||box===btn||box.contains(btn))return;
+  if(!groups.has(box))groups.set(box,{buttons:[],display:""});
+  groups.get(box).buttons.push(btn);
+});
+function setOpen(box,group,open){
+  if(!open&&box.style.display&&box.style.display!=="none")group.display=box.style.display;
+  box.style.display=open?(group.display||"block"):"none";
+  group.buttons.forEach(function(btn){btn.setAttribute("aria-expanded",String(open))});
+}
+groups.forEach(function(group,box){
+  // 展开态的显示方式：先看内联（可能被脚本改过），再退回计算样式。
+  // 产物把“初始隐藏”写进了类规则（display:none），此时内联为空，
+  // 直接存空字符串会在展开时被类样式继续压成 none —— 必须回退到非 none 的显示值。
+  var computed=getComputedStyle(box).display;
+  group.display=box.style.display==="none"||!box.style.display
+    ?(computed==="none"?"block":computed)
+    :box.style.display;
+  setOpen(box,group,group.buttons[0].getAttribute("aria-expanded")==="true");
+});
+document.addEventListener("click",function(ev){
+  var btn=ev.target.closest("[aria-controls]");if(!btn)return;
+  var box=document.getElementById(btn.getAttribute("aria-controls"));
+  var group=groups.get(box);if(!group||!group.buttons.includes(btn))return;
+  setOpen(box,group,btn.getAttribute("aria-expanded")!=="true");
+});
+})();</script>`;
 }

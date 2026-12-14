@@ -47,6 +47,20 @@ export const EXTRACT_SCRIPT = `(() => {
   let hidden = 0;
   let idx = -1;
 
+  // 显式折叠按钮的受控面板：即使当前 display:none，也补采其中的内容节点。
+  // 规则与生成端 toggleOf 保持一致（按钮有 id、aria-controls 单值、aria-expanded 合法布尔）。
+  const toggleTargets = [];
+  var toggleButtons = document.querySelectorAll('[aria-controls][aria-expanded]');
+  for (var ti = 0; ti < toggleButtons.length; ti++) {
+    var tbtn = toggleButtons[ti];
+    var tid = tbtn.getAttribute('id');
+    var tcontrols = tbtn.getAttribute('aria-controls');
+    var texpanded = tbtn.getAttribute('aria-expanded');
+    if (!tid || !tcontrols || tcontrols.indexOf(' ') >= 0 || tcontrols.indexOf('\\t') >= 0 || tcontrols.indexOf('\\n') >= 0) continue;
+    if (texpanded !== 'true' && texpanded !== 'false') continue;
+    if (toggleTargets.indexOf(tcontrols) < 0) toggleTargets.push(tcontrols);
+  }
+
   // flow（混排文字）相关：
   // - elementIndexMap：Element → 它的 node 下标。行内子元素的 idx 在它被 walk 时才分配，
   //   而父节点构建 runs 时（walk 进行中）拿不到后代的 idx，所以先占位、walk 全部结束后回填。
@@ -265,12 +279,26 @@ export const EXTRACT_SCRIPT = `(() => {
     return out;
   };
 
-  const walk = (el, parent, depth) => {
+  const walk = (el, parent, depth, inheritedToggleHidden) => {
     const tag = el.tagName;
     if (SKIP_TAGS[tag]) return;
 
-    const cs = getComputedStyle(el);
-    if (cs.display === 'none') { hidden++; return; }
+    let cs = getComputedStyle(el);
+    let restoredDisplay = null;
+    let toggleHidden = inheritedToggleHidden === true;
+    if (cs.display === 'none') {
+      const panelId = el.getAttribute('id');
+      if (panelId && toggleTargets.indexOf(panelId) >= 0) {
+        // 折叠按钮明确控制该面板：临时展开，采到内容后再恢复原状，截图不受影响。
+        restoredDisplay = el.style.display;
+        el.style.setProperty('display', 'block', 'important');
+        cs = getComputedStyle(el);
+        toggleHidden = true;
+      } else {
+        hidden++;
+        return;
+      }
+    }
 
     // 自身或祖先 visibility:hidden 的节点：**不采它的文字**。
     //
@@ -526,10 +554,16 @@ export const EXTRACT_SCRIPT = `(() => {
       }
     }
 
+    if (toggleHidden) node.toggleHidden = true;
+
     nodes.push(node);
 
     for (let i = 0; i < el.children.length; i++) {
-      walk(el.children[i], myIdx, depth + 1);
+      walk(el.children[i], myIdx, depth + 1, toggleHidden);
+    }
+    if (restoredDisplay !== null) {
+      if (restoredDisplay) el.style.display = restoredDisplay;
+      else el.style.removeProperty('display');
     }
   };
 

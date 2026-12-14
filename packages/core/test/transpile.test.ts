@@ -129,6 +129,8 @@ describe("transpile · 折叠组件", () => {
           ariaControls: "menu-panel", ariaExpanded: "false", rect: [20,20,120,30], style: {} },
         { id: "n1", parent: null, depth: 0, tag: "div", text: "菜单内容", domId: "menu-panel",
           rect: [20,60,200,40], style: { position: "absolute" } },
+        { id: "n3", parent: null, depth: 0, tag: "button", text: "另一入口", domId: "menu-alt",
+          ariaControls: "menu-panel", ariaExpanded: "false", rect: [180,20,120,30], style: {} },
         { id: "n2", parent: null, depth: 0, tag: "button", text: "普通按钮",
           rect: [20,120,120,30], style: {} },
       ];
@@ -147,14 +149,59 @@ describe("transpile · 折叠组件", () => {
       const trigger = page.locator("#menu-btn");
       expect(await panel.count()).toBe(1);
       expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(await panel.isVisible()).toBe(false);
       await trigger.click();
-      // 收起状态的唯一判据：面板真实不可见（产物是绝对定位，hidden 会被样式覆盖）
+      expect(await panel.isVisible()).toBe(true);
+      expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+      const alternate = page.locator("#menu-alt");
+      expect(await alternate.getAttribute("aria-expanded")).toBe("true");
+      await alternate.press("Enter");
+      expect(await alternate.getAttribute("aria-expanded")).toBe("false");
+      // 收起后同时核对面板和按钮状态。
       expect(await panel.evaluate((e) => getComputedStyle(e).display)).toBe("none");
       expect(await trigger.getAttribute("aria-expanded")).toBe("false");
-      await trigger.click();
+      await trigger.press("Space");
+      expect(await panel.isVisible()).toBe(true);
       expect(await panel.evaluate((e) => getComputedStyle(e).display)).not.toBe("none");
+      await panel.evaluate((e) => { (e as HTMLElement).style.display = "flex"; });
+      await trigger.click();
+      expect(await panel.isVisible()).toBe(false);
+      await trigger.click();
+      expect(await panel.evaluate((e) => getComputedStyle(e).display)).toBe("flex");
       expect(await trigger.getAttribute("aria-expanded")).toBe("true");
       await context.close();
+    } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
+  });
+
+  it("采集补采的 display:none 受控面板：生成初始隐藏，点击后展开", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-toggle-hidden-"));
+    const browser = await launchBrowser("chrome");
+    try {
+      const fixture = makeFixture();
+      fixture.nodes = [
+        { id: "n0", parent: null, depth: 0, tag: "button", text: "菜单", domId: "menu-btn",
+          ariaControls: "menu-panel", ariaExpanded: "false", rect: [20,20,120,30], style: {} },
+        { id: "n1", parent: null, depth: 0, tag: "div", text: "隐藏菜单", domId: "menu-panel",
+          toggleHidden: true, rect: [20,60,200,40], style: { position: "absolute" } },
+      ];
+      fixture.assets = [];
+      await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+      const output = await transpile(dir, { flow: true });
+      const html = await readFile(output.htmlPath, "utf8");
+      expect(html).toContain("display:none");
+
+      const context = await browser.newContext({ offline: true });
+      const page = await context.newPage();
+      const { pathToFileURL } = await import("node:url");
+      await page.goto(pathToFileURL(output.htmlPath).href);
+      const panel = page.locator("#menu-panel");
+      const trigger = page.locator("#menu-btn");
+      expect(await panel.isVisible()).toBe(false);
+      await trigger.click();
+      expect(await panel.isVisible()).toBe(true);
+      expect(await panel.innerText()).toContain("隐藏菜单");
+      await trigger.click();
+      expect(await panel.isVisible()).toBe(false);
     } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
   });
 });

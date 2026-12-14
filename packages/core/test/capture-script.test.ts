@@ -358,6 +358,43 @@ describe("EXTRACT_SCRIPT · 只有行内子元素的容器也进 flow（R24 / do
   });
 });
 
+describe("EXTRACT_SCRIPT · 折叠受控面板补采", () => {
+  it("显式折叠按钮控制的 display:none 面板被采集并带 toggleHidden", async () => {
+    const nodes = await extract(`<body>
+      <button id="b" aria-controls="p" aria-expanded="false">开</button>
+      <div id="p" style="display:none"><span>面板内容</span></div>
+      <div style="display:none">普通隐藏</div>
+    </body>`);
+    const panel = nodes.find((n) => n === nodes.find((m) => m.domId === "p"))!;
+    expect(panel.toggleHidden).toBe(true);
+    const inside = nodes.find((n) => n.text === "面板内容");
+    expect(inside).toBeDefined();
+    const ordinary = nodes.find((n) => n.text === "普通隐藏");
+    expect(ordinary).toBeUndefined();
+  });
+
+  it("无 id / 无 aria-expanded 的按钮不触发补采，面板仍被跳过", async () => {
+    const nodes = await extract(`<body>
+      <button aria-controls="p">开</button>
+      <div id="p" style="display:none"><span>面板内容</span></div>
+    </body>`);
+    expect(nodes.find((n) => n.text === "面板内容")).toBeUndefined();
+  });
+
+  it("采集后原有 display 恢复，不把面板永久显示", async () => {
+    const ctx = await browser!.newContext();
+    const page = await ctx.newPage();
+    await page.setContent(`<body>
+      <button id="b" aria-controls="p" aria-expanded="false">开</button>
+      <div id="p" style="display:none"><span>面板内容</span></div>
+    </body>`);
+    await page.evaluate(EXTRACT_SCRIPT);
+    // 采集后页面状态必须恢复原样（display:none），避免影响后续截图/其他采集
+    expect(await page.locator("#p").evaluate((e) => getComputedStyle(e).display)).toBe("none");
+    await ctx.close();
+  });
+});
+
 describe("EXTRACT_SCRIPT · 伪元素的字距与右外边距（R24 / docs/87）", () => {
   it("::before 的 letter-spacing 与 margin-right 都要采到（否则 `>>>` 挤字+被裁）", async () => {
     // python.org 原样式：.readmore:before{content:">>>";margin-right:.25em}

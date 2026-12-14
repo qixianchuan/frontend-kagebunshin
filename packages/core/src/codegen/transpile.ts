@@ -1158,6 +1158,10 @@ export async function transpile(
     // 视觉隐藏的节点（下拉菜单初始态）保留 visibility:hidden。
     // 渲染端 SKIP_STYLE 会丢掉 visibility，不补的话隐藏内容会被显示出来（实测踩过）。
     if (node.visHidden) decls.push("visibility:hidden");
+    // 被显式折叠按钮控制、采集时临时展开的 display:none 面板：初始仍隐藏。
+    // 只给面板本身加（isControlled 判定面板是被 aria-controls 指向的目标），
+    // 子节点不带，切换时随父面板一起显示。
+    if (node.toggleHidden && isControlled(node)) decls.push("display:none");
 
     const meta =
       (node.cls ? ` data-cls="${esc(node.cls.slice(0, 60))}"` : "") + ` data-tag="${esc(node.tag)}"`;
