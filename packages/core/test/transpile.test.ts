@@ -204,6 +204,44 @@ describe("transpile · 折叠组件", () => {
       expect(await panel.isVisible()).toBe(false);
     } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
   });
+
+  it("隐藏面板内的子节点随面板显隐：初始不可见、展开可见、收起隐藏", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-toggle-child-"));
+    const browser = await launchBrowser("chrome");
+    try {
+      const fixture = makeFixture();
+      fixture.nodes = [
+        { id: "n0", parent: null, depth: 0, tag: "button", text: "菜单", domId: "menu-btn",
+          ariaControls: "menu-panel", ariaExpanded: "false", rect: [20,20,120,30], style: {} },
+        { id: "n1", parent: null, depth: 0, tag: "div", domId: "menu-panel",
+          toggleHidden: true, rect: [20,60,200,60], style: { position: "absolute" } },
+        { id: "n2", parent: 1, depth: 1, tag: "a", text: "点我", href: "https://demo.com/x",
+          toggleHidden: true, rect: [30,70,60,20], style: {} },
+        { id: "n3", parent: 1, depth: 1, tag: "span", text: "面板链接",
+          toggleHidden: true, rect: [100,70,80,20], style: {} },
+      ];
+      fixture.assets = [];
+      await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+      const output = await transpile(dir, { flow: true });
+      const html = await readFile(output.htmlPath, "utf8");
+      expect(html).toMatch(/id="menu-panel"[^>]*>[\s\S]*点我[\s\S]*<\/div>/);
+
+      const context = await browser.newContext({ offline: true });
+      const page = await context.newPage();
+      const { pathToFileURL } = await import("node:url");
+      await page.goto(pathToFileURL(output.htmlPath).href);
+      const panel = page.locator("#menu-panel");
+      const link = page.getByText("点我", { exact: true });
+      const trigger = page.locator("#menu-btn");
+      expect(await link.isVisible()).toBe(false);
+      await trigger.click();
+      expect(await panel.isVisible()).toBe(true);
+      expect(await link.isVisible()).toBe(true);
+      expect(await page.evaluate(() => !!document.querySelector("#menu-panel a"))).toBe(true);
+      await trigger.click();
+      expect(await link.isVisible()).toBe(false);
+    } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
+  });
 });
 
 describe("transpile", () => {

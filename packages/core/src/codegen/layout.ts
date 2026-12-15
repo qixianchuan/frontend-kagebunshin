@@ -343,6 +343,9 @@ export function planLayout(
     if (!kept.has(parentIdx)) continue;
 
     const p = nodes[parentIdx] as KageNode;
+    // 折叠面板初始隐藏，临时展开只为补采内容；不参与 flex 收拢，
+    // 避免面板内的子项被重排（其位置由相对面板的绝对定位保持）。
+    if (p.toggleHidden) continue;
     // R12：只看会被渲染的直子项 —— 留一个不渲染的子项会在流里留空洞
     const children = (kids[parentIdx] as number[]).filter((i) => kept.has(i));
 

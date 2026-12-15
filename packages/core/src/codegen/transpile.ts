@@ -835,13 +835,16 @@ export async function transpile(
       // 详见 codegen/clip-nesting.ts 的推导与边界。
       const self = mockNode[i];
       const par = mockNode[p];
+      // 受控隐藏面板的后代必须嵌套在面板内：面板初始 display:none，
+      // 平铺到 root 的兄弟不会随面板显隐（会在面板收起时仍然露出）。
+      const inTogglePanel = self?.toggleHidden === true && par?.toggleHidden === true;
       const clippedByParent = self && par ? mustNestForClip(self, par) : false;
       // ⛔ R81：父节点 z-index 为正数且与子节点重叠 → 必须保持嵌套。
       // 拍平后两者成为同层兄弟，父的 z-index 会盖住子节点。
       // 实测 people 跑马灯：父 .news-container{z-index:9} 与子 .news-wrapper 矩形完全重合，
       // 拍平后整条跑马灯文字墨量 262,584 → 0。
       const stackedByParent = self && par ? mustNestForStacking(self, par) : false;
-      v = inFlow || clippedByParent || stackedByParent || isNested(p);
+      v = inFlow || inTogglePanel || clippedByParent || stackedByParent || isNested(p);
     }
     nestedMemo.set(i, v);
     return v;
