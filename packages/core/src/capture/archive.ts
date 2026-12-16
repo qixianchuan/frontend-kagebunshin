@@ -56,6 +56,12 @@ export interface ArchiveOptions {
   settleMs?: number;
   /** 资源下载上限（防大站把磁盘塞满） */
   assetLimit?: number;
+  /**
+   * 同域多页抓取上限（第 103 轮）。默认 1 = 只抓入口页（保持旧行为）；
+   * >1 时按页面里的同源 <a href> 做广度优先，最多抓 maxPages 个 HTML 页面，
+   * 并把指向已抓页面的链接改写成产物内相对路径。
+   */
+  maxPages?: number;
   onProgress?: (msg: string) => void;
 }
 
@@ -96,8 +102,10 @@ export interface ArchiveResult {
   };
   /** 站点根目录（产物里镜像原站结构的位置），kage serve 指向它 */
   siteDir: string;
-  /** HTML 在 siteDir 下的相对路径 */
+  /** HTML 在 siteDir 下的相对路径（入口页 = 第一页） */
   htmlRel: string;
+  /** 本次实际抓到的页面清单（至少 1 个；第 103 轮起可多页） */
+  pages: Array<{ url: string; finalUrl: string; htmlRel: string; title: string; httpStatus?: number }>;
   warnings: string[];
 }
 
@@ -326,6 +334,118 @@ export async function writeAssetSafely(
   }
 }
 
+/** 从页面 DOM 收集同源导航链接（第 103 轮多页抓取用）；自包含字符串，避免 tsx __name 问题 */
+const COLLECT_LINKS_SCRIPT = `(() => {
+  const out = [];
+  const seen = new Set();
+  for (const a of document.querySelectorAll("a[href]")) {
+    const raw = a.getAttribute("href") || "";
+    const t = raw.trim();
+    if (!t || t.startsWith("#") || /^(javascript|mailto|tel|data):/i.test(t)) continue;
+    let u;
+    try { u = new URL(t, document.baseURI); } catch (e) { continue; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+    u.hash = "";
+    if (u.href === location.href.split("#")[0]) continue;
+    if (seen.has(u.href)) continue;
+    seen.add(u.href);
+    out.push(u.href);
+  }
+  return out;
+})()`;
+
+async function collectSameOriginLinks(page: Page): Promise<string[]> {
+  try {
+    return (await page.evaluate(COLLECT_LINKS_SCRIPT)) as string[];
+  } catch {
+    return [];
+  }
+}
+
+/** 抓取阶段单页快照（资源尚未下载，稍后统一处理） */
+interface PageCapture {
+  /** 请求的 URL（入口页为 checkCaptureUrl 归一化后的 href） */
+  requestedUrl: string;
+  /** 导航结束后的最终 URL（可能重定向） */
+  finalUrl: string;
+  title: string;
+  httpStatus?: number;
+  outer: string;
+  /** 该页 HTML 里扫到的资源引用 */
+  tasks: Array<{ url: string; kind: string }>;
+  cssLinks: string[];
+  /** inline <style> 文本与其所在页面 URL（解析相对 url() 的 base） */
+  inlineStyles: Array<{ text: string; baseUrl: string }>;
+  /** 该页 DOM 里的同源链接（规范化去掉 hash） */
+  links: string[];
+}
+
+/** 页面 URL 在产物 site/ 下的 HTML 相对路径（保目录结构；无扩展名补 .html） */
+function htmlRelForUrl(absUrl: string, localRelFor: (u: string) => string): string {
+  const p = localRelFor(absUrl);
+  return p.endsWith(".html") || p.endsWith(".htm") ? p : p.replace(/\/$/, "") + ".html";
+}
+
+/** 页面 URL 归一化 key（去 hash；用于 BFS 去重与 pageMap 查找） */
+function pageKey(absUrl: string): string | null {
+  try {
+    const u = new URL(absUrl);
+    u.hash = "";
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 把页面 URL 的多个常见写法都登记到 pageMap（带/不带尾部斜杠、无 query 的路径），
+ * 这样页面里的 `/about`、`/about/`、`/about?x=1` 都能命中已归档的 `/about`。
+ */
+function registerPageAliases(map: Map<string, string>, absUrl: string, htmlRel: string): void {
+  const variants = new Set<string>();
+  const push = (u: URL): void => {
+    variants.add(u.href);
+  };
+  try {
+    const u = new URL(absUrl);
+    u.hash = "";
+    push(u);
+    const noSearch = new URL(u.href);
+    noSearch.search = "";
+    push(noSearch);
+    for (const base of [u, noSearch]) {
+      const p = base.pathname;
+      if (p.endsWith("/")) {
+        const withIndex = new URL(base.href);
+        withIndex.pathname = p + "index.html";
+        push(withIndex);
+        if (p !== "/") {
+          const noSlash = new URL(base.href);
+          noSlash.pathname = p.replace(/\/+$/, "");
+          push(noSlash);
+          const noSlashIndex = new URL(base.href);
+          noSlashIndex.pathname = p.replace(/\/+$/, "") + "/index.html";
+          push(noSlashIndex);
+        }
+      } else if (p.endsWith("/index.html")) {
+        const dir = new URL(base.href);
+        dir.pathname = p.replace(/index\.html$/, "");
+        push(dir);
+        const noSlash = new URL(base.href);
+        noSlash.pathname = p.replace(/\/index\.html$/, "") || "/";
+        push(noSlash);
+      } else {
+        const slash = new URL(base.href);
+        slash.pathname = p + "/";
+        push(slash);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  for (const v of variants) if (!map.has(v)) map.set(v, htmlRel);
+}
+
 export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const checked = checkCaptureUrl(options.url);
   if (!checked.ok) throw new Error(checked.reason ?? "URL 校验失败");
@@ -343,6 +463,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const viewport = options.viewport ?? { width: 1440, height: 900 };
   const settleMs = options.settleMs ?? 900;
   const assetLimit = options.assetLimit ?? 400;
+  const maxPages = Math.max(1, Math.min(50, Math.floor(options.maxPages ?? 1)));
 
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -377,72 +498,152 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
 
     const page = await context.newPage();
 
-    log(`打开 ${checked.href} …`);
-    const resp = await page.goto(checked.href, { waitUntil: "domcontentloaded", timeout: 45000 });
-    // 等待网络尽量空闲（SPA 资源），但设上限，不让慢站卡死
-    await page.waitForLoadState("networkidle", { timeout: 12000 }).catch(() => {
-      warnings.push("networkidle 等待超时（SPA 懒加载常见），按 domcontentloaded 继续");
-    });
-    await page.evaluate(() => document.fonts?.ready).catch(() => {});
-    const scrollRes = await autoScrollFully(page);
-    if (!scrollRes.scrollable) {
-      warnings.push("页面没有可滚动区域：若是单屏页属正常；若原站需滚动才出内容，归档可能只含首屏");
-    }
-    // ⛔ 状态化 settle（R73）：与 capture 同型判据，R72 只改了 capture，漏了这里。
-    // 「同一判断两处实现 → 只改一处」是本会话第 5 次踩到，这次一并收敛。
-    const settleRes = await waitForSettle(page, {
-      floorMs: settleMs,
-      capMs: Math.max(settleMs * 6, 15_000),
-    });
-    if (!settleRes.settled) {
-      warnings.push(`页面在超时内没有稳定下来：${settleRes.reason}`);
-    }
+    /** 抓当前页快照（DOM 已渲染），不碰网络资源下载与写盘 */
+    const capturePage = async (
+      targetUrl: string,
+      isEntry: boolean,
+    ): Promise<PageCapture | null> => {
+      log(isEntry ? `打开 ${targetUrl} …` : `抓取站内页面 ${targetUrl} …`);
+      const resp = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
+      // 等待网络尽量空闲（SPA 资源），但设上限，不让慢站卡死
+      await page.waitForLoadState("networkidle", { timeout: isEntry ? 12000 : 6000 }).catch(() => {
+        if (isEntry) warnings.push("networkidle 等待超时（SPA 懒加载常见），按 domcontentloaded 继续");
+      });
+      await page.evaluate(() => document.fonts?.ready).catch(() => {});
+      const scrollRes = await autoScrollFully(page);
+      if (isEntry && !scrollRes.scrollable) {
+        warnings.push("页面没有可滚动区域：若是单屏页属正常；若原站需滚动才出内容，归档可能只含首屏");
+      }
+      // ⛔ 状态化 settle（R73）：与 capture 同型判据，R72 只改了 capture，漏了这里。
+      const settleRes = await waitForSettle(page, {
+        floorMs: isEntry ? settleMs : Math.min(settleMs, 500),
+        capMs: isEntry ? Math.max(settleMs * 6, 15_000) : 10_000,
+      });
+      if (!settleRes.settled) {
+        warnings.push(`页面在超时内没有稳定下来：${settleRes.reason}`);
+      }
+      if (resp && resp.status() >= 400) {
+        // 子页面错误页不进产物（入口页仍由既有逻辑处理并告警）
+        if (!isEntry) {
+          warnings.push(`站内页面 HTTP ${resp.status()}，已跳过：${targetUrl}`);
+          return null;
+        }
+      }
+      const finalUrl = page.url();
+      const title = await page.title().catch(() => "");
+      const httpStatus = resp?.status();
+      if (isEntry) {
+        // 错误页必须当场告警（与 capture 对齐，R58）
+        const statusWarn = errorStatusWarning(httpStatus, { tool: "archive", finalUrl });
+        if (statusWarn) warnings.push(statusWarn);
+      }
+      // 关键：outerHTML（含 doctype 单补齐）就是「浏览器看到的源码」
+      const OUTER_SCRIPT = `(() => {
+        const dt = document.doctype;
+        let dtStr = "<!DOCTYPE html>\\n";
+        if (dt) dtStr = "<!DOCTYPE " + dt.name + (dt.publicId ? ' PUBLIC "' + dt.publicId + '"' : "") + (dt.systemId ? ' "' + dt.systemId + '"' : "") + ">\\n";
+        return dtStr + document.documentElement.outerHTML;
+      })()`;
+      const outer = (await page.evaluate(OUTER_SCRIPT)) as string;
+      // 收集 HTML 引用必须在「预热前」—— 预热会导航到别的页（实测：预热后再扫，引用全来自错误页）。
+      log(isEntry ? "收集资源引用…" : `  收集 ${targetUrl} 的资源引用…`);
+      const res0 = await collectResources(page);
+      const links = await collectSameOriginLinks(page);
+      return {
+        requestedUrl: targetUrl,
+        finalUrl,
+        title,
+        httpStatus,
+        outer,
+        tasks: res0.tasks,
+        cssLinks: res0.cssLinks,
+        inlineStyles: res0.inlineStyles.map((text) => ({ text, baseUrl: finalUrl })),
+        links,
+      };
+    };
 
-    const finalUrl = page.url(); // 稍后预热会改 URL，故先用变量固定（见下）
-    const title = await page.title().catch(() => "");
-    const httpStatus = resp?.status();
-    // 错误页必须当场告警（与 capture 对齐，R58）。
-    // 实测：抓一个 404 地址会「成功」归档 71KB 的 404 页，而 warning 里一个字不提，
-    // 用户以为任务成功了。这个判据在 util/page-status.ts，两条路线共用。
-    {
-      const statusWarn = errorStatusWarning(httpStatus, { tool: "archive", finalUrl });
-      if (statusWarn) warnings.push(statusWarn);
-    }
+    const firstPage = await capturePage(checked.href, true);
+    if (!firstPage) throw new Error("入口页抓取失败");
+    const pages: PageCapture[] = [firstPage];
+    const finalUrl = firstPage.finalUrl;
+    const title = firstPage.title;
+    const httpStatus = firstPage.httpStatus;
+    const outer = firstPage.outer;
 
     // 资源在产物里的落盘相对路径：同源按 URL 路径镜像，跨域放 _ext/<host>/ 下防同名冲突
     const siteOrigin = (() => { try { return new URL(finalUrl).origin; } catch { return ""; } })();
-    // 已占用的落盘路径：清洗后不同 URL 可能撞名（如 `/a/b?c.png` 与 `/a/b*c.png` 都变 `a/b_c.png`），
-    // 必须去重，否则后者静默覆盖前者（产物里两张图变一张，无任何报错）
+    // 已占用的落盘路径：清洗后不同 URL 可能撞名，必须去重，否则后者静默覆盖前者
     const takenPaths = new Set<string>();
     const localRelFor = (absUrl: string): string => dedupeRelPath(assetRelPath(absUrl, siteOrigin), absUrl, takenPaths);
 
-    log("扒取渲染后 DOM…");
-    // 关键：outerHTML（含 doctype 单补齐）就是「浏览器看到的源码」
-    const OUTER_SCRIPT = `(() => {
-      const dt = document.doctype;
-      let dtStr = "<!DOCTYPE html>\\n";
-      if (dt) dtStr = "<!DOCTYPE " + dt.name + (dt.publicId ? ' PUBLIC "' + dt.publicId + '"' : "") + (dt.systemId ? ' "' + dt.systemId + '"' : "") + ">\\n";
-      return dtStr + document.documentElement.outerHTML;
-    })()`;
-    const outer = (await page.evaluate(OUTER_SCRIPT)) as string;
-
-    // 收集 HTML 引用必须在「预热前」—— 要在目标页的 DOM 上扫，
-    // 预热会导航到别的页（实测：预热后再扫，引用全来自错误页）。
-    log("收集资源引用…");
-    const { tasks, cssLinks, inlineStyles } = await collectResources(page);
-
     log("预热路由 chunk（收集懒加载资源）…");
     // 预热放在取 outer + 收集 HTML 引用**之后**，只为让浏览器把懒加载 chunk 请求出来，
-    // 由网络监听 netSeen 捕获。它不能影响已抓到的 DOM 与 HTML 引用（那才是产物本体）。
+    // 由网络监听 netSeen 捕获。单页模式与多页模式都在入口页做一次。
     await warmRouteChunks(page).catch(() => {
       warnings.push("预热路由 chunk 时部分点击失败（不影响静态内容）");
     });
 
+    // ---- 第 103 轮：同域多页 BFS（maxPages>1 时）----
+    if (maxPages > 1) {
+      const seenKeys = new Set<string>();
+      const addKey = (u: string): void => {
+        const k = pageKey(u);
+        if (!k) return;
+        try {
+          const url = new URL(k);
+          seenKeys.add(`${url.origin}${url.pathname}`); // 按 origin+pathname 去重（忽略 query/hash，防参数变体爆炸）
+        } catch {
+          /* ignore */
+        }
+      };
+      addKey(firstPage.requestedUrl);
+      addKey(firstPage.finalUrl);
+      const queue: string[] = [];
+      const enqueueLinks = (links: readonly string[]): void => {
+        for (const l of links) {
+          let u: URL;
+          try { u = new URL(l); } catch { continue; }
+          if (u.origin !== siteOrigin) continue;
+          u.hash = "";
+          const key = `${u.origin}${u.pathname}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          queue.push(u.href);
+        }
+      };
+      enqueueLinks(firstPage.links);
+      let failures = 0;
+      while (pages.length < maxPages && queue.length > 0) {
+        const next = queue.shift()!;
+        try {
+          const snap = await capturePage(next, false);
+          if (snap) {
+            pages.push(snap);
+            enqueueLinks(snap.links);
+          } else failures++;
+        } catch (e) {
+          failures++;
+          warnings.push(`站内页面抓取失败（${next}）：${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 80) : "未知错误"}`);
+        }
+      }
+      if (queue.length > 0) {
+        warnings.push(`达到页数上限 ${maxPages}，还有 ${queue.length} 个站内链接未抓取（指向它们的链接会保留原站 URL）`);
+      }
+      log(`  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${queue.length}`);
+    }
+
+    // 多页的资源引用并集（任务、CSS、内联样式）
+    const tasks = pages.flatMap((p) => p.tasks);
+    const cssLinks = [...new Set(pages.flatMap((p) => p.cssLinks))];
+    const inlineStyles = pages.flatMap((p) => p.inlineStyles);
+
     // 并入网络监听到的资源（这是 .lean.js / 懒加载 chunk 的唯一来源）
+    const htmlRefCount = tasks.length;
     for (const [u, kind] of netSeen) tasks.push({ url: u, kind });
-    log(`  HTML 引用 ${tasks.length - netSeen.size} + 网络捕获 ${netSeen.size}`);
+    log(`  HTML 引用 ${htmlRefCount} + 网络捕获 ${netSeen.size}`);
 
     // ---- external CSS 原文 + 其内部资源引用 ----
+    const assets: ArchiveResult["assets"] = [];
     const cssRewriteList: string[] = []; // 只记日志用
     const cssExtraRefs: string[] = [];
     const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
@@ -450,6 +651,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const guard = checkAssetUrl(href, { allowLoopback });
       if (!guard.ok) {
         warnings.push(`CSS 跳过（${href}）：${guard.reason ?? "被拒"}`);
+        assets.push({ url: href, kind: "style", status: "fail", error: guard.reason ?? "被拒" });
         continue;
       }
       const ctrl = new AbortController();
@@ -459,12 +661,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         clearTimeout(timer);
         if (!res.ok) {
           warnings.push(`CSS 抓取失败 HTTP ${res.status}：${href}`);
+          assets.push({ url: href, kind: "style", status: "fail", error: `HTTP ${res.status}` });
           continue;
         }
         const text = await res.text();
         if (!text) {
           // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
           warnings.push(`CSS 空响应，跳过：${href}`);
+          assets.push({ url: href, kind: "style", status: "fail", error: "空响应" });
           continue;
         }
         cssRewriteList.push(href);
@@ -473,15 +677,17 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         cssLocalMap[href] = rel;
         await mkdir(path.dirname(path.join(siteDir, rel)), { recursive: true });
         await writeFile(path.join(siteDir, rel), text, "utf8");
+        assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: Buffer.byteLength(text, "utf8") });
       } catch (e) {
         clearTimeout(timer);
         warnings.push(`CSS 抓取异常（${href}）：${e instanceof Error ? e.message.slice(0, 80) : ""}`);
+        assets.push({ url: href, kind: "style", status: "fail", error: e instanceof Error ? e.message.slice(0, 80) : "异常" });
       }
     }
 
-    // inline <style> 里的 url() 也要下
-    for (const styleText of inlineStyles) {
-      cssExtraRefs.push(...cssResourceRefs(styleText, finalUrl));
+    // inline <style> 里的 url() 也要下（每段用所在页面 URL 作 base）
+    for (const st of inlineStyles) {
+      cssExtraRefs.push(...cssResourceRefs(st.text, st.baseUrl));
     }
 
     // ---- 资源下载：按 import 依赖递归扩展的工作队列 ----
@@ -497,11 +703,16 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       seen.add(url);
       queue.push({ url, kind });
     };
-    for (const t of tasks) enqueue(t.url, t.kind);
+    // CSS 文件在上面已经单独抓取并写盘；任务队列里从 <link rel=stylesheet> 扫到的同 URL
+    // 不能再下一次，否则 localRelFor 会把它去重成 `style~hash.css`，assetMap 被覆盖成重复文件。
+    const cssLinkSet = new Set(cssLinks);
+    for (const t of tasks) {
+      if (cssLinkSet.has(t.url)) continue;
+      enqueue(t.url, t.kind);
+    }
     for (const u of cssExtraRefs) enqueue(u, "css-ref");
 
     log("下载资源（含 JS 依赖递归）…");
-    const assets: ArchiveResult["assets"] = [];
     let processed = 0;
     let qi = 0;
     const concurrency = 5;
@@ -570,17 +781,36 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     );
     let totalRefs = 0;
     let failedDownload = 0;
-    // HTML 的落盘位置 = 原站路径（同源镜像），如 /guide/quick-start → site/guide/quick-start.html
-    const htmlRel = (() => {
-      const p = localRelFor(finalUrl);
-      return p.endsWith(".html") || p.endsWith(".htm") ? p : p.replace(/\/$/, "") + ".html";
-    })();
-    const rw = rewriteHtmlRefs(outer, finalUrl, htmlRel, assetMap, failedUrlSet);
-    totalRefs += rw.totalRefs;
-    failedDownload += rw.failedDownload;
-    // 导航链接单独一遍（它走「指回原站」而非「下载」，与资源引用是两套逻辑）
-    const anchorRw = rewriteAnchorHrefs(rw.text, finalUrl, htmlRel, assetMap);
-    rw.text = anchorRw.text;
+    // 每页的落盘位置 = 原站路径镜像（第一页=入口）；重名路径由 localRelFor 去重
+    const pageRelMap = new Map<PageCapture, string>();
+    for (const p of pages) pageRelMap.set(p, htmlRelForUrl(p.finalUrl, localRelFor));
+    const htmlRel = pageRelMap.get(firstPage)!;
+
+    // 页面 URL → 本地 HTML 路径表（多页模式下把站内导航链接本地化）
+    const pageMap = new Map<string, string>();
+    for (const p of pages) {
+      const rel = pageRelMap.get(p)!;
+      for (const u of [p.requestedUrl, p.finalUrl]) registerPageAliases(pageMap, u, rel);
+    }
+
+    const agg = { rewritten: 0, keptRemote: 0, unresolved: new Set<string>() };
+    const anchors = { total: 0, localized: 0, toOrigin: 0 };
+    const renderedHtml = new Map<PageCapture, string>();
+    for (const p of pages) {
+      const rel = pageRelMap.get(p)!;
+      const rw = rewriteHtmlRefs(p.outer, p.finalUrl, rel, assetMap, failedUrlSet);
+      totalRefs += rw.totalRefs;
+      failedDownload += rw.failedDownload;
+      agg.rewritten += rw.rewritten;
+      agg.keptRemote += rw.keptRemote;
+      for (const u of rw.unresolved) agg.unresolved.add(u);
+      // 导航链接单独一遍（走「指向已归档页面 → 本地相对路径 / 同源未归档 → 指回原站」）
+      const anchorRw = rewriteAnchorHrefs(rw.text, p.finalUrl, rel, assetMap, pageMap);
+      anchors.total += anchorRw.total;
+      anchors.localized += anchorRw.localized;
+      anchors.toOrigin += anchorRw.toOrigin;
+      renderedHtml.set(p, anchorRw.text);
+    }
 
     // 逐个重写 external CSS 里的 url()（base = 该 CSS 原站 URL，相对化基准 = 它的本地路径）
     let cssFilesRewritten = 0;
@@ -589,25 +819,46 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const text = await readFile(full, "utf8").catch(() => "");
       if (!text) continue;
       const cr = rewriteCssText(text, cssUrl, cssRel, assetMap, failedUrlSet);
-      // ⚠ 必须把 CSS 的 rewritten/keptRemote 也累加进 rw —— 否则 totalRefs 含 CSS 的引用，
-      // 而 rw.rewritten 只有 HTML 的，报告会出现「共扫 147 → 本地化 115 / 远程 1」这种
-      // 差了 30 的口径漏洞（本轮实跑 vuejs 时正好被「共扫」这个新指标抓出来）。
+      // ⚠ 必须把 CSS 的 rewritten/keptRemote 也累加进去 —— 否则 totalRefs 含 CSS 的引用，
+      // 而报告的 htmlRewritten 只有 HTML 的，会出现口径漏洞。
       totalRefs += cr.totalRefs;
       failedDownload += cr.failedDownload;
-      rw.rewritten += cr.rewritten;
-      rw.keptRemote += cr.keptRemote;
-      for (const u of cr.unresolved) rw.unresolved.add(u);
+      agg.rewritten += cr.rewritten;
+      agg.keptRemote += cr.keptRemote;
+      for (const u of cr.unresolved) agg.unresolved.add(u);
       await writeFile(full, cr.text, "utf8");
       cssFilesRewritten++;
     }
-    if (rw.unresolved.size > 0) {
-      warnings.push(`${rw.unresolved.size} 个资源未本地化（保留远程 URL，联网时可加载）`);
+    if (agg.unresolved.size > 0) {
+      warnings.push(`${agg.unresolved.size} 个资源未本地化（保留远程 URL，联网时可加载）`);
     }
 
     log("写出产物…");
+    for (const p of pages) {
+      const rel = pageRelMap.get(p)!;
+      const file = path.join(siteDir, rel);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, renderedHtml.get(p)!, "utf8");
+    }
     const htmlPath = path.join(siteDir, htmlRel);
-    await mkdir(path.dirname(htmlPath), { recursive: true });
-    await writeFile(htmlPath, rw.text, "utf8");
+    const pagesMeta = pages.map((p) => ({
+      url: p.requestedUrl,
+      finalUrl: p.finalUrl,
+      htmlRel: pageRelMap.get(p)!,
+      title: p.title,
+      httpStatus: p.httpStatus,
+    }));
+    const rewriteSummary = {
+      htmlRewritten: agg.rewritten,
+      htmlKeptRemote: agg.keptRemote,
+      cssFilesRewritten,
+      totalRefs,
+      failedDownload,
+      anchors: anchors.total,
+      anchorsLocalized: anchors.localized,
+      anchorsToOrigin: anchors.toOrigin,
+    };
+
     // 附加信息（下一步做路径重写时要用）
     await writeFile(
       path.join(dir, "archive.meta.json"),
@@ -619,14 +870,16 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           httpStatus,
           capturedAt: new Date().toISOString(),
           htmlBytes: Buffer.byteLength(outer, "utf8"),
+          pageCount: pages.length,
+          pages: pagesMeta,
           cssLinks,
           inlineStyleCount: inlineStyles.length,
           htmlRel,
           siteRoot: "site",
           assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
           warnings,
-          rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload, anchors: anchorRw.total, anchorsLocalized: anchorRw.localized, anchorsToOrigin: anchorRw.toOrigin },
-          note: "outerHTML（渲染后）+ 资源按原站目录结构镜像到 site/ + 引用相对化",
+          rewrite: rewriteSummary,
+          note: "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 资源按原站目录结构镜像到 site/ + 引用相对化",
         },
         null,
         2,
@@ -634,7 +887,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       "utf8",
     );
 
-    log(`完成：${path.basename(htmlPath)}（${(Buffer.byteLength(outer) / 1024).toFixed(0)}KB）`);
+    log(`完成：${path.basename(htmlPath)}（${(Buffer.byteLength(outer) / 1024).toFixed(0)}KB）${pages.length > 1 ? `，共 ${pages.length} 页` : ""}`);
 
     return {
       jobId,
@@ -644,9 +897,10 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       inlineStyleCount: inlineStyles.length,
       assets,
       meta: { url: checked.href, finalUrl, title, httpStatus, htmlBytes: Buffer.byteLength(outer, "utf8") },
-      rewrite: { htmlRewritten: rw.rewritten, htmlKeptRemote: rw.keptRemote, cssFilesRewritten, totalRefs, failedDownload, anchors: anchorRw.total, anchorsLocalized: anchorRw.localized, anchorsToOrigin: anchorRw.toOrigin },
+      rewrite: rewriteSummary,
       siteDir,
       htmlRel,
+      pages: pagesMeta,
       warnings,
     };
   } finally {

@@ -32,6 +32,8 @@ export interface IntegrityGate {
 /** 镜像模式的归档统计（给界面展示用） */
 export interface ArchiveSummary {
   htmlRel: string;
+  /** 本次抓到的页面数（第 103 轮：同域多页） */
+  pages: number;
   assetsOk: number;
   assetsFail: number;
   assetsSkipped: number;

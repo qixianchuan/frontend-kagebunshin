@@ -344,11 +344,27 @@ export function rewriteAnchorHrefs(
   docUrl: string,
   docLocalRel: string,
   map: Map<string, string>,
+  pageMap?: ReadonlyMap<string, string>,
 ): AnchorRewrite {
   let localized = 0;
   let toOrigin = 0;
   let kept = 0;
   let total = 0;
+
+  // 第 103 轮：多页归档时，指向**已归档页面**的链接也要本地化（按页面 URL 表查，而非资源表）。
+  const lookupPage = (abs: string): string | undefined => {
+    if (!pageMap || pageMap.size === 0) return undefined;
+    const direct = pageMap.get(normalizeHref(abs));
+    if (direct) return direct;
+    try {
+      const u = new URL(abs);
+      u.hash = "";
+      u.search = "";
+      return pageMap.get(u.href);
+    } catch {
+      return undefined;
+    }
+  };
 
   // total 的定义：**所有** <a href>（含锚点/伪协议），保证「分项之和 == total」
   const out = html.replace(/(<a\b[^>]*?)(\s)(href)="([^"]*)"/gi, (full, pre: string, sp: string, attr: string, val: string) => {
@@ -358,7 +374,7 @@ export function rewriteAnchorHrefs(
       kept++; // 锚点 / data: / javascript: 等，本就不该动
       return full;
     }
-    const target = lookup(abs, map);
+    const target = lookup(abs, map) ?? lookupPage(abs);
     if (target) {
       localized++;
       return `${pre}${sp}${attr}="${relFrom(docLocalRel, target)}"`;

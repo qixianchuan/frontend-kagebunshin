@@ -23,7 +23,7 @@ const BOOLEAN_FLAGS = new Set(["no-verify", "help", "tokens", "flow"]);
 const VALUE_FLAGS = new Set([
   "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
   "name", "css-dir", "layout", "entry", "port", "rebuilt-entry", "base-html",
-  "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow",
+  "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow", "pages",
 ]);
 
 /**
@@ -45,7 +45,7 @@ export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
   "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
   "name", "css", "css-dir", "layout", "entry", "port",
   "rebuilt-entry", "rebuilt-sub", "base-html", "space",
-  "threshold", "grid", "rules", "snapshot", "sites", "url", "job",
+  "threshold", "grid", "rules", "snapshot", "sites", "url", "job", "pages",
 ]);
 
 /**

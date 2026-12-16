@@ -131,6 +131,8 @@ export interface ArchiveRequest {
   viewport?: { width: number; height: number };
   settleMs?: number;
   assetLimit?: number;
+  /** 同域多页抓取上限（默认 1 = 只抓入口页；第 103 轮） */
+  maxPages?: number;
   /** 仅授权本地试用允许环回入口与素材 */
   allowLoopback?: boolean;
   onProgress?: (msg: string) => void;
@@ -152,6 +154,7 @@ export async function runArchive(req: ArchiveRequest): Promise<ArchiveResult> {
     ...(req.viewport === undefined ? {} : { viewport: req.viewport }),
     ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
     ...(req.assetLimit === undefined ? {} : { assetLimit: req.assetLimit }),
+    ...(req.maxPages === undefined ? {} : { maxPages: req.maxPages }),
     ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
     ...(req.onProgress === undefined ? {} : { onProgress: req.onProgress }),
   });

@@ -52,6 +52,15 @@ function parseMs(value: string | undefined, fallback: number, name: string): num
   return n;
 }
 
+/** `kage archive --pages N`：同域多页抓取上限（1~50 的整数；默认 1 = 只抓入口页） */
+function parsePages(value: string | undefined): number {
+  if (value === undefined) return 1;
+  if (!/^\d+$/.test(value)) throw new Error(`--pages 需要 1~50 的整数，收到：${value}`);
+  const n = Number(value);
+  if (n < 1 || n > 50) throw new Error(`--pages 需要 1~50 的整数，收到：${value}`);
+  return n;
+}
+
 /**
  * `--tokens` 是布尔开关：出现即开启，也可显式 `--tokens false` 关闭。
  * 默认关闭——令牌替换会改变产物文本，若默认开，所有既有 A/B 对照与
@@ -246,6 +255,7 @@ kage — 前端影分身之术 CLI
   --viewport <WxH>   首屏视口（默认 1440x900）
   --mobile <WxH>     移动端视口（默认 375x812）
   --settle <ms>      稳定等待（默认 700）
+  --pages <n>        archive 同域多页抓取上限（1~50 的整数，默认 1 = 只抓入口页）
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
   --css-dir <name>   CSS 目录名（默认 css）
   --name <file>      输出文件名，如 aboutus.html（默认按路由：/ → index.html，/about → about.html）
@@ -374,6 +384,7 @@ async function main(): Promise<void> {
       ...(flags.out === undefined ? {} : { outRoot: flags.out }),
       ...(flags.channel === undefined ? {} : { channel: flags.channel }),
       ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
+      maxPages: parsePages(flags.pages),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     // 错误页要在标题行就点破，而不是埋在 warning 列表里（R58）。
@@ -381,7 +392,9 @@ async function main(): Promise<void> {
     const isErr = isErrorStatus(out.meta.httpStatus);
     console.log(`\n${isErr ? "⚠" : "✔"} 源稿归档 → ${out.htmlPath}${isErr ? "   ← 注意：这是错误页" : ""}`);
     const errSuffix = isErr ? `  ${errorStatusLabel(out.meta.httpStatus)}` : "";
-    console.log(`  标题 ${out.meta.title}   HTTP ${out.meta.httpStatus ?? "-"}${errSuffix}   HTML ${(out.meta.htmlBytes / 1024).toFixed(0)}KB`);
+    console.log(`  标题 ${out.meta.title}   HTTP ${out.meta.httpStatus ?? "-"}${errSuffix}   HTML ${(out.meta.htmlBytes / 1024).toFixed(0)}KB   页面 ${out.pages.length}`);
+    const extraPages = out.pages.slice(1, 6).map((p) => p.htmlRel).join("、");
+    if (extraPages) console.log(`  同域页面 ${extraPages}${out.pages.length > 6 ? " …" : ""}`);
     const okA = out.assets.filter((a) => a.status === "ok").length;
     const failA = out.assets.filter((a) => a.status === "fail").length;
     console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);

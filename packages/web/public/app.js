@@ -258,6 +258,7 @@
     var cards = document.createElement("div");
     cards.className = "cards";
     [
+      ["页面数", a.pages == null ? 1 : a.pages],
       ["资源成功", a.assetsOk],
       ["资源失败", a.assetsFail],
       ["超过上限跳过", a.assetsSkipped],

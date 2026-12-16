@@ -46,6 +46,14 @@ const OUT_DIR_NAME = "out";
 /** 显式试用模式只放行环回地址；默认路径继续执行完整 SSRF 拦截 */
 const ALLOW_LOOPBACK = process.env.KAGE_TRIAL_ALLOW_LOOPBACK === "1";
 
+/** 第 103 轮：Web 镜像模式默认最多抓 6 个同域页面、最多 800 个资源（可用环境变量覆盖，1~50 / 1~5000） */
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+const ARCHIVE_MAX_PAGES = envInt("KAGE_ARCHIVE_MAX_PAGES", 6, 1, 50);
+const ARCHIVE_ASSET_LIMIT = envInt("KAGE_ARCHIVE_ASSET_LIMIT", 800, 1, 5000);
+
 // ---------------- 内存任务表 ----------------
 
 interface Job extends JobState {
@@ -98,7 +106,7 @@ const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
  * - 超过 assetLimit 被跳过的资源 → 未通过（副本不完整，必须如实说）
  */
 export function summarizeArchive(
-  res: Pick<ArchiveResult, "htmlRel" | "assets" | "rewrite" | "warnings">,
+  res: Pick<ArchiveResult, "htmlRel" | "assets" | "rewrite" | "warnings"> & { pages?: readonly unknown[]; pageCount?: number },
 ): { gate: { pass: boolean; failures: string[] }; archive: ArchiveSummary } {
   const assetsOk = res.assets.filter((a) => a.status === "ok").length;
   const assetsFail = res.assets.filter((a) => a.status === "fail").length;
@@ -112,6 +120,7 @@ export function summarizeArchive(
     gate: { pass: failures.length === 0, failures },
     archive: {
       htmlRel: res.htmlRel,
+      pages: res.pageCount ?? (Array.isArray(res.pages) && res.pages.length > 0 ? res.pages.length : 1),
       assetsOk,
       assetsFail,
       assetsSkipped,
@@ -133,6 +142,8 @@ async function restoreArchiveJob(root: string, id: string, jobDir: string): Prom
       sourceUrl?: unknown;
       capturedAt?: unknown;
       htmlRel?: unknown;
+      pageCount?: unknown;
+      pages?: unknown;
       assets?: Array<{ status?: unknown }>;
       rewrite?: Record<string, unknown>;
       warnings?: unknown;
@@ -153,6 +164,7 @@ async function restoreArchiveJob(root: string, id: string, jobDir: string): Prom
     const warnings = Array.isArray(meta.warnings) ? meta.warnings.filter((w): w is string => typeof w === "string") : [];
     const summary = summarizeArchive({
       htmlRel,
+      pageCount: num(meta.pageCount) || (Array.isArray(meta.pages) ? meta.pages.length : 1),
       assets: assets as ArchiveResult["assets"],
       rewrite: {
         htmlRewritten: 0,
@@ -456,7 +468,7 @@ async function runPipeline(job: Job): Promise<void> {
       throw new Error(`${pre.reason}。${pre.advice}`);
     }
 
-    // ---- 第 102 轮：镜像影分身主路线（archive）----
+    // ---- 第 102 轮：镜像影分身主路线（archive）；第 103 轮起默认抓同域多页 ----
     // 原样存档原站渲染后的 DOM + CSS/JS/资源，不重建、不蒸馏；适合「一个 URL 拿下来就能用」。
     if (archiveMode) {
       let lastProgress = "";
@@ -466,6 +478,8 @@ async function runPipeline(job: Job): Promise<void> {
         jobId: job.id,
         channel: process.env.KAGE_CHANNEL || "chrome",
         allowLoopback: ALLOW_LOOPBACK,
+        maxPages: ARCHIVE_MAX_PAGES,
+        assetLimit: ARCHIVE_ASSET_LIMIT,
         onProgress: (msg) => {
           const clean = msg.replace(/\s+/g, " ").trim().slice(0, 120);
           if (clean && clean !== lastProgress) {
@@ -477,7 +491,7 @@ async function runPipeline(job: Job): Promise<void> {
       job.jobDir = arc.dir;
       const summary = summarizeArchive(arc);
       stepEnd(true, `${summary.archive.assetsOk} 个资源`);
-      push("S2", { message: `镜像抓取完成：${summary.archive.assetsOk} 个资源，${summary.archive.totalRefs} 处引用`, singlePage: true });
+      push("S2", { message: `镜像抓取完成：${summary.archive.pages} 页、${summary.archive.assetsOk} 个资源、${summary.archive.totalRefs} 处引用`, singlePage: true });
       await new Promise((r) => setTimeout(r, 50));
 
       push("S3", { message: "正在校验资源完整性…" });

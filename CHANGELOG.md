@@ -5,6 +5,16 @@
 
 ---
 
+## 第 103 轮：同域多页镜像抓取
+
+- 背景：第 102 轮把 archive 提为 Web 默认主路线后仍只抓入口页（站内链接指回原站），资源上限 400；用户「继续推进吧」。
+- `archive()` 新增 `maxPages`（1~50，默认 1 保持 CLI 旧行为）：抽出 `capturePage()`（每页 goto→networkidle→字体→滚动→settle→outerHTML→资源引用→同源链接），入口页保留 `warmRouteChunks`，后续页按同源 `<a href>` 做 BFS；按 `origin+pathname` 去重（忽略 query/hash），子页面 4xx/异常跳过并记 warning，达到上限写 warning 报剩余未抓链接数。
+- 多页链接本地化：`registerPageAliases()` 登记精确 URL / 去 query / 补去尾斜杠 / `/ ↔ /index.html` 等别名；`rewriteAnchorHrefs()` 加可选 `pageMap`，已抓页面互链改相对路径，未抓同源页面仍指回原站并计入 `anchorsToOrigin`。
+- 多页资源并集处理；inline `<style>` 用所在页面 URL 作 base；修复测试暴露的两个旧问题：① `<link rel=stylesheet>` URL 同时进 CSS 单独抓取与资源队列，重复下载被去重成 `style~hash.css` 覆盖 assetMap —— 资源队列跳过 CSS 链接 URL；② CSS 抓取成功未记入 assets 导致 assetMap 查不到样式 URL —— CSS 成功/失败都记入 assets。
+- 元数据与返回值：`archive.meta.json` 与 `ArchiveResult` 新增 `pages[]` / `pageCount`；入口 `htmlRel` 仍为第一页。
+- CLI/Web：`kage archive --pages N`（`util/args.ts` 认领 pages 旗标；非法值报错）；Web 镜像默认 `KAGE_ARCHIVE_MAX_PAGES=6`、`KAGE_ARCHIVE_ASSET_LIMIT=800`（可环境变量覆盖），进度/摘要/结果页新增「页面数」，重启恢复读 `pageCount`。
+- 验证：新增 `archive-multipage.test.ts` 2 条（本地临时多页站：`maxPages=3` 顺序 index→a→b、c 超限指回原站、`anchorsLocalized=4/anchorsToOrigin=1`、资源 ok、meta pageCount=3；默认 1 页保持旧行为）；CLI `archive example.com --pages 2` 输出「页面 1」；Web e2e archive 7.2s / rebuild 15.9s、UI 18 条通过；全量 **1016 条 / 82 文件**；core+web typecheck 绿；`check-docs` 15/15；新增 `docs/101-第103轮同域多页镜像抓取.md`。
+
 ## 第 102 轮：镜像影分身主路线与内容完整性门禁
 
 - 背景实测（现场跑 runoob.com 并回看归档任务）：`runoob` 像素 99 / 综合 96.7 但 logo 糊、搜索框占位与 35 个图标字体丢失；apple 99.3 却缺整块页脚链接与多段说明文字；element-plus 98.2 却首屏整幅主插画空白。根因：像素分按面积算差异、Web 只走无 JS 的反推重建、`kage archive` 只在 CLI。
@@ -343,6 +353,7 @@
 | 101 | `feat(第100轮): 折叠面板内混排文字恢复` | 功能 | — | 允许 toggleHidden 面板走 flow（去掉排除），renderFlowNode 补 display:none；混排直接文字不再丢失；新增 1 条端到端测试 |
 | 102 | `docs(第101轮): 文档与实况对齐` | 文档 | `99` | 折叠面板能力回写当前口径；修失效行号锚点与三处旧页脚；`check-docs` 第 15 项（轮次逐轮对应）与序号连续性 |
 | 103 | `feat(第102轮): 镜像影分身主路线与内容完整性门禁` | 功能 | `100` | Web 默认 archive（mode 可选 rebuild）；contentGate 五项硬门写进 report/CLI/UI；镜像任务下载/恢复；1014 单测 |
+| 104 | `feat(第103轮): 同域多页镜像抓取` | 功能 | `101` | archive maxPages BFS + 页面互链本地化 + pages 元数据；CLI --pages；Web 默认 6 页/800 资源；修复 CSS 重复下载/未入 assetMap；1016 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -354,6 +365,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-16 · 第 103 轮（同域多页镜像抓取）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 镜像抓取页数 | 只抓入口页 + 预热 5 个站内路由 chunk | 同域多页 BFS：CLI 默认 1 页（`--pages N` 1~50），Web 默认 6 页 | 本轮 `archive.ts` `maxPages` + `registerPageAliases` + `rewriteAnchorHrefs(pageMap)` |
+| 镜像资源上限 | 默认 400 | CLI 默认 400；Web 镜像默认 800（`KAGE_ARCHIVE_ASSET_LIMIT` 1~5000 可调） | 多页场景 400 容易触发 skipped 判门禁未通过 |
+| 镜像元数据 | meta 只有单页 htmlRel | 新增 `pages[]` / `pageCount`；Web 摘要与恢复读取 | 多页产物需要页面清单 |
+| 单测 / 文件数 | 1014 条 / 81 文件 | **1016 条 / 82 文件** | 新增 `archive-multipage.test.ts` 2 条 |
+| 文档篇数 | 100 篇（01~100） | **101 篇（01~101）** | 新增 `docs/101-第103轮同域多页镜像抓取.md` |
 
 ### 2026-12-16 · 第 102 轮（镜像主路线与内容完整性门禁）
 
@@ -624,7 +645,7 @@
 | ~~模拟试用发现的视觉类 P1~~ | **已修**（第 77 轮）：三条根因在 `docs/87` —— 字体 URL 按页面解析致 7 个 404、伪元素恒绝对定位、只有行内子元素的容器进不了 flow；python.org 四条现象全消 | 已销账 |
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
 | 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:407-408` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
-| 镜像模式整站爬取 | `packages/core/src/capture/archive.ts` 只抓入口页 + 预热最多 5 个站内路由 chunk，不做同域多页 BFS | 未排期（当前定位单页镜像，不是整站爬虫）|
+| 镜像模式整站爬取 | 第 103 轮已支持同域多页 BFS（Web 默认 6 页 / 800 资源；CLI `--pages N` 默认 1 页）；仍只跟随 `<a href>`，按 `origin+pathname` 去重忽略 query，无 sitemap/查询参数变体/无限爬取 | 轻量整站镜像定位；sitemap 与查询参数页面未做 |
 | 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
 | 重建路线 SVG/伪元素渲染 | 直译器不输出 `<svg>` 与 `::before/::after` 图标字体；第 102 轮起由内容完整性门禁判未通过（不再以 99 分示人）| 未做（需直译器补渲染，不是门禁修好了）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
@@ -644,4 +665,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 102 轮（镜像主路线与内容完整性门禁）
+> 最后更新：2026-12-16 · 第 103 轮（同域多页镜像抓取）
