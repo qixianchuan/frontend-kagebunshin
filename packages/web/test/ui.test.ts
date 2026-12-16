@@ -405,4 +405,59 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     expect(await page.locator("#scanner").isHidden()).toBe(true);
     await page.close();
   });
+
+  it("镜像任务（mode=archive）：显示完整性通过、镜像摘要与 HTTP 打开指引，不显示像素评分与截图对照", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({
+      ...BASE_JOB,
+      id: "JA1",
+      mode: "archive",
+      status: "S4",
+      failure: undefined,
+      singlePage: true,
+      gate: { pass: true, failures: [] },
+      archive: { htmlRel: "index.html", assetsOk: 12, assetsFail: 0, assetsSkipped: 0, totalRefs: 18, failedDownload: 0, anchors: 6, anchorsLocalized: 4, anchorsToOrigin: 2, warnings: [] },
+      artifacts: { html: "site/index.html", meta: "archive.meta.json", shots: [] },
+    });
+    try {
+      await page.waitForSelector("#gate-box:not([hidden])");
+      expect(await page.locator("#result-title").innerText()).toBe("镜像影分身");
+      expect(await page.locator("#gate-box").getAttribute("class")).toContain("pass");
+      expect(await page.locator("#gate-box").innerText()).toContain("内容完整性门禁：通过");
+      expect(await page.locator("#score-row").isHidden()).toBe(true);
+      expect(await page.locator("#review-sec").isHidden()).toBe(true);
+      expect(await page.locator("#page-checks-sec").isHidden()).toBe(true);
+      expect(await page.locator("#archive-summary").isVisible()).toBe(true);
+      expect(await page.locator("#archive-summary").innerText()).toContain("资源成功");
+      expect(await page.locator("#archive-summary").innerText()).toContain("12");
+      expect(await page.locator("#entry-guide-text").innerText()).toContain("HTTP");
+      expect(await page.locator("#entry-file").innerText()).toBe("site/index.html");
+      expect(await page.locator("#preview-btn").getAttribute("href")).toBe("/files/JA1/site/index.html");
+      expect(await page.locator("#handoff-score").innerText()).toContain("完整性通过");
+    } finally { await page.close(); }
+  });
+
+  it("重建任务 gate 未通过：置顶红条列缺字缺图，原「优秀」角标改为「未通过」，不让人误当可交付", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await openWithJob({
+      ...BASE_JOB,
+      id: "JG1",
+      mode: "rebuild",
+      status: "S4",
+      failure: undefined,
+      gate: { pass: false, failures: ["文字缺失 2/10 段（页尾 2）：如「商店」", "SVG 缺失：源站 3 个，产物渲染 0 个"] },
+      score: { total: 90.6, grade: "优秀", visual: 0.98, structure: 0.79, pixel: 99.3, fidelity: null },
+      artifacts: { html: "out/index.html", shots: ["shots/1440.png"], diffPng: "out/diff.png", report: "out/report.json" },
+    });
+    try {
+      await page.waitForSelector("#gate-box:not([hidden])");
+      expect(await page.locator("#gate-box").getAttribute("class")).toContain("fail");
+      expect(await page.locator("#gate-box").innerText()).toContain("内容完整性门禁：未通过");
+      expect(await page.locator("#gate-box").innerText()).toContain("文字缺失 2/10 段");
+      const badge = page.locator(".score-badge").first();
+      expect(await badge.getAttribute("class")).toContain("lo");
+      expect(await badge.innerText()).toContain("未通过");
+      expect(await badge.innerText()).not.toContain("优秀");
+    } finally { await page.close(); }
+  });
 });

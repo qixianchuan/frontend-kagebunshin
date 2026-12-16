@@ -5,6 +5,17 @@
 
 ---
 
+## 第 102 轮：镜像影分身主路线与内容完整性门禁
+
+- 背景实测（现场跑 runoob.com 并回看归档任务）：`runoob` 像素 99 / 综合 96.7 但 logo 糊、搜索框占位与 35 个图标字体丢失；apple 99.3 却缺整块页脚链接与多段说明文字；element-plus 98.2 却首屏整幅主插画空白。根因：像素分按面积算差异、Web 只走无 JS 的反推重建、`kage archive` 只在 CLI。
+- 内容完整性硬门：新增 `packages/core/src/verify/content-gate.ts`（纯函数），`verifyJob` 采集产物渲染信号并写入 `report.json` 的 `contentGate`；判据五项——源站直接文字段逐段存在、产物加载成功 `<img>` 数 ≥ 源站、`<svg>` 数 ≥ 源站、伪元素 content 元素数 ≥ 源站、`checkRefs` 缺失 = 0；缺字按 regions 归因。首版漏了伪元素维度，runoob 被放行；对照截图发现 35 个图标字体（`::before`）后补上，runoob 被准确拦住。
+- 门禁落地：CLI `all` 打印「内容完整性门禁 ✔/✖」，像素过 75 但门禁未通过时退出码 5；Web 结果页顶部加门禁条（未通过红色列失败项），综合评分角标由「优秀」改「未通过」并标红；`report.score` 口径不变（旧基线不动）。
+- 镜像主路线接入 Web：`pipeline/index.ts` 新增 `runArchive()`；`archive.ts` 支持预分配 `jobId` 与环回试用；`POST /api/jobs` 新增 `mode: "archive" | "rebuild"`，不传默认 **archive**，非法值 400；首页加「生成方式」单选（镜像影分身推荐 / 可编辑重建）。镜像流水线 S1 实时进度 → S3 完整性检查（资源失败/超限跳过即未通过）→ S4 返回 `gate` 与 `archive` 摘要、无像素分；界面隐藏评分/对照区，展示「镜像副本信息」；入口 `site/<htmlRel>` 走 `/files/:id/site/...` HTTP 预览；下载 zip 打包 `site/` 并提示用 `python -m http.server` 打开（不能再双击）；重启磁盘恢复支持镜像任务（`archive.meta.json` + 入口校验）。
+- 定位修正：`feasibility.ts` 建议与 Web 文案改为「优先镜像影分身；可编辑重建以完整性门禁为准」。
+- 验证：runoob 改后 `内容完整性门禁 ✖ 伪元素/图标内容缺失：源站 35 个，产物渲染 0 个`，退出码 5；example.com 门禁通过退出码 0；Web e2e 默认 archive 7.7s 通过（含重启恢复）、显式 rebuild 17.0s 通过（带 gate）；新增 15 条测试（content-gate 纯函数 10、zip 镜像说明 1、UI 2、Web e2e 2），全量 **1014 条 / 81 文件**通过；core+web typecheck 绿；`check-docs` 15/15；新增 `docs/100-第102轮镜像主路线与内容完整性门禁.md`。
+- 同时修正被本轮代码下移的行号锚点：`verify.ts:385-386` → `verify.ts:407-408`（docs/22 §四与 §四未销账清单）。
+- 校验器修三位编号：`check-docs` 多处把文档编号写死 `{2}`（`docs/100` 被判不存在、最新一轮匹配不到），改为 `{2,3}` 并按 `^\d+` 取编号；`check-docs` 15/15 重新 PASS。
+
 ## 第 101 轮：文档与实况对齐
 
 - 拉取核实：`git pull --ff-only` 返回 `Already up to date`，`HEAD == origin/master == 8fdb564`（第 100 轮）；对齐对象是文档声明与代码实况，不是分支。工作区只有未跟踪的 `.test-tmp/`。
@@ -331,6 +342,7 @@
 | 100 | `feat(第99轮): 报告落盘整页差异与双渲染确定性` | 功能 | — | report.json 增加 diffPixels/totalPixels/determinism；确定性自检提前到写报告前；新增 1 条断言 |
 | 101 | `feat(第100轮): 折叠面板内混排文字恢复` | 功能 | — | 允许 toggleHidden 面板走 flow（去掉排除），renderFlowNode 补 display:none；混排直接文字不再丢失；新增 1 条端到端测试 |
 | 102 | `docs(第101轮): 文档与实况对齐` | 文档 | `99` | 折叠面板能力回写当前口径；修失效行号锚点与三处旧页脚；`check-docs` 第 15 项（轮次逐轮对应）与序号连续性 |
+| 103 | `feat(第102轮): 镜像影分身主路线与内容完整性门禁` | 功能 | `100` | Web 默认 archive（mode 可选 rebuild）；contentGate 五项硬门写进 report/CLI/UI；镜像任务下载/恢复；1014 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -342,6 +354,18 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-16 · 第 102 轮（镜像主路线与内容完整性门禁）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| Web 默认生成方式 | 只有重建（`runCapture → runBuild`） | 默认镜像 `archive`；`mode=rebuild` 显式可选 | 本轮 `server.ts` + 前端模式单选；旧任务无 mode 仍按 rebuild 渲染 |
+| 可交付判据 | 看还原度/综合分 | **内容完整性门禁**另立硬门；缺字/缺图/SVG/伪元素/引用缺失即未通过，像素分不能单独作交付依据 | apple 99.3 / element-plus 98.2 / runoob 99 实测缺页脚、主图、35 个图标字体 |
+| 重建产物定位 | 粘 URL 的默认产出 | 「可编辑重建」备选；默认产出为保留原站脚本的镜像副本 | 用户反馈任意 URL 效果不理想；参考仿站小工具/website-rebuild 均保留原站资源或源码 |
+| 单测 / 文件数 | 999 条 / 80 文件 | **1014 条 / 81 文件** | 新增 content-gate 纯函数 10 + zip 1 + UI 2 + Web e2e 2 |
+| 文档篇数 | 99 篇（01~99） | **100 篇（01~100）** | 新增 `docs/100-第102轮镜像主路线与内容完整性门禁.md` |
+| `verify.ts` 行号锚点 | `verify.ts:385-386` | `verify.ts:407-408` | 本轮在 verify.ts 前部新增门禁采集代码，行号下移 |
+| 镜像下载打开方式 | （新） | 解压后 `python -m http.server 8000` 访问；不能双击 | ES Module 在 file:// 下被浏览器拦截 |
 
 ### 2026-12-16 · 第 101 轮（文档与实况对齐）
 
@@ -599,7 +623,10 @@
 | ~~Web 任务列表重启即失~~ | R86 启动恢复完整已评分产物，列表/详情/预览/下载回归通过（`docs/95`） | 已修；中断任务不续跑，未知历史指标不伪造 |
 | ~~模拟试用发现的视觉类 P1~~ | **已修**（第 77 轮）：三条根因在 `docs/87` —— 字体 URL 按页面解析致 7 个 404、伪元素恒绝对定位、只有行内子元素的容器进不了 flow；python.org 四条现象全消 | 已销账 |
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
-| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:385-386` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
+| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:407-408` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
+| 镜像模式整站爬取 | `packages/core/src/capture/archive.ts` 只抓入口页 + 预热最多 5 个站内路由 chunk，不做同域多页 BFS | 未排期（当前定位单页镜像，不是整站爬虫）|
+| 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
+| 重建路线 SVG/伪元素渲染 | 直译器不输出 `<svg>` 与 `::before/::after` 图标字体；第 102 轮起由内容完整性门禁判未通过（不再以 99 分示人）| 未做（需直译器补渲染，不是门禁修好了）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
 | 跨域 `@font-face` | `packages/core/src/capture/script.ts` 的 `walkSheets` 跨域 CSSOM 抛错即跳过（第 77 轮只修了**同源**样式表的 `url()` base）| 未做（跨域需 Node 侧抓 CSS 文本再正则）|
 | 图片内文字 | apple 类站点剩余缺口（位图文字）| 不在克隆范畴（需 OCR，非还原问题）|
@@ -617,4 +644,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 101 轮（文档与实况对齐）
+> 最后更新：2026-12-16 · 第 102 轮（镜像主路线与内容完整性门禁）

@@ -169,7 +169,11 @@ function printReport(r: VerifyReport, jobDir: string): void {
   const sd = r.structureDetail;
   console.log(`
   综合评分  ${r.total}（${r.grade}）  视觉 ${r.breakdown.visual.toFixed(3)}  结构 ${sd ? sd.total.toFixed(3) : "未算"}
-${sd ? `            （节点保留 ${sd.retention.toFixed(2)} / 结构组织 ${sd.organization.toFixed(2)}）` : ""}
+${sd ? `            （节点保留 ${sd.retention.toFixed(2)} / 结构组织 ${sd.organization.toFixed(2)}）` : ""}${
+    r.contentGate
+      ? `\n  内容完整性门禁 ${r.contentGate.pass ? "✔ 通过" : "✖ 未通过（缺字/缺图，像素分不能作为交付依据）：" + r.contentGate.failures.join("；")}`
+      : ""
+  }
 
   分区域（按差异率降序，差异越大越该先看）:
     区域      位置        高度     权重   差异率    均分   可判定
@@ -735,6 +739,11 @@ ${pass ? "✔" : "✖"} 还原度 ${v.score}   （差异像素 ${v.diffPixels} /
     }
     printReport(v.report, out.dir);
     if (!pass) process.exitCode = 3;
+    // 内容完整性硬门（第 102 轮）：像素过了 75 但缺字/缺图 -> 非零退出，不当作可交付
+    else if (v.report.contentGate && !v.report.contentGate.pass) {
+      console.log(`  ⛔ 内容完整性门禁未通过：像素分 ${v.score} 不等于内容完整，按此任务验收为未通过`);
+      process.exitCode = 5;
+    }
     return;
   }
 

@@ -82,4 +82,21 @@ describe("zipDir", () => {
     expect(txt).toContain("双击 index.html");
     await rm(dir, { recursive: true, force: true });
   });
+
+  it("镜像归档 zip（第 102 轮）：入口用 archive.meta.htmlRel，说明改为本地 HTTP 服务而非双击", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-zip4-"));
+    const site = path.join(dir, "site");
+    await mkdir(path.join(site, "guide"), { recursive: true });
+    await writeFile(path.join(site, "guide", "quick-start.html"), "<html>hi</html>");
+    await writeFile(path.join(site, "decoy.html"), "<html>decoy</html>");
+    // 注意：不写 kage.manifest.json —— 入口必须靠 options.entryHtml 指定
+    const buf = await zipDir(site, { archive: true, entryHtml: "guide/quick-start.html" });
+    const z = await JSZip.loadAsync(buf);
+    const txt = await z.file("如何查看.txt")!.async("string");
+    expect(txt).toContain("python -m http.server 8000");
+    expect(txt).toContain("http://localhost:8000/guide/quick-start.html");
+    expect(txt).not.toMatch(/解压后双击\s*\S*\.html/);
+    expect(Object.keys(z.files)).toContain("guide/quick-start.html");
+    await rm(dir, { recursive: true, force: true });
+  });
 });

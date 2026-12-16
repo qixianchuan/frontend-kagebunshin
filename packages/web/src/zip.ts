@@ -16,20 +16,30 @@ import JSZip from "jszip";
  * 产物是 `index.html + css/style.css + assets/*`，**结构必须保留**——
  * 打平会把相对引用全打断。所以按相对路径写入 zip。
  */
-export async function zipDir(dir: string): Promise<Buffer> {
+export interface ZipDirOptions {
+  /** 镜像归档模式：说明文件改为「用本地 HTTP 服务打开」（ES Module 在 file:// 下会被拦截） */
+  archive?: boolean;
+  /** 入口 HTML 相对该目录的路径（镜像归档用 archive.meta.htmlRel） */
+  entryHtml?: string;
+}
+
+export async function zipDir(dir: string, options: ZipDirOptions = {}): Promise<Buffer> {
   const zip = new JSZip();
 
   // 找真正的入口 HTML 文件名 —— 产物按路由命名（quick-start.html / about.html …），
   // 不一定是 index.html。说明文件必须写真实文件名，否则用户照着「双击 index.html」找不到文件。
   // 实测 bug：说明写死 index.html，实际是 quick-start.html，用户会卡在第一步。
   let entryHtml = "index.html";
-  try {
-    const manifest = JSON.parse(await readFile(path.join(dir, "kage.manifest.json"), "utf8")) as { file?: string };
-    if (manifest.file) entryHtml = manifest.file;
-  } catch {
-    /* 无清单：往下扫第一个 .html */
+  if (options.entryHtml) entryHtml = options.entryHtml;
+  else {
+    try {
+      const manifest = JSON.parse(await readFile(path.join(dir, "kage.manifest.json"), "utf8")) as { file?: string };
+      if (manifest.file) entryHtml = manifest.file;
+    } catch {
+      /* 无清单：往下扫第一个 .html */
+    }
   }
-  if (entryHtml === "index.html") {
+  if (!options.entryHtml && entryHtml === "index.html") {
     const top = await readdir(dir, { withFileTypes: true }).catch(() => []);
     const html = top.find((e) => e.isFile() && e.name.endsWith(".html"));
     if (html) entryHtml = html.name;
@@ -55,17 +65,26 @@ export async function zipDir(dir: string): Promise<Buffer> {
   // 附带一份「怎么用」说明，降低用户拿到 zip 后的困惑
   zip.file(
     "如何查看.txt",
-    [
-      "这个压缩包是网页分身产物。",
-      "",
-      `1. 解压后双击 ${entryHtml} 即可在浏览器打开（无需服务器）。`,
-      `2. 若图片不显示，请确认 assets/ 与 css/ 目录与 ${entryHtml} 在同一层。`,
-      "3. report.json 是还原度报告：总分 / 分区域差异 / 未达标项。",
-      "4. diff.png 是与原站的差异热力图（红色为差异处）。",
-      "",
-      "注意：产物是「静态像素级克隆」，链接可点、文字可改，",
-      "但表单提交、登录等动态交互不保留。",
-    ].join("\n"),
+    options.archive
+      ? [
+          "这个压缩包是网页镜像副本（原样保留原站 HTML / CSS / JS 与资源）。",
+          "",
+          `1. 解压后在当前目录启动本地静态服务，例如：python -m http.server 8000`,
+          `2. 浏览器访问 http://localhost:8000/${entryHtml}（不要直接双击 HTML：ES Module 在 file:// 下会被浏览器拦截）。`,
+          "3. 这是「原样镜像」：文字、图片与页面交互随原站脚本保留；依赖原站远程接口/登录的功能仍需联网或不可用。",
+          "4. 只有公开且你有权使用的页面才适合这样存档。",
+        ].join("\n")
+      : [
+          "这个压缩包是网页分身产物。",
+          "",
+          `1. 解压后双击 ${entryHtml} 即可在浏览器打开（无需服务器）。`,
+          `2. 若图片不显示，请确认 assets/ 与 css/ 目录与 ${entryHtml} 在同一层。`,
+          "3. report.json 是还原度报告：总分 / 分区域差异 / 未达标项。",
+          "4. diff.png 是与原站的差异热力图（红色为差异处）。",
+          "",
+          "注意：产物是「静态像素级克隆」，链接可点、文字可改，",
+          "但表单提交、登录等动态交互不保留。",
+        ].join("\n"),
   );
 
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });

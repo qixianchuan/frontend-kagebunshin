@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { readFile, mkdir, realpath } from "node:fs/promises";
 import { strictRelPath, isInsideDir } from "../../core/src/util/pathsafe";
 import { makeJobId as coreJobId, shortHash } from "../../core/src/util/hash";
-import { runCapture, runBuild } from "../../core/src/pipeline";
+import { runCapture, runBuild, runArchive } from "../../core/src/pipeline";
+import type { ArchiveResult } from "../../core/src/capture/archive";
 import { preflight } from "../../core/src/capture/preflight";
 import { verifyJob } from "../../core/src/verify/verify";
 import type { VerifyReport } from "../../core/src/verify/report";
@@ -17,6 +18,8 @@ import {
   STATUS_LABEL,
   isTerminal,
   type JobState,
+  type JobMode,
+  type ArchiveSummary,
   type StepRecord,
 } from "./job-state.js";
 
@@ -87,6 +90,112 @@ function evictOldJobs(): void {
 const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
 
 /**
+ * 镜像归档的门禁与界面摘要（第 102 轮）。
+ *
+ * 镜像模式不跑像素评分：它原样保存原站 DOM/样式/脚本/资源，文字与结构不存在
+ * 「重建丢字」问题。它的硬门是**资源是否完整落盘**：
+ * - 页面/CSS/JS 里本想本地化的引用下载失败（会变破图/模块缺失）→ 未通过
+ * - 超过 assetLimit 被跳过的资源 → 未通过（副本不完整，必须如实说）
+ */
+export function summarizeArchive(
+  res: Pick<ArchiveResult, "htmlRel" | "assets" | "rewrite" | "warnings">,
+): { gate: { pass: boolean; failures: string[] }; archive: ArchiveSummary } {
+  const assetsOk = res.assets.filter((a) => a.status === "ok").length;
+  const assetsFail = res.assets.filter((a) => a.status === "fail").length;
+  const assetsSkipped = res.assets.filter((a) => a.status === "skipped").length;
+  const failures: string[] = [];
+  if (assetsFail > 0 || res.rewrite.failedDownload > 0) {
+    failures.push(`资源下载失败：${Math.max(assetsFail, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`);
+  }
+  if (assetsSkipped > 0) failures.push(`超过资源上限被跳过：${assetsSkipped} 个，副本不完整`);
+  return {
+    gate: { pass: failures.length === 0, failures },
+    archive: {
+      htmlRel: res.htmlRel,
+      assetsOk,
+      assetsFail,
+      assetsSkipped,
+      totalRefs: res.rewrite.totalRefs,
+      failedDownload: res.rewrite.failedDownload,
+      anchors: res.rewrite.anchors,
+      anchorsLocalized: res.rewrite.anchorsLocalized,
+      anchorsToOrigin: res.rewrite.anchorsToOrigin,
+      warnings: res.warnings.slice(0, 20),
+    },
+  };
+}
+
+/** 从磁盘恢复一个镜像归档任务（只登记证据完整的：meta + 入口 HTML 都在且不越界） */
+async function restoreArchiveJob(root: string, id: string, jobDir: string): Promise<Job | null> {
+  try {
+    const metaPath = path.join(jobDir, "archive.meta.json");
+    const meta = JSON.parse(await readFile(metaPath, "utf8")) as {
+      sourceUrl?: unknown;
+      capturedAt?: unknown;
+      htmlRel?: unknown;
+      assets?: Array<{ status?: unknown }>;
+      rewrite?: Record<string, unknown>;
+      warnings?: unknown;
+    };
+    if (typeof meta.sourceUrl !== "string" || typeof meta.htmlRel !== "string") return null;
+    const u = new URL(meta.sourceUrl);
+    if (!["http:", "https:"].includes(u.protocol)) return null;
+    const htmlRel = strictRelPath(meta.htmlRel, "index.html", "htmlRel");
+    const actualRoot = await realpath(root);
+    const actualJob = await realpath(jobDir);
+    if (!isInsideDir(actualRoot, actualJob)) return null;
+    const htmlFile = await realpath(path.join(jobDir, "site", htmlRel));
+    if (!isInsideDir(actualJob, htmlFile) || !statSync(htmlFile).isFile()) return null;
+    const rawAssets = Array.isArray(meta.assets) ? meta.assets : [];
+    const assets = rawAssets.map((a) => ({ status: typeof a?.status === "string" ? a.status : "fail" }));
+    const rw = meta.rewrite ?? {};
+    const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+    const warnings = Array.isArray(meta.warnings) ? meta.warnings.filter((w): w is string => typeof w === "string") : [];
+    const summary = summarizeArchive({
+      htmlRel,
+      assets: assets as ArchiveResult["assets"],
+      rewrite: {
+        htmlRewritten: 0,
+        htmlKeptRemote: 0,
+        cssFilesRewritten: num(rw.cssFilesRewritten),
+        totalRefs: num(rw.totalRefs),
+        failedDownload: num(rw.failedDownload),
+        anchors: num(rw.anchors),
+        anchorsLocalized: num(rw.anchorsLocalized),
+        anchorsToOrigin: num(rw.anchorsToOrigin),
+      },
+      warnings,
+    });
+    const createdAtRaw = typeof meta.capturedAt === "string" ? meta.capturedAt : null;
+    const stamp = id.slice(0, 14);
+    const idDate = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}Z`;
+    const createdAt = new Date(createdAtRaw && !Number.isNaN(Date.parse(createdAtRaw)) ? createdAtRaw : idDate).toISOString();
+    const updatedAt = new Date(statSync(metaPath).mtimeMs).toISOString();
+    return {
+      id,
+      url: meta.sourceUrl,
+      mode: "archive",
+      status: "S4",
+      seq: 1,
+      createdAt,
+      updatedAt,
+      message: "已从磁盘恢复已完成任务",
+      steps: [],
+      singlePage: true,
+      gate: summary.gate,
+      archive: summary.archive,
+      artifacts: { html: `site/${htmlRel}`, meta: "archive.meta.json" },
+      events: [],
+      running: false,
+      recovered: true,
+      jobDir,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 从磁盘恢复能够证实已完成的任务。
  * 仅当 capture、manifest、报告、HTML、渲染/差异图和源截图均存在且结构有效时恢复；
  * 中断中的任务和半成品不猜状态，也不自动重跑。
@@ -105,6 +214,16 @@ export async function restoreCompletedJobsFromDisk(root = JOBS_ROOT): Promise<nu
   for (const id of entries) {
     if (jobs.has(id)) continue;
     const jobDir = path.join(root, id);
+    // 第 102 轮：镜像归档任务（有 archive.meta.json、无 capture.json）也能恢复
+    if (!existsSync(path.join(jobDir, "capture.json")) && existsSync(path.join(jobDir, "archive.meta.json"))) {
+      const restoredArchive = await restoreArchiveJob(root, id, jobDir);
+      if (restoredArchive) {
+        jobs.set(id, restoredArchive);
+        evictOldJobs();
+        restoredIds.add(id);
+      }
+      continue;
+    }
     try {
       const actualRoot = await realpath(root);
       const actualJob = await realpath(jobDir);
@@ -323,7 +442,8 @@ async function runPipeline(job: Job): Promise<void> {
 
   try {
     // ---- S1 采集 ----
-    push("S1", { message: "正在打开页面、采集结构与素材…" });
+    const archiveMode = job.mode === "archive";
+    push("S1", { message: archiveMode ? "正在镜像抓取原站页面、脚本与资源…" : "正在打开页面、采集结构与素材…" });
     stepStart("capture");
     // 采集前预检（与 CLI 的 `kage all` 同一条守卫）。
     // 起因：`docs/86` 模拟试用里，Web 路径把一个 HTTP 404 页面采了下来，
@@ -335,6 +455,49 @@ async function runPipeline(job: Job): Promise<void> {
       stepEnd(false, pre.reason);
       throw new Error(`${pre.reason}。${pre.advice}`);
     }
+
+    // ---- 第 102 轮：镜像影分身主路线（archive）----
+    // 原样存档原站渲染后的 DOM + CSS/JS/资源，不重建、不蒸馏；适合「一个 URL 拿下来就能用」。
+    if (archiveMode) {
+      let lastProgress = "";
+      const arc = await runArchive({
+        url: job.url,
+        outRoot: JOBS_ROOT,
+        jobId: job.id,
+        channel: process.env.KAGE_CHANNEL || "chrome",
+        allowLoopback: ALLOW_LOOPBACK,
+        onProgress: (msg) => {
+          const clean = msg.replace(/\s+/g, " ").trim().slice(0, 120);
+          if (clean && clean !== lastProgress) {
+            lastProgress = clean;
+            push("S1", { message: clean });
+          }
+        },
+      });
+      job.jobDir = arc.dir;
+      const summary = summarizeArchive(arc);
+      stepEnd(true, `${summary.archive.assetsOk} 个资源`);
+      push("S2", { message: `镜像抓取完成：${summary.archive.assetsOk} 个资源，${summary.archive.totalRefs} 处引用`, singlePage: true });
+      await new Promise((r) => setTimeout(r, 50));
+
+      push("S3", { message: "正在校验资源完整性…" });
+      stepStart("verify");
+      stepEnd(summary.gate.pass, summary.gate.pass ? "资源完整" : summary.gate.failures.join("；").slice(0, 140));
+
+      const artifacts = {
+        html: artifactRel(arc.dir, arc.htmlPath),
+        meta: "archive.meta.json",
+        shots: [] as string[],
+      };
+      push("S4", {
+        message: summary.gate.pass ? "完成（镜像影分身）" : "完成，但完整性未通过",
+        artifacts,
+        gate: summary.gate,
+        archive: summary.archive,
+      });
+      return;
+    }
+
     const cap = await runCapture({
       url: job.url,
       outRoot: JOBS_ROOT,
@@ -382,7 +545,7 @@ async function runPipeline(job: Job): Promise<void> {
     };
 
     push("S4", {
-      message: "完成",
+      message: report.contentGate && !report.contentGate.pass ? "完成，但完整性未通过" : "完成",
       artifacts,
       score: {
         total: report.total,
@@ -392,6 +555,9 @@ async function runPipeline(job: Job): Promise<void> {
         structure: report.breakdown.structure,
         fidelity,
       },
+      ...(report.contentGate
+        ? { gate: { pass: report.contentGate.pass, failures: report.contentGate.failures } }
+        : {}),
     });
     // 记录 jobDir，下载/预览要用
     job.jobDir = cap.dir;
@@ -520,12 +686,17 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   // ---- POST /api/jobs 新建任务并启动 ----
   if (req.method === "POST" && p === "/api/jobs") {
     const rawBody = await readBody(req);
-    let body: { url?: string };
+    let body: { url?: string; mode?: string };
     try {
-      body = JSON.parse(rawBody || "{}") as { url?: string };
+      body = JSON.parse(rawBody || "{}") as { url?: string; mode?: string };
     } catch {
       return sendJson(res, 400, { error: "请求体不是合法 JSON" });
     }
+    // 第 102 轮：默认走镜像影分身（archive）；可显式选 rebuild（可编辑重建）
+    if (body.mode !== undefined && body.mode !== "archive" && body.mode !== "rebuild") {
+      return sendJson(res, 400, { error: "mode 只接受 archive 或 rebuild" });
+    }
+    const mode: JobMode = body.mode === "rebuild" ? "rebuild" : "archive";
     const url = (body.url ?? "").trim();
     if (!url) return sendJson(res, 400, { error: "缺少 url" });
     // 复用 core 的准入校验（拦 file:// 等）
@@ -534,14 +705,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (!checked.ok) return sendJson(res, 400, { error: checked.reason ?? "URL 不可用" });
 
     const id = makeJobId(checked.href);
-    const job: Job = { ...createJob(id, checked.href), events: [], running: false };
+    const job: Job = { ...createJob(id, checked.href), mode, events: [], running: false };
     job.jobDir = path.join(JOBS_ROOT, id);
     jobs.set(id, job);
     evictOldJobs();
     emit(job);
     // 异步启动，不阻塞响应
     void runPipeline(job);
-    return sendJson(res, 201, { id, status: job.status });
+    return sendJson(res, 201, { id, status: job.status, mode });
   }
 
   // ---- GET /api/jobs 列表 ----
@@ -616,9 +787,30 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === "GET" && mDl) {
     const jobDir = resolveJobDir(mDl[1]!);
     if (!jobDir) return sendJson(res, 404, { error: "任务不存在" });
+    const { zipDir } = await import("./zip.js");
+    // 镜像归档产物在 site/ 下（没有 out/）；打包说明也不同（需本地 HTTP 服务）
+    const archiveMetaPath = path.join(jobDir, "archive.meta.json");
+    if (existsSync(archiveMetaPath)) {
+      const siteDir = path.join(jobDir, "site");
+      if (!existsSync(siteDir)) return sendJson(res, 409, { error: "镜像产物尚未生成" });
+      let htmlRel = "index.html";
+      try {
+        const meta = JSON.parse(await readFile(archiveMetaPath, "utf8")) as { htmlRel?: unknown };
+        if (typeof meta.htmlRel === "string") htmlRel = strictRelPath(meta.htmlRel, "index.html", "htmlRel");
+      } catch {
+        /* 用默认入口名 */
+      }
+      const buf = await zipDir(siteDir, { archive: true, entryHtml: htmlRel });
+      res.writeHead(200, {
+        "content-type": "application/zip",
+        "content-disposition": `attachment; filename="kage-${mDl[1]}.zip"`,
+        "content-length": String(buf.length),
+      });
+      res.end(buf);
+      return;
+    }
     const outDir = path.join(jobDir, OUT_DIR_NAME);
     if (!existsSync(outDir)) return sendJson(res, 409, { error: "产物尚未生成" });
-    const { zipDir } = await import("./zip.js");
     const buf = await zipDir(outDir);
     res.writeHead(200, {
       "content-type": "application/zip",

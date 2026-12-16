@@ -46,6 +46,10 @@ export interface ArchiveOptions {
   url: string;
   /** 产物根目录，默认 jobs */
   outRoot?: string;
+  /** 预分配的任务 id（Web 端要与内存任务表对齐）；不传则按 URL+时间生成 */
+  jobId?: string;
+  /** 仅授权本地试用允许环回入口与素材 */
+  allowLoopback?: boolean;
   channel?: string;
   viewport?: { width: number; height: number };
   /** 等页面稳定的额外时间（字体/懒加载） */
@@ -277,8 +281,9 @@ async function fetchOne(
   referer: string,
   ua: string,
   timeoutMs = 15000,
+  allowLoopback = false,
 ): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number }> {
-  const guard = checkAssetUrl(url);
+  const guard = checkAssetUrl(url, { allowLoopback });
   if (!guard.ok) return { ok: false, error: guard.reason ?? "目标地址被拒绝", attempts: 0 };
   const maxAttempts = 2;
   let last: { ok: boolean; error?: string } = { ok: false, error: "未执行" };
@@ -326,7 +331,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   if (!checked.ok) throw new Error(checked.reason ?? "URL 校验失败");
 
   const log = options.onProgress ?? (() => {});
-  const jobId = makeJobId(checked.href);
+  const jobId = options.jobId ?? makeJobId(checked.href);
+  const allowLoopback = options.allowLoopback === true;
   const dir = path.join(options.outRoot ?? "jobs", jobId);
   // 产物根下的 site/ 镜像原站路径（见 rewrite.ts 顶部说明：ES Module 相对 import 必须靠真实目录结构）
   const siteDir = path.join(dir, "site");
@@ -441,7 +447,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const cssExtraRefs: string[] = [];
     const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
     for (const href of cssLinks) {
-      const guard = checkAssetUrl(href);
+      const guard = checkAssetUrl(href, { allowLoopback });
       if (!guard.ok) {
         warnings.push(`CSS 跳过（${href}）：${guard.reason ?? "被拒"}`);
         continue;
@@ -509,7 +515,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           continue;
         }
         processed++;
-        const r = await fetchOne(t.url, finalUrl, ua);
+        const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback);
         if (r.ok && r.buf && r.buf.length > 0) {
           const rel = localRelFor(t.url);
           const w = await writeAssetSafely(siteDir, rel, r.buf);

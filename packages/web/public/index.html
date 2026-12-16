@@ -39,13 +39,24 @@
   <section class="screen" id="screen-1">
     <div class="hero">
       <div class="hero-main">
-        <p class="eyebrow">网页转静态文件</p>
+        <p class="eyebrow">网页影分身</p>
         <h1>给网页做个<span>分身</span></h1>
-        <p class="sub">粘贴公开网页地址，生成可离线阅读、可修改的 HTML 和样式文件。</p>
+        <p class="sub">粘贴公开网页地址，生成原样镜像副本，或可编辑的静态 HTML。</p>
         <div class="input-head">
           <label for="url-input">网页地址</label>
           <button type="button" id="use-example">填入示例地址</button>
         </div>
+
+    <div class="mode-pick" id="mode-pick" role="radiogroup" aria-label="生成方式">
+      <label class="mode-opt">
+        <input type="radio" name="job-mode" value="archive" checked>
+        <span class="mode-card"><b>镜像影分身</b><small>原样保留页面、脚本与交互（推荐）</small></span>
+      </label>
+      <label class="mode-opt">
+        <input type="radio" name="job-mode" value="rebuild">
+        <span class="mode-card"><b>可编辑重建</b><small>生成可改的静态 HTML，可能丢字缺图</small></span>
+      </label>
+    </div>
 
     <form id="url-form" class="url-form">
       <!-- type="text" 而非 "url"：原生校验的气泡会抢在 App 自己的红字前面（docs/86 模拟试用 P1），
@@ -64,7 +75,7 @@
     <div class="error-box" id="url-error" role="alert" hidden></div>
     <div class="tips">
       <div><span class="yes" aria-hidden="true">✓</span> 适合文档、文章和官网展示页</div>
-      <div><span class="no" aria-hidden="true">—</span> 不保留登录、表单提交和购物车功能</div>
+      <div><span class="no" aria-hidden="true">—</span> 不保留登录、支付和表单后端</div>
     </div>
       </div>
 
@@ -198,8 +209,8 @@
   <section class="screen" id="screen-4" hidden>
     <div class="screen-head">
       <div>
-        <p class="eyebrow">评分 / Score</p>
-        <h1>分身评分</h1>
+        <p class="eyebrow">结果 / Result</p>
+        <h1 id="result-title">分身评分</h1>
       </div>
       <div class="result-actions">
         <a id="score-preview" class="secondary" target="_blank" rel="noopener" hidden>预览网页 ↗</a>
@@ -207,14 +218,16 @@
       </div>
     </div>
 
+    <div class="gate-box" id="gate-box" role="status" hidden></div>
     <div class="score-row" id="score-row"></div>
 
-    <p class="score-scope">评分只衡量画面和结构。菜单展开、搜索和表单提交仍需在预览中试用。</p>
-    <section class="page-checks" aria-label="静态检查">
+    <p class="score-scope" id="score-scope">评分只衡量画面和结构。内容是否完整以顶部「完整性门禁」为准。</p>
+    <section class="page-checks" id="page-checks-sec" aria-label="静态检查">
       <strong>静态检查</strong>
       <div id="page-checks" role="status"></div>
     </section>
-    <section class="review" aria-label="截图对照">
+    <section class="archive-summary" id="archive-summary" aria-label="镜像副本信息" hidden></section>
+    <section class="review" id="review-sec" aria-label="截图对照">
       <div class="review-bar">
         <div class="view-modes" role="group" aria-label="对照方式">
           <button type="button" data-view="split" aria-pressed="true">对比</button>
@@ -241,7 +254,7 @@
   <section class="screen" id="screen-5" hidden>
     <p class="eyebrow">交付 / Handoff</p>
     <h1>拿到你的分身</h1>
-    <p class="sub" id="entry-guide">完整解压 ZIP 后，打开 <code id="entry-file"></code>。请保留样式和素材目录。</p>
+    <p class="sub" id="entry-guide"><span id="entry-guide-text">完整解压 ZIP 后，打开</span> <code id="entry-file"></code>。<span id="entry-tip">请保留样式和素材目录。</span></p>
 
     <div class="handoff">
       <figure class="handoff-preview">
@@ -275,7 +288,7 @@
 
 <footer class="footer">
   <span>kage · 本地工作台</span>
-  <span>仅处理有权使用的网页 · 静态副本不含原站脚本</span>
+  <span>仅处理有权使用的网页 · 镜像副本保留原站脚本，请自行确认授权</span>
 </footer>
 
 <script src="/app.js"></script>

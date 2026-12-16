@@ -1,5 +1,6 @@
 import path from "node:path";
 import { capture, type CaptureOutput } from "../capture/capture";
+import { archive, type ArchiveResult } from "../capture/archive";
 import { transpile, type TranspileOptions, type TranspileResult } from "../codegen/transpile";
 import { verifyJob, type VerifyResult } from "../verify/verify";
 import type { Alert } from "../util/alerts";
@@ -117,6 +118,42 @@ export async function runCapture(req: CaptureRequest): Promise<CaptureOutput> {
     ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
     ...(req.navTimeoutMs === undefined ? {} : { navTimeoutMs: req.navTimeoutMs }),
     ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
+  });
+}
+
+/** 镜像归档（archive）的输入 */
+export interface ArchiveRequest {
+  url: string;
+  outRoot?: string;
+  /** 预分配的任务 id（Web 端需要与内存任务表一致） */
+  jobId?: string;
+  channel?: string;
+  viewport?: { width: number; height: number };
+  settleMs?: number;
+  assetLimit?: number;
+  /** 仅授权本地试用允许环回入口与素材 */
+  allowLoopback?: boolean;
+  onProgress?: (msg: string) => void;
+}
+
+/**
+ * 执行一次镜像归档（原站渲染后 DOM + 资源原样存档）。
+ *
+ * 与 runBuild 并列的「镜像影分身」主路线（第 102 轮）：
+ * 不重建、不蒸馏，保留原站 HTML/CSS/JS 与资源目录结构，
+ * 适合「一个 URL 拿下来就能用」的诉求；重建路线退为「可编辑」备选。
+ */
+export async function runArchive(req: ArchiveRequest): Promise<ArchiveResult> {
+  return archive({
+    url: req.url,
+    ...(req.outRoot === undefined ? {} : { outRoot: req.outRoot }),
+    ...(req.jobId === undefined ? {} : { jobId: req.jobId }),
+    ...(req.channel === undefined ? {} : { channel: req.channel }),
+    ...(req.viewport === undefined ? {} : { viewport: req.viewport }),
+    ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
+    ...(req.assetLimit === undefined ? {} : { assetLimit: req.assetLimit }),
+    ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
+    ...(req.onProgress === undefined ? {} : { onProgress: req.onProgress }),
   });
 }
 

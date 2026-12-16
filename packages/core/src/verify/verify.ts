@@ -22,6 +22,7 @@ import {
   type VerifyReport,
 } from "./report";
 import { keyTextOf, checkKeyText, type KeyTextCheck } from "./key-text";
+import { computeContentGate, type RenderedSignals } from "./content-gate";
 
 export interface VerifyResult {
   width: number;
@@ -151,6 +152,7 @@ export async function verifyJob(
   // 视口/等待/截图参数，否则测的不是同一件事。
   let pageChecks: VerifyReport["pageChecks"];
   let renderedText = "";
+  let renderedCounts: { images: number; loadedImages: number; svgs: number; pseudos: number } | undefined;
   const doRender = async (
     htmlFile: string,
     outPng: string,
@@ -219,13 +221,33 @@ export async function verifyJob(
             if (id.toLowerCase() !== "top" && !document.getElementById(id) && !names.has(id)) missing++;
           }
           const images = Array.from(document.images);
+          let pseudos = 0;
+          const allEls = document.querySelectorAll("*");
+          for (let i = 0; i < allEls.length; i++) {
+            const el = allEls[i];
+            if (!el) continue;
+            for (const which of ["::before", "::after"]) {
+              const c = getComputedStyle(el, which).content;
+              if (c && c !== "none" && c !== "normal" && c !== '""' && c !== "''") { pseudos++; break; }
+            }
+          }
           return { anchors, missing, otherLinks: links.length - anchors, images: images.length,
             broken: images.filter(img => !img.naturalWidth).length,
+            loadedImages: images.filter(img => img.naturalWidth > 0).length,
+            svgs: document.querySelectorAll("svg").length,
+            pseudos,
             forms: document.forms.length, buttons: document.querySelectorAll("button").length };
         }).catch(() => null);
-        if (counts) pageChecks = { ...counts,
-          sourceForms: raw.nodes.filter(n => n.tag.toLowerCase() === "form").length,
-          sourceButtons: raw.nodes.filter(n => n.tag.toLowerCase() === "button").length };
+        if (counts) {
+          pageChecks = {
+            anchors: counts.anchors, missing: counts.missing, otherLinks: counts.otherLinks,
+            images: counts.images, broken: counts.broken,
+            forms: counts.forms, buttons: counts.buttons,
+            sourceForms: raw.nodes.filter(n => n.tag.toLowerCase() === "form").length,
+            sourceButtons: raw.nodes.filter(n => n.tag.toLowerCase() === "button").length,
+          };
+          renderedCounts = { images: counts.images, loadedImages: counts.loadedImages, svgs: counts.svgs, pseudos: counts.pseudos };
+        }
         // **必须用字符串形式的 evaluate，不能传函数**：tsx 的 keepNames 会给具名函数
         // 注入 `__name` 包装，序列化进浏览器后抛 ReferenceError（实测 100% 报错）。
         structure = (await page
@@ -393,9 +415,19 @@ export async function verifyJob(
   if (actualStructure.length > 0) {
     keyText = checkKeyText(keyTextOf(raw.nodes.map((n) => ({ tag: n.tag, text: n.text }))), renderedText);
   }
+  // 内容完整性硬门：与像素分独立，缺字/缺图/缺 SVG/缺引用一律 pass=false。
+  const contentGate = renderedCounts
+    ? computeContentGate({
+        nodes: raw.nodes,
+        regions: regionDefs,
+        rendered: { text: renderedText, ...renderedCounts } satisfies RenderedSignals,
+        assetMissing,
+      })
+    : undefined;
   const report: VerifyReport = {
     ...(keyText ? { keyText } : {}),
     ...(pageChecks ? { pageChecks } : {}),
+    ...(contentGate ? { contentGate } : {}),
     jobId: path.basename(path.resolve(jobDir)),
     scoredAt: new Date().toISOString(),
     score,

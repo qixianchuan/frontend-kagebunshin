@@ -1,6 +1,7 @@
 import type { KageNode, RiskKind } from "../ir/schema";
 import type { Region } from "./regions";
 import type { ScoreBreakdown, ScoreGrade } from "./score";
+import type { ContentGateReport } from "./content-gate";
 
 /**
  * 验收报告（`report.json`）。
@@ -73,6 +74,12 @@ export interface VerifyReport {
     images: number; broken: number;
     sourceForms: number; sourceButtons: number; forms: number; buttons: number;
   };
+  /**
+   * 内容完整性硬门（第 102 轮）。像素分按面积算差异率，丢字/丢图标几乎不扣分
+   * （apple 缺整块页脚仍 99.3）；这一项回答「东西在不在」，与像素分相互独立。
+   * 旧报告可能缺失。
+   */
+  contentGate?: ContentGateReport;
   jobId: string;
   scoredAt: string;
   /** 整页口径分数，与 VerifyResult.score 一致 */

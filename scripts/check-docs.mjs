@@ -94,7 +94,7 @@ check("docs 索引与目录一一对应且不重复", () => {
   if (!existsSync(idxPath)) throw new Error("docs/README.md 不存在");
   const idx = readDoc(idxPath);
   const actual = readdirSync(DOCS)
-    .filter((f) => /^[0-9]{2}-.*\.md$/.test(f))
+    .filter((f) => /^[0-9]{2,3}-.*\.md$/.test(f))
     .sort();
   const missing = actual.filter((f) => !idx.includes(f));
   if (missing.length) throw new Error(`索引漏登记 ${missing.length} 篇:\n    ${missing.join("\n    ")}`);
@@ -105,7 +105,8 @@ check("docs 索引与目录一一对应且不重复", () => {
   const idxLines = idx.split("\n");
   const duplicated = actual
     .map((f) => {
-      const nn = f.slice(0, 2);
+      // 第 102 轮：编号到 100 变成三位，不能再用 slice(0, 2) 取编号
+      const nn = f.match(/^\d+/)?.[0] ?? f.slice(0, 2);
       const rowRe = new RegExp(`^\\|\\s*\\*{0,2}\\s*\\[${nn}[\\]-]`);
       return [f, idxLines.filter((l) => rowRe.test(l)).length];
     })
@@ -136,6 +137,7 @@ check("当前口径文档无旧值残留", () => {
     { file: "docs/22-已知限制清单.md", pattern: /只采静态快照，不采交互状态/, why: "R91/R96 起支持显式 aria-controls 折叠面板" },
     { file: "docs/22-已知限制清单.md", pattern: /不采交互状态（hover\/展开）/, why: "显式折叠面板已支持，仅 hover/Tab/表单等不采" },
     { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:381-382/, why: "R98/R99 后 verify.ts 下移到 385-386" },
+    { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:385-386/, why: "第102轮在 verify.ts 前部新增门禁采集代码，行号下移到 407-408" },
   ];
   const hit = [];
   for (const { file, pattern, why } of STALE) {
@@ -325,7 +327,7 @@ check("根 README 文档索引完整且不重复", () => {
     if (m) targets.push(m[1]);
   }
   const actual = readdirSync(DOCS)
-    .filter((f) => /^[0-9]{2}-.*\.md$/.test(f))
+    .filter((f) => /^[0-9]{2,3}-.*\.md$/.test(f))
     .map((f) => `docs/${f}`)
     .sort();
   const count = new Map();
@@ -368,14 +370,14 @@ check("变更史索引表连续且最新文档有登记", () => {
   // 删末尾行会让「元素 == 下标+1」全部成立，必须独立校验末位：索引表里
   // **最后一个带文档编号的行**必须指向 docs 编号最大的一篇。基准取自文件系统，删行不会把它带偏。
   // 注意：没有新文档的轮次（纯代码/校验器轮）文档列是「—」，因此末尾可能连续多行不带编号，
-  // 不能拿「最后一行」当基准——要取「最后一行仍带 2 位编号的」。
+  // 不能拿「最后一行」当基准——要取「最后一行仍带 2~3 位编号的」。
   const indexRows = text.split("\n").filter((l) => /^\|\s*\d+\s*\|\s*`/.test(l));
   let linkedDoc = null;
   for (const row of indexRows) {
-    const m = row.match(/`(\d{2})`\s*\|/);
+    const m = row.match(/`(\d{2,3})`\s*\|/);
     if (m) linkedDoc = Number(m[1]); // 取最后一个带编号的
   }
-  const maxDoc = Math.max(...readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).map((f) => Number(f.slice(0, 2))));
+  const maxDoc = Math.max(...readdirSync(DOCS).filter((f) => /^[0-9]{2,3}-.*\.md$/.test(f)).map((f) => Number(f.match(/^\d+/)?.[0] ?? 0)));
   if (linkedDoc === null) problems.push("索引表没有任何文档编号列");
   else if (linkedDoc < maxDoc) {
     problems.push(`索引最后一个带编号行指向 docs/${linkedDoc}，最新文档已是 ${maxDoc}，末尾缺行`);
@@ -383,7 +385,7 @@ check("变更史索引表连续且最新文档有登记", () => {
 
   const docsIdx = readDoc(path.join(DOCS, "README.md"));
   const maxNo = maxDoc;
-  const latest = docsIdx.match(/>\s*\*\*最新一轮\*\*：\[`(\d{2})-/);
+  const latest = docsIdx.match(/>\s*\*\*最新一轮\*\*：\[`(\d{2,3})-/);
   if (!latest) problems.push("docs/README.md 缺「最新一轮」声明");
   else if (Number(latest[1]) !== maxNo) problems.push(`「最新一轮」指向 ${latest[1]}，最大编号是 ${maxNo}`);
   if (problems.length) throw new Error(problems.join("\n    "));
@@ -451,7 +453,7 @@ check("接手阅读路径编号连续", () => {
 // 第 78 轮：新增文档后索引集合已正确增加，但 README 的「N 篇怎么读」仍可静默落后。
 // 校验当前口径里的两个篇数声明，历史轮次文档不参与。
 check("当前文档篇数声明与目录一致", () => {
-  const actual = readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).length;
+  const actual = readdirSync(DOCS).filter((f) => /^[0-9]{2,3}-.*\.md$/.test(f)).length;
   const declarations = [
     {
       file: path.join(ROOT, "README.md"),

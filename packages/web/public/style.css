@@ -1314,3 +1314,32 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---- 第 102 轮：生成方式选择 / 完整性门禁 / 镜像摘要 ---- */
+.mode-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 12px; }
+.mode-opt { position: relative; display: flex; cursor: pointer; min-width: 0; }
+.mode-opt input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.mode-card { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); color: var(--text-2); }
+.mode-card b { font-size: 13px; color: var(--text); }
+.mode-card small { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.mode-opt input:checked + .mode-card { border-color: var(--jade); background: var(--jade-dim); }
+.mode-opt input:focus-visible + .mode-card { outline: 2px solid var(--jade); outline-offset: 2px; }
+.gate-box { margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
+.gate-box.pass { border-color: rgba(70, 217, 162, .45); background: var(--jade-dim); color: var(--text); }
+.gate-box.fail { border-color: rgba(242, 114, 111, .6); background: var(--coral-dim); color: var(--text); }
+.gate-box strong { display: block; font-size: 13.5px; }
+.gate-box.fail strong { color: var(--coral); }
+.gate-box ul { margin: 6px 0 0; padding-left: 18px; }
+.gate-box li { margin: 2px 0; }
+.gate-box span { color: var(--muted); }
+.archive-summary { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+.archive-summary h2 { font-size: 14px; margin: 0 0 8px; }
+.archive-summary .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.archive-summary .card { padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); background: var(--panel-2); min-width: 0; }
+.archive-summary .k { font-size: 11px; color: var(--muted); }
+.archive-summary .v { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.archive-summary .warn { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--amber); }
+@media (max-width: 560px) {
+  .mode-pick { grid-template-columns: 1fr; }
+  .archive-summary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

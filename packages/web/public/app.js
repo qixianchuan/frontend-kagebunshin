@@ -77,7 +77,8 @@
     // 仅统计成功步骤，并配红色进度条；异常重复步骤也不能使失败进度达到 100%。
     if (job.status === "FAILED") {
       var done = (job.steps || []).filter(function (s) { return s.ok === true; }).length;
-      return Math.min(99, Math.max(8, Math.round((done / 3) * 100)));
+      var totalSteps = job.mode === "archive" ? 2 : 3;
+      return Math.min(99, Math.max(8, Math.round((done / totalSteps) * 100)));
     }
     var i = STATUS_ORDER.indexOf(job.status);
     if (i < 0) return 0;
@@ -89,6 +90,10 @@
     { key: "build", name: "生成分身" },
     { key: "verify", name: "比对还原度" },
   ];
+  var ARCHIVE_STAGES = [
+    { key: "capture", name: "镜像抓取" },
+    { key: "verify", name: "完整性检查" },
+  ];
 
   function renderSteps(job) {
     var ul = $("step-log");
@@ -96,8 +101,9 @@
     var byStep = {};
     (job.steps || []).forEach(function (s) { byStep[s.step] = s; });
     // 三个阶段是流水线的固定结构，不是数据：已完成/进行中来自后端 steps，
-    // 尚未开始的两行只是把「接下来还会做什么」摆出来，不编造耗时或进度。
-    STAGES.forEach(function (st) {
+    // 尚未开始的行只是把「接下来还会做什么」摆出来，不编造耗时或进度。
+    var stages = job.mode === "archive" ? ARCHIVE_STAGES : STAGES;
+    stages.forEach(function (st) {
       var s = byStep[st.key];
       var cls, tail;
       if (!s) {
@@ -190,13 +196,16 @@
     // 也不知道「综合」怎么来的。这里改名 + 补 title，并把算不出来的分项**隐藏**
     // 而不是显示成「—」（恒为横杠的数字只会让人以为在加载）。
     var pct = function (v) { return (Math.round(v * 1000) / 10).toFixed(1); };
+    var gateFailed = job.gate && job.gate.pass === false;
     var items = [
       {
         n: s.total,
         l: "综合评分",
-        grade: s.grade,
-        cls: gradeClass(s.grade),
-        title: "视觉 × 0.4 + 结构 × 0.3（交互/代码质量两项 MVP 未实现，权重自动归一化 → 视觉≈57%、结构≈43%）",
+        grade: gateFailed ? "未通过" : s.grade,
+        cls: gateFailed ? "lo" : gradeClass(s.grade),
+        title: gateFailed
+          ? "内容完整性门禁未通过（缺字/缺图）：分数不能作为可交付依据"
+          : "视觉 × 0.4 + 结构 × 0.3（交互/代码质量两项 MVP 未实现，权重自动归一化 → 视觉≈57%、结构≈43%）",
       },
       // s.pixel 已经是 0~100 的百分制；pct() 只用于 0~1 的 visual/structure
       ...(s.pixel == null ? [] : [{ n: s.pixel, l: "整页像素一致度", cls: "", title: "整页截图逐像素比对，未按区域加权" }]),
@@ -223,12 +232,75 @@
     });
   }
 
+  function renderGate(job) {
+    var box = $("gate-box");
+    var g = job.gate;
+    if (!g) { box.hidden = true; return; }
+    box.hidden = false;
+    box.className = "gate-box " + (g.pass ? "pass" : "fail");
+    box.replaceChildren();
+    box.appendChild(el("strong", null, g.pass ? "内容完整性门禁：通过" : "内容完整性门禁：未通过"));
+    if (g.pass) {
+      box.appendChild(el("span", null, job.mode === "archive" ? "资源下载与引用完整" : "文字、图片、SVG 与资源引用均通过检查"));
+      return;
+    }
+    var list = document.createElement("ul");
+    (g.failures || []).slice(0, 6).forEach(function (f) { list.appendChild(el("li", null, f)); });
+    box.appendChild(list);
+  }
+
+  function renderArchiveSummary(job) {
+    var box = $("archive-summary");
+    var a = job.archive;
+    box.replaceChildren();
+    if (!a) return;
+    box.appendChild(el("h2", null, "镜像副本信息"));
+    var cards = document.createElement("div");
+    cards.className = "cards";
+    [
+      ["资源成功", a.assetsOk],
+      ["资源失败", a.assetsFail],
+      ["超过上限跳过", a.assetsSkipped],
+      ["页面引用总数", a.totalRefs],
+      ["引用下载失败", a.failedDownload],
+      ["锚点本地化", a.anchorsLocalized + " / " + a.anchors],
+    ].forEach(function (pair) {
+      var c = document.createElement("div");
+      c.className = "card";
+      c.appendChild(el("div", "k", pair[0]));
+      c.appendChild(el("div", "v", String(pair[1])));
+      cards.appendChild(c);
+    });
+    box.appendChild(cards);
+    if (a.warnings && a.warnings.length) {
+      var ul = document.createElement("ul");
+      ul.className = "warn";
+      a.warnings.slice(0, 6).forEach(function (w) { ul.appendChild(el("li", null, w)); });
+      box.appendChild(ul);
+    }
+  }
+
   function renderArtifacts(job) {
     var a = $("artifacts");
     a.replaceChildren();
     var files = job.artifacts || {};
     var base = "/files/" + encodeURIComponent(job.id) + "/";
     var entry = files.html || "";
+    var isArchive = job.mode === "archive";
+    renderGate(job);
+    $("score-row").hidden = isArchive;
+    $("score-scope").hidden = isArchive;
+    $("page-checks-sec").hidden = isArchive;
+    $("review-sec").hidden = isArchive;
+    $("archive-summary").hidden = !isArchive;
+    if (isArchive) {
+      renderArchiveSummary(job);
+      $("entry-guide-text").textContent = "下载 ZIP 解压后，用本地 HTTP 服务打开";
+      $("entry-tip").textContent = "（镜像保留原站脚本，ES Module 不能用 file:// 直接双击）。";
+    } else {
+      $("entry-guide-text").textContent = "完整解压 ZIP 后，打开";
+      $("entry-tip").textContent = "请保留样式和素材目录。";
+    }
     [$("preview-btn"), $("score-preview")].forEach(function (btn) {
       btn.hidden = !entry;
       if (entry) btn.href = base + entry;
@@ -237,21 +309,22 @@
     $("entry-file").textContent = entry.replace(/^out\//, "");
     $("entry-guide").hidden = !entry;
     $("download-btn").href = "/api/jobs/" + encodeURIComponent(job.id) + "/download";
-    $("handoff-shot").closest("figure").hidden = !entry;
-    if (entry) $("handoff-shot").src = base + "out/render.png";
+    $("handoff-shot").closest("figure").hidden = !entry || isArchive;
+    if (entry && !isArchive) $("handoff-shot").src = base + "out/render.png";
     else $("handoff-shot").removeAttribute("src");
-    $("handoff-score").textContent = job.score ? job.score.total + " · " + job.score.grade : "";
+    $("handoff-score").textContent = isArchive
+      ? (job.gate ? (job.gate.pass ? "镜像副本 · 完整性通过" : "镜像副本 · 完整性未通过") : "镜像副本")
+      : (job.score ? job.score.total + " · " + (job.gate && job.gate.pass === false ? "未通过完整性" : job.score.grade) : "");
     $("handoff-url").textContent = job.url || "";
-    setupReview(base, files);
-    showPageChecks(job, files.report && base + files.report);
+    if (!isArchive) {
+      setupReview(base, files);
+      showPageChecks(job, files.report && base + files.report);
+    }
     if (!job.artifacts) return;
 
-    var rows = [
-      ["HTML", job.artifacts.html],
-      ["CSS", job.artifacts.css],
-      ["还原度报告", job.artifacts.report],
-      ["差异热力图", job.artifacts.diffPng],
-    ];
+    var rows = isArchive
+      ? [["HTML", files.html], ["镜像元信息", files.meta]]
+      : [["HTML", job.artifacts.html], ["CSS", job.artifacts.css], ["还原度报告", job.artifacts.report], ["差异热力图", job.artifacts.diffPng]];
     rows.forEach(function (r) {
       if (!r[1]) return;
       var d = document.createElement("div");
@@ -326,7 +399,8 @@
 
     if (job.status === "S2" && !job.singlePage) renderCaptureCards(job);
     if (job.status === "S4") {
-      renderScore(job);
+      if ($("result-title")) $("result-title").textContent = job.mode === "archive" ? "镜像影分身" : "分身评分";
+      if (job.mode !== "archive") renderScore(job);
       renderArtifacts(job);
     }
 
@@ -382,21 +456,24 @@
     $("start-btn").disabled = $("use-example").disabled = pending;
     $("act-retry").disabled = $("act-fallback").disabled = pending;
     $("url-input").readOnly = pending;
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="job-mode"]'), function (r) { r.disabled = pending; });
   }
 
   /** 提交任务（表单与「重试」共用） */
-  function submitJob(url) {
+  function submitJob(url, mode) {
     if ($("start-btn").disabled) return;
     var err = $("url-error");
     clearUrlError();
     opening++;
     $("recent-error").hidden = true;
     setSubmitting(true);
+    var picked = document.querySelector('input[name="job-mode"]:checked');
+    var chosen = mode || (picked && picked.value) || "archive";
     var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
     return fetch("/api/jobs", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: url }),
+      body: JSON.stringify({ url: url, mode: chosen }),
       signal: signal,
     })
       .then(function (res) {
@@ -494,7 +571,9 @@
             updated.title = new Date(j.updatedAt).toLocaleString();
             btn.appendChild(updated);
           }
-          if (j.score) btn.appendChild(el("span", "recent-score", String(j.score.total)));
+          if (j.gate && j.gate.pass === false) btn.appendChild(el("span", "recent-score", "完整性未通过"));
+          else if (j.mode === "archive") btn.appendChild(el("span", "recent-score", "镜像"));
+          else if (j.score) btn.appendChild(el("span", "recent-score", String(j.score.total)));
           btn.addEventListener("click", function () { openJob(j.id); });
           li.appendChild(btn);
           ul.appendChild(li);
@@ -535,6 +614,8 @@
   $("new-job").addEventListener("click", function () {
     state = { jobId: null, current: null, es: null, skippedScreen3: false };
     $("step-log").replaceChildren();
+    var archiveOpt = document.querySelector('input[name="job-mode"][value="archive"]');
+    if (archiveOpt) archiveOpt.checked = true;
     backToInput("");
   });
   $("act-retry").addEventListener("click", function () {
@@ -546,7 +627,7 @@
     if (code.indexOf("CAPTURE_FAILED") === 0 || !job.url) {
       backToInput(job.url || "");
     } else {
-      submitJob(job.url);
+      submitJob(job.url, job.mode || "rebuild");
     }
   });
   $("act-fallback").addEventListener("click", function () {

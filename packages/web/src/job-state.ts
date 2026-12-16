@@ -16,6 +16,33 @@
 
 export type JobStatus = "S0" | "S1" | "S2" | "S3" | "S4" | "FAILED";
 
+/**
+ * 生成方式：
+ * - archive：镜像影分身（第 102 轮起的默认主路线）——原样存档原站 DOM/资源/脚本
+ * - rebuild：可编辑重建（旧主路线）——反推静态 HTML+CSS，可改性高但会丢字丢图
+ */
+export type JobMode = "archive" | "rebuild";
+
+/** 内容完整性门禁摘要（rebuild 来自 report.contentGate；archive 来自资源/引用统计） */
+export interface IntegrityGate {
+  pass: boolean;
+  failures: string[];
+}
+
+/** 镜像模式的归档统计（给界面展示用） */
+export interface ArchiveSummary {
+  htmlRel: string;
+  assetsOk: number;
+  assetsFail: number;
+  assetsSkipped: number;
+  totalRefs: number;
+  failedDownload: number;
+  anchors: number;
+  anchorsLocalized: number;
+  anchorsToOrigin: number;
+  warnings: string[];
+}
+
 /** 每一步的耗时与产物，供前端展示「我们干了什么」 */
 export interface StepRecord {
   step: "capture" | "build" | "verify";
@@ -29,6 +56,8 @@ export interface StepRecord {
 export interface JobState {
   id: string;
   url: string;
+  /** 缺省视为 rebuild（兼容旧任务与旧调用方）；第 102 轮起 Web 新建默认 archive */
+  mode?: JobMode;
   status: JobStatus;
   /** 单调递增，SSE 用它做断线重连后的增量拉取（Last-Event-ID） */
   seq: number;
@@ -49,6 +78,10 @@ export interface JobState {
     /** 出路 2：降级/跳过某步 */
     actionFallback: string;
   };
+  /** 内容完整性门禁（S4 后填充；旧任务/旧恢复可能没有） */
+  gate?: IntegrityGate;
+  /** 镜像模式的归档统计（仅 mode=archive） */
+  archive?: ArchiveSummary;
   /** 产物相对路径（相对该 job 目录），完成后填充 */
   artifacts?: {
     html?: string;
@@ -56,8 +89,10 @@ export interface JobState {
     report?: string;
     diffPng?: string;
     shots?: string[];
+    /** archive.meta.json */
+    meta?: string;
   };
-  /** 评分摘要（S4 后填充；磁盘恢复的任务没有原始整页像素分，故 pixel 可为 null） */
+  /** 评分摘要（S4 后填充；磁盘恢复的任务没有原始整页像素分，故 pixel 可为 null；镜像模式没有像素评分） */
   score?: {
     total: number;
     grade: string;

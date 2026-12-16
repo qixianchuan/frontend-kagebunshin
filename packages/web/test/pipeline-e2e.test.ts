@@ -84,8 +84,18 @@ async function waitForTerminal(jobId: string, timeoutMs: number): Promise<{ last
   return { last, events };
 }
 
-describe("Web 工作台 · 真实端到端（R64）", () => {
-  it("POST → 采集 → SSE 推进 → 终态 S4 → 下载 zip 可解压且含产物", async () => {
+describe("Web 工作台 · 真实端到端（R64 / 第 102 轮默认镜像）", () => {
+  it("非法 mode 在启动浏览器前被 400 拒绝", async () => {
+    const bad = await fetch(`${base}/api/jobs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://example.com", mode: "bogus" }),
+    });
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).toContain("mode");
+  });
+
+  it("POST（不传 mode，默认 archive）→ 镜像抓取 → SSE 推进 → 终态 S4 → 下载 zip 可解压且含镜像产物", async () => {
     const r = await fetch(`${base}/api/jobs`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -96,8 +106,9 @@ describe("Web 工作台 · 真实端到端（R64）", () => {
       return void expect(true).toBe(true);
     }
     expect(r.status).toBe(201);
-    const created = (await r.json()) as { id: string; status: string };
+    const created = (await r.json()) as { id: string; status: string; mode: string };
     expect(created.id).toMatch(/^\d{14}-[0-9a-f]{8}$/);
+    expect(created.mode).toBe("archive");
     expect(["S0", "S1"]).toContain(created.status);
 
     const { last, events } = await waitForTerminal(created.id, 150_000);
@@ -109,21 +120,22 @@ describe("Web 工作台 · 真实端到端（R64）", () => {
 
     // ① 状态机确实推进了（不是一步跳到终态）
     expect(events).toBeGreaterThanOrEqual(3);
-    expect(last.status, JSON.stringify(last.failure ?? last.message)).toBe("S4");
+    expect(last!.status, JSON.stringify(last!.failure ?? last!.message)).toBe("S4");
+    expect(last!.mode).toBe("archive");
 
-    // ② 评分卡有值
-    const score = last.score as Record<string, unknown>;
-    expect(typeof score.total).toBe("number");
-    expect(score.total as number).toBeGreaterThan(80);
+    // ② 镜像模式给出内容完整性门禁与归档摘要（没有像素评分）
+    expect(last!.gate).toMatchObject({ pass: true });
+    const archive = last!.archive as Record<string, unknown>;
+    expect(archive.assetsOk as number).toBeGreaterThan(0);
 
-    // ③ 产物清单指向真实存在的路径
-    const artifacts = last.artifacts as Record<string, unknown>;
-    expect(artifacts.html).toBeTruthy();
+    // ③ 产物清单指向真实存在的镜像入口（site/...，不再是 out/...）
+    const artifacts = last!.artifacts as Record<string, unknown>;
+    expect(artifacts.html).toMatch(/^site\/.*\.html$/);
     const f = await fetch(`${base}/files/${created.id}/${artifacts.html}`);
     expect(f.status).toBe(200);
     expect(await f.text()).toContain("<!DOCTYPE html>");
 
-    // ④ 下载 zip 并**真的解压**，检查关键文件齐全
+    // ④ 下载 zip 并**真的解压**，检查镜像入口与说明齐全
     const dl = await fetch(`${base}/api/jobs/${created.id}/download`);
     expect(dl.status).toBe(200);
     expect(dl.headers.get("content-type")).toContain("application/zip");
@@ -134,9 +146,10 @@ describe("Web 工作台 · 真实端到端（R64）", () => {
     const names = Object.keys(zip.files);
     expect(names).toContain("如何查看.txt");
     expect(names.some((n) => n.endsWith("index.html"))).toBe(true);
-    // 说明文件里必须写对真实入口名（曾经写死 index.html，实际是 quick-start.html）
+    // 镜像副本保留原站脚本：说明必须提示用本地 HTTP 服务，而不是「双击打开」
     const readme = await zip.file("如何查看.txt")!.async("string");
-    expect(readme).toMatch(/双击\s*\S*index\.html/);
+    expect(readme).toMatch(/http:\/\/localhost:8000\//);
+    expect(readme).not.toMatch(/双击\s*\S*index\.html/);
     // 配置的根目录必须同时用于写入和恢复，不能只在内存中指向默认 jobs。
     expect((await stat(path.join(root, created.id, String(artifacts.html)))).isFile()).toBe(true);
     server.closeAllConnections();
@@ -146,7 +159,40 @@ describe("Web 工作台 · 真实端到端（R64）", () => {
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const restored = await fetch(`${base}/api/jobs/${created.id}`);
     expect(restored.status).toBe(200);
-    expect(((await restored.json()) as { status: string }).status).toBe("S4");
+    const restoredJob = (await restored.json()) as { status: string; mode?: string; artifacts?: { html?: string } };
+    expect(restoredJob.status).toBe("S4");
+    // 第 102 轮：镜像任务也能从磁盘恢复，且入口仍在 site/ 下
+    expect(restoredJob.mode).toBe("archive");
+    expect(restoredJob.artifacts?.html).toMatch(/^site\/.*\.html$/);
+    online = true;
+  }, 180_000);
+
+  it("显式 mode=rebuild：仍走可编辑重建 + 像素评分，并带内容完整性门禁", async () => {
+    const r = await fetch(`${base}/api/jobs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://example.com", mode: "rebuild" }),
+    }).catch(() => null);
+    if (!r) {
+      online = false;
+      return void expect(true).toBe(true);
+    }
+    expect(r.status).toBe(201);
+    const created = (await r.json()) as { id: string; mode: string };
+    expect(created.mode).toBe("rebuild");
+    const { last } = await waitForTerminal(created.id, 150_000);
+    expect(last!.status, JSON.stringify(last!.failure ?? last!.message)).toBe("S4");
+    expect(last!.mode).toBe("rebuild");
+    expect(last!.gate).toMatchObject({ pass: true });
+    const score = last!.score as Record<string, unknown>;
+    expect(typeof score.total).toBe("number");
+    expect(score.total as number).toBeGreaterThan(80);
+    const artifacts = last!.artifacts as Record<string, unknown>;
+    expect(artifacts.html).toMatch(/^out\//);
+    const dl = await fetch(`${base}/api/jobs/${created.id}/download`);
+    const zip = await JSZip.loadAsync(Buffer.from(await dl.arrayBuffer()));
+    const readme = await zip.file("如何查看.txt")!.async("string");
+    expect(readme).toMatch(/双击\s*\S*index\.html/);
     online = true;
   }, 180_000);
 });
