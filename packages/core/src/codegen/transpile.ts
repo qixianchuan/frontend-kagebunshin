@@ -1030,6 +1030,9 @@ export async function transpile(
     const reset = resetDeclsFor(node);
     if (reset.length > 0) filtered.unshift(...reset);
     if (node.visHidden) filtered.push("visibility:hidden");
+    // 受控隐藏面板（toggleHidden 且是 aria-controls 目标）初始仍应隐藏，
+    // 即使走 flow 渲染也要发 display:none（renderNode 分支同样处理）。
+    if (node.toggleHidden && isControlled(node)) filtered.push("display:none");
 
     const cls = makeClassName(node);
     const tpl = templateMap.get(node.id);

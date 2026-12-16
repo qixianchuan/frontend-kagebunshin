@@ -242,6 +242,41 @@ describe("transpile · 折叠组件", () => {
       expect(await link.isVisible()).toBe(false);
     } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
   });
+
+  it("折叠面板内直接文字与子元素混排：走 flow，文字保留且随面板显隐", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-toggle-flow-"));
+    const browser = await launchBrowser("chrome");
+    try {
+      const fixture = makeFixture();
+      fixture.nodes = [
+        { id: "n0", parent: null, depth: 0, tag: "button", text: "菜单", domId: "menu-btn",
+          ariaControls: "menu-panel", ariaExpanded: "false", rect: [20,20,120,30], style: {} },
+        { id: "n1", parent: null, depth: 0, tag: "div", domId: "menu-panel", toggleHidden: true,
+          rect: [20,60,200,40], style: { position: "absolute" },
+          flow: { runs: [{ k: "t", s: "隐藏的面板内容 " }, { k: "n", id: "n2" }] } },
+        { id: "n2", parent: 1, depth: 1, tag: "a", text: "点我", href: "https://demo.com/x",
+          toggleHidden: true, rect: [130,70,60,20], style: {} },
+      ];
+      fixture.assets = [];
+      await writeFile(path.join(dir, "capture.json"), JSON.stringify(fixture));
+      const output = await transpile(dir, { flow: true });
+      const html = await readFile(output.htmlPath, "utf8");
+      expect(html).toContain('id="menu-panel"');
+      expect(html).toContain("隐藏的面板内容");
+
+      const context = await browser.newContext({ offline: true });
+      const page = await context.newPage();
+      const { pathToFileURL } = await import("node:url");
+      await page.goto(pathToFileURL(output.htmlPath).href);
+      const panel = page.locator("#menu-panel");
+      expect(await panel.isVisible()).toBe(false);
+      await page.locator("#menu-btn").click();
+      expect(await panel.isVisible()).toBe(true);
+      expect(await panel.innerText()).toContain("隐藏的面板内容");
+      expect(await page.evaluate(() => !!document.querySelector("#menu-panel a"))).toBe(true);
+      expect(await page.locator("#menu-panel a").innerText()).toBe("点我");
+    } finally { await browser.close(); await rm(dir, {recursive:true, force:true}); }
+  });
 });
 
 describe("transpile", () => {
