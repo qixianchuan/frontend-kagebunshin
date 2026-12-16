@@ -395,6 +395,48 @@ describe("EXTRACT_SCRIPT · 折叠受控面板补采", () => {
   });
 });
 
+describe("EXTRACT_SCRIPT · SVG 图形与定义属性（第 106 轮）", () => {
+  it("rect/circle/polygon/use 与 defs 内 gradient/stop 都被采集，几何与引用属性保留", async () => {
+    const nodes = await extract(`<body>
+      <svg width="120" height="60" viewBox="0 0 120 60" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="g1" x1="0" x2="1">
+            <stop offset="0" stop-color="#ff0000"></stop>
+            <stop offset="1" style="stop-color:#0000ff"></stop>
+          </linearGradient>
+          <clipPath id="c1"><rect x="0" y="0" width="10" height="10"></rect></clipPath>
+        </defs>
+        <g transform="translate(4 5)">
+          <rect x="2" y="3" width="20" height="10" rx="2" fill="url(#g1)"></rect>
+          <circle cx="50" cy="20" r="8" fill="rgb(1, 2, 3)"></circle>
+          <polygon points="70,10 90,10 80,30"></polygon>
+          <use href="#shape" x="5"></use>
+        </g>
+      </svg>
+    </body>`);
+    const rect = nodes.find((n) => n.tag === "rect" && (n.svgAttrs as Record<string, string> | undefined)?.width === "20");
+    expect(rect?.svgAttrs).toMatchObject({ x: "2", y: "3", width: "20", height: "10", rx: "2" });
+    expect(String(rect?.svgFill)).toContain("url");
+    const circle = nodes.find((n) => n.tag === "circle");
+    expect(circle?.svgAttrs).toMatchObject({ cx: "50", cy: "20", r: "8" });
+    expect(circle?.svgFill).toMatch(/rgb\(1, 2, 3\)/);
+    const polygon = nodes.find((n) => n.tag === "polygon");
+    expect(polygon?.svgAttrs).toMatchObject({ points: "70,10 90,10 80,30" });
+    const g = nodes.find((n) => n.tag === "g");
+    expect(g?.svgAttrs).toMatchObject({ transform: "translate(4 5)" });
+    const use = nodes.find((n) => n.tag === "use");
+    expect(use?.svgAttrs).toMatchObject({ href: "#shape", x: "5" });
+    // defs 内的零尺寸定义元素不能被「无尺寸无文字」剪掉
+    const grad = nodes.find((n) => n.tag === "lineargradient" && (n.svgAttrs as Record<string, string> | undefined)?.id === "g1");
+    expect(grad?.svgAttrs).toMatchObject({ x1: "0", x2: "1" });
+    const stops = nodes.filter((n) => n.tag === "stop");
+    expect(stops.length).toBe(2);
+    expect((stops[0]?.svgAttrs as Record<string, string>).offset).toBe("0");
+    expect((stops[1]?.svgAttrs as Record<string, string>)["stop-color"]).toMatch(/rgb\(0, 0, 255\)/);
+    expect(nodes.some((n) => n.tag === "clippath" && (n.svgAttrs as Record<string, string> | undefined)?.id === "c1")).toBe(true);
+  });
+});
+
 describe("EXTRACT_SCRIPT · 伪元素的字距与右外边距（R24 / docs/87）", () => {
   it("::before 的 letter-spacing 与 margin-right 都要采到（否则 `>>>` 挤字+被裁）", async () => {
     // python.org 原样式：.readmore:before{content:">>>";margin-right:.25em}

@@ -38,6 +38,31 @@ export const EXTRACT_SCRIPT = `(() => {
     SCRIPT:1, STYLE:1, LINK:1, META:1, TITLE:1, HEAD:1, NOSCRIPT:1,
     TEMPLATE:1, BASE:1, COLGROUP:1, COL:1
   };
+  // 第 106 轮：SVG 图形与定义元素的属性白名单。
+  // computed style 拿不到几何/引用属性（rect 的 width/height、circle 的 r、
+  // polygon 的 points、use/gradient 的 href），只能从 DOM attribute 采。
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const SVG_ATTRS_BASE = ['id','transform','opacity','fill-rule','clip-rule','stroke-linecap','stroke-linejoin','stroke-dasharray','stroke-opacity','fill-opacity','clip-path','mask','filter','color'];
+  const SVG_ATTRS_BY_TAG = {
+    rect: ['x','y','width','height','rx','ry','pathLength'],
+    circle: ['cx','cy','r','pathLength'],
+    ellipse: ['cx','cy','rx','ry','pathLength'],
+    line: ['x1','y1','x2','y2','pathLength'],
+    polyline: ['points','pathLength'],
+    polygon: ['points','pathLength'],
+    use: ['href','x','y','width','height'],
+    clippath: ['clipPathUnits'],
+    mask: ['maskUnits','maskContentUnits','x','y','width','height'],
+    symbol: ['viewBox','preserveAspectRatio'],
+    pattern: ['x','y','width','height','viewBox','preserveAspectRatio','patternUnits','patternContentUnits'],
+    filter: ['filterUnits','x','y','width','height'],
+    lineargradient: ['gradientUnits','gradientTransform','x1','y1','x2','y2','spreadMethod','href'],
+    radialgradient: ['gradientUnits','gradientTransform','cx','cy','r','fx','fy','fr','spreadMethod','href'],
+    stop: ['offset','stop-color','stop-opacity'],
+    // viewBox 单独存 node.viewBox（避免与 svgAttrs 重复输出）
+    svg: ['preserveAspectRatio']
+  };
+  const SVG_GRAPHIC_TAGS = { path:1, rect:1, circle:1, ellipse:1, line:1, polyline:1, polygon:1, use:1 };
 
   const nodes = [];
   const assets = [];
@@ -329,7 +354,12 @@ export const EXTRACT_SCRIPT = `(() => {
       if (cn && cn.nodeType === 3) ownText += cn.nodeValue || '';
     }
     const directText = ownText.trim();
-    if ((w <= 0 || h <= 0) && el.children.length === 0 && !directText) { hidden++; return; }
+    const tagLower = tag.toLowerCase();
+    const isSvgEl = el.namespaceURI === SVG_NS;
+    // 第 106 轮：SVG 元素（defs/clipPath/gradient/stop、引用未定义 symbol 的 use 等）
+    // 包围盒常为 0×0，但它们携带几何/引用属性，不在渲染树里也可能被别的节点引用。
+    // 不能按「无尺寸无文字」剪掉，否则 use/clipPath/gradient 引用全断。
+    if ((w <= 0 || h <= 0) && el.children.length === 0 && !directText && !isSvgEl) { hidden++; return; }
 
     idx++;
     const myIdx = idx;
@@ -412,13 +442,6 @@ export const EXTRACT_SCRIPT = `(() => {
       // 8000 的依据：实测全站最长 2974，留 2.7 倍余量；再长的是极罕见的手绘
       // 地图级路径，那种即便截断也只是少一个装饰图形。
       if (d) node.d = d.length <= 8000 ? d : d.slice(0, 8000);
-      // 记录 fill/stroke：SVG path 的可见性完全取决于这两个属性。
-      // 实心图标靠 fill，描边图标靠 stroke + fill:none，两者渲染结果天差地别。
-      // 用 computedStyle 取（会把继承/样式表的最终值算准，比 getAttribute 可靠）。
-      var pcs = getComputedStyle(el);
-      if (pcs.fill) node.svgFill = pcs.fill;
-      if (pcs.stroke && pcs.stroke !== 'none') node.svgStroke = pcs.stroke;
-      if (pcs.strokeWidth && pcs.stroke !== 'none') node.svgStrokeWidth = pcs.strokeWidth;
     } else if (tag === 'SVG' || tag === 'svg') {
       var vb = el.getAttribute('viewBox');
       if (vb) node.viewBox = vb.slice(0, 100);
@@ -438,6 +461,48 @@ export const EXTRACT_SCRIPT = `(() => {
       // allowtransparency / scrolling 影响外观，值得留
       var ifrScroll = el.getAttribute('scrolling');
       if (ifrScroll) node.style['-kage-iframe-scrolling'] = ifrScroll;
+    }
+
+    // 第 106 轮：采集 SVG 图形/定义元素属性 + 所有图形元素的 computed fill/stroke。
+    // path 的 d 仍单独采集；这里补 rect/circle/polygon/use/defs/gradient/stop。
+    if (isSvgEl) {
+      var svgA = {};
+      var svgKeys = SVG_ATTRS_BASE.concat(SVG_ATTRS_BY_TAG[tagLower] || []);
+      for (var ak = 0; ak < svgKeys.length; ak++) {
+        var sk = svgKeys[ak];
+        var sv = el.getAttribute(sk);
+        if (sv === null) continue;
+        if (sk === 'href') {
+          // 只接受同文档片段引用，挡掉外链与脚本协议
+          if (sv.charAt(0) !== '#') continue;
+        }
+        if (sk === 'id') sv = sv.slice(0, 100);
+        else if (sk === 'points') sv = sv.slice(0, 8000);
+        else sv = sv.slice(0, 500);
+        if (sv !== '') svgA[sk] = sv;
+      }
+      if ((tagLower === 'use' || tagLower === 'lineargradient' || tagLower === 'radialgradient') && !svgA.href) {
+        var xh = el.getAttribute('xlink:href');
+        if (xh && xh.charAt(0) === '#' && xh.length <= 500) svgA.href = xh;
+      }
+      var scs = getComputedStyle(el);
+      if (tagLower === 'stop') {
+        if (!svgA['stop-color'] && scs.stopColor) svgA['stop-color'] = scs.stopColor;
+        if (!svgA['stop-opacity'] && scs.stopOpacity && scs.stopOpacity !== '1') svgA['stop-opacity'] = scs.stopOpacity;
+      }
+      if (SVG_GRAPHIC_TAGS[tagLower] === 1) {
+        if (scs.fill) node.svgFill = scs.fill;
+        if (scs.stroke && scs.stroke !== 'none') node.svgStroke = scs.stroke;
+        if (scs.strokeWidth && scs.stroke !== 'none') node.svgStrokeWidth = scs.strokeWidth;
+        if (!svgA['fill-rule'] && scs.fillRule && scs.fillRule !== 'nonzero') svgA['fill-rule'] = scs.fillRule;
+        if (!svgA['clip-rule'] && scs.clipRule && scs.clipRule !== 'nonzero') svgA['clip-rule'] = scs.clipRule;
+        if (!svgA['stroke-linecap'] && scs.strokeLinecap && scs.strokeLinecap !== 'butt') svgA['stroke-linecap'] = scs.strokeLinecap;
+        if (!svgA['stroke-linejoin'] && scs.strokeLinejoin && scs.strokeLinejoin !== 'miter') svgA['stroke-linejoin'] = scs.strokeLinejoin;
+        if (!svgA['stroke-dasharray'] && scs.strokeDasharray && scs.strokeDasharray !== 'none') svgA['stroke-dasharray'] = scs.strokeDasharray;
+        if (!svgA['fill-opacity'] && scs.fillOpacity && scs.fillOpacity !== '1') svgA['fill-opacity'] = scs.fillOpacity;
+        if (!svgA['stroke-opacity'] && scs.strokeOpacity && scs.strokeOpacity !== '1') svgA['stroke-opacity'] = scs.strokeOpacity;
+      }
+      if (Object.keys(svgA).length > 0) node.svgAttrs = svgA;
     }
 
     const bg = cs.backgroundImage;

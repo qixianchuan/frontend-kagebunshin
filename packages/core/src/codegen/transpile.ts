@@ -16,6 +16,51 @@ import { safeRelPath, isInsideDir } from "../util/pathsafe";
 import { isSafeLinkHref, isSafeResourceSrc } from "../util/urlattr";
 import { toggleOf, renderToggleScript, type ToggleSpec } from "./toggle";
 
+/** 第 106 轮：SVG 图形/定义标签的规范大小写映射（采集侧 tag 统一小写） */
+const SVG_TAG_CANON: Record<string, string> = {
+  defs: "defs",
+  clippath: "clipPath",
+  mask: "mask",
+  symbol: "symbol",
+  lineargradient: "linearGradient",
+  radialgradient: "radialGradient",
+  stop: "stop",
+  pattern: "pattern",
+  filter: "filter",
+  rect: "rect",
+  circle: "circle",
+  ellipse: "ellipse",
+  line: "line",
+  polyline: "polyline",
+  polygon: "polygon",
+  use: "use",
+};
+/** 会真正画出像素的 SVG 图形标签（需要补 fill/stroke） */
+const SVG_SHAPE_TAGS = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use"]);
+/**
+ * SVG 原生图形/定义标签不能走 HTML 盒模型 CSS：
+ * `emitStyle` 会写 position:absolute + left/top + width/height，这些声明对 rect/circle
+ * 的 CSS 几何属性（width/height）会覆盖 SVG 属性并破坏形状，所以这些标签只输出属性。
+ */
+const SVG_STYLELESS_TAGS = new Set([
+  "rect", "circle", "ellipse", "line", "polyline", "polygon", "use",
+  "defs", "clipPath", "mask", "symbol", "linearGradient", "radialGradient",
+  "stop", "pattern", "filter",
+]);
+/** 允许从 IR 写进产物 SVG 的属性白名单（读侧二次防线） */
+const SVG_ATTR_ALLOW = new Set([
+  "id", "transform", "opacity", "fill-rule", "clip-rule", "stroke-linecap",
+  "stroke-linejoin", "stroke-dasharray", "stroke-opacity", "fill-opacity",
+  "clip-path", "mask", "filter", "color",
+  "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2",
+  "points", "href", "pathLength",
+  "viewBox", "preserveAspectRatio",
+  "gradientUnits", "gradientTransform", "fx", "fy", "fr", "spreadMethod",
+  "offset", "stop-color", "stop-opacity",
+  "clipPathUnits", "maskUnits", "maskContentUnits",
+  "patternUnits", "patternContentUnits", "filterUnits",
+]);
+
 /** 这些样式在「直译」阶段必须丢掉，否则会把渲染再偏一次 */
 const SKIP_STYLE = new Set([
   "position", "top", "right", "bottom", "left",
@@ -531,6 +576,23 @@ export async function transpile(
     if (t === "path") return node.d ? "path" : "div";
     // SVG 分组：必须给真 <g>，否则子 path 被包进 div 后不会渲染（第104轮 example.com 书本图标实测）
     if (t === "g") return "g";
+    // 第 106 轮：SVG 图形/定义标签输出真标签（几何/引用属性来自采集的 svgAttrs）。
+    // 缺关键几何属性的退化节点仍回退 div，避免产出不可见的空壳形状。
+    const svgCanon = SVG_TAG_CANON[t];
+    if (svgCanon) {
+      const a = node.svgAttrs;
+      if (t === "defs") return "defs";
+      if (t === "rect") return a?.width !== undefined && a?.height !== undefined ? "rect" : "div";
+      if (t === "circle") return a?.r !== undefined ? "circle" : "div";
+      if (t === "ellipse") return a?.rx !== undefined && a?.ry !== undefined ? "ellipse" : "div";
+      if (t === "line") {
+        return a?.x1 !== undefined && a?.y1 !== undefined && a?.x2 !== undefined && a?.y2 !== undefined ? "line" : "div";
+      }
+      if (t === "polyline" || t === "polygon") return a?.points !== undefined ? svgCanon : "div";
+      if (t === "use") return a?.href?.startsWith("#") ? "use" : "div";
+      if (t === "stop") return a?.["stop-color"] !== undefined || a?.offset !== undefined ? "stop" : "div";
+      return a?.id !== undefined ? svgCanon : "div";
+    }
     if (SAFE_SEMANTIC_TAGS.has(t)) return t;
     return "div";
   };
@@ -597,6 +659,22 @@ export async function transpile(
 
   const toggleSpecs: ToggleSpec[] = [];
   /** 仅将目标存在的同页链接本地化；跨页、外链、mailto 保持源站语义。 */
+  /** 第 106 轮：把采集到的 SVG 属性按白名单渲染为 HTML 属性（读侧二次校验） */
+  const renderSvgAttrs = (node: KageNode): string => {
+    let out = "";
+    if (!node.svgAttrs) return out;
+    for (const [k, v] of Object.entries(node.svgAttrs)) {
+      if (!SVG_ATTR_ALLOW.has(k)) continue;
+      if (typeof v !== "string" || v.length === 0 || v.length > 8000) continue;
+      // 属性值里出现引号/尖括号不是合法 SVG 几何/引用值，直接丢弃（转义之外再加一道）
+      if (/["<>]/.test(v)) continue;
+      if (k === "href" && !v.startsWith("#")) continue;
+      if ((k === "clip-path" || k === "mask" || k === "filter") && v !== "none" && !/^url\(["']?#[\w.-]+["']?\)$/.test(v.trim())) continue;
+      out += ` ${k}="${esc(v)}"`;
+    }
+    return out;
+  };
+
   const renderExtraAttrs = (node: KageNode): string => {
     const t = node.tag.toLowerCase();
     const toggle = toggleOf(node);
@@ -615,23 +693,33 @@ export async function transpile(
     // SVG：viewBox 决定坐标系，d 决定形状。两者都从采集的 IR 来。
     // 注意 <path> 必须放在 <svg> 内部才有意义——采集时 path 的 parent 就是 svg，
     // 所以渲染树形时会自然嵌套（前提是该 svg 被认作 flex 容器或顶层兄弟）。
-    if (t === "svg" && node.viewBox) {
-      return ` viewBox="${esc(node.viewBox)}" xmlns="http://www.w3.org/2000/svg"`;
+    const svgAttrs = renderSvgAttrs(node);
+    if (t === "svg") {
+      // viewBox 只从 node.viewBox 输出一次（旧版/手工 IR 若只在 svgAttrs 里也兜底取用）
+      const rawVb = node.viewBox ?? node.svgAttrs?.viewBox;
+      const vb = rawVb ? ` viewBox="${esc(rawVb)}"` : "";
+      // 去掉 renderSvgAttrs 已输出的 viewBox，避免同一属性出现两次
+      const dedupAttrs = svgAttrs.replace(/ viewBox="[^"]*"/g, "");
+      return `${vb} xmlns="http://www.w3.org/2000/svg"${dedupAttrs}`;
     }
-    if (t === "path" && node.d) {
+    const isRealSvgNode = t === "g" || t === "path" || SVG_TAG_CANON[t] !== undefined;
+    // 第 106 轮：path/rect/circle/ellipse/line/polyline/polygon/use 统一补 fill/stroke；
+    // 几何/引用属性来自 svgAttrs（path 的 d 仍来自 node.d 以兼容旧快照）。
+    if (SVG_SHAPE_TAGS.has(t)) {
+      let attrs = svgAttrs;
+      if (t === "path" && node.d) attrs = ` d="${esc(node.d)}"` + attrs;
       // fill / stroke 必须用采集到的真实值，**不能写死 currentColor**。
-      //
       // 实测踩到的坑：搜索放大镜是「描边图标」（fill:none + stroke:rgba(60,60,60,.7)
       // + stroke-width:1.6px），写死 fill="currentColor" 会把它填成实心圆点。
-      // 原站 SVG 有 6 种 fill/stroke 组合，必须逐个还原。
-      const fill = node.svgFill ?? "currentColor";
-      let attrs = ` d="${esc(node.d)}" fill="${esc(fill)}"`;
+      const fill = node.svgFill ?? (t === "path" ? "currentColor" : "");
+      if (fill) attrs += ` fill="${esc(fill)}"`;
       if (node.svgStroke) {
         attrs += ` stroke="${esc(node.svgStroke)}"`;
         if (node.svgStrokeWidth) attrs += ` stroke-width="${esc(node.svgStrokeWidth)}"`;
       }
       return attrs;
     }
+    if (node.svgAttrs && isRealSvgNode) return svgAttrs;
     return foldAttr;
   };
 
@@ -1254,24 +1342,32 @@ export async function transpile(
 
   // 样式必须在递归之前发：class 编号 k1..kN 的顺序决定 rules 里的输出顺序，
   // 先发子节点会让编号与文档顺序错位，file 模式产物随之变动（曾踩到）。
-  const naming = { cls: makeClassName(node), node };
-  const style = inFlow
-    ? emitStyle({ mode: "inFlow" }, { w, h }, decls, [
-        // flex item 的基线形态：尺寸显式、不许收缩、不放大。
-        // 显式写 flex:0 0 auto 而不是靠默认值 —— 默认 flex-shrink 是 1，
-        // 一旦父盒被 padding 挤窄，子项会被压缩，与实测 rect 不符。
-        "flex:0 0 auto",
-        "min-width:0",
-        "min-height:0",
-        ...containerDecls,
-      ], naming)
-    : emitStyle(
-        { mode: "absolute", left: x - origin[0], top: y - origin[1] },
-        { w, h },
-        decls,
-        containerDecls,
-        naming,
-      );
+  const tag = renderTagOf(node);
+  // 第 106 轮：SVG 图形/定义标签只输出属性，不发 HTML 盒模型样式（width/height
+  // 等 CSS 几何属性会覆盖 rect/circle 的 SVG 属性，把形状撑成文档包围盒）。
+  let style: string;
+  if (SVG_STYLELESS_TAGS.has(tag)) {
+    style = "";
+  } else {
+    const naming = { cls: makeClassName(node), node };
+    style = inFlow
+      ? emitStyle({ mode: "inFlow" }, { w, h }, decls, [
+          // flex item 的基线形态：尺寸显式、不许收缩、不放大。
+          // 显式写 flex:0 0 auto 而不是靠默认值 —— 默认 flex-shrink 是 1，
+          // 一旦父盒被 padding 挤窄，子项会被压缩，与实测 rect 不符。
+          "flex:0 0 auto",
+          "min-width:0",
+          "min-height:0",
+          ...containerDecls,
+        ], naming)
+      : emitStyle(
+          { mode: "absolute", left: x - origin[0], top: y - origin[1] },
+          { w, h },
+          decls,
+          containerDecls,
+          naming,
+        );
+  }
 
   const children: string[] = [];
   for (const k of order) {
@@ -1291,7 +1387,6 @@ export async function transpile(
   const afterHtml = buildPseudo(node, "after", { w, h });
   const innerHtml =
     (beforeHtml ?? "") + (node.text ? esc(node.text) : "") + children.join("") + (afterHtml ?? "");
-  const tag = renderTagOf(node);
   const extra = renderExtraAttrs(node);
   return `<${tag}${idAttr}${meta}${extra}${style}>${innerHtml}</${tag}>`;
 };
@@ -1439,11 +1534,14 @@ ${toggleScript}
   const prevHtml = await readFile(htmlPath, "utf8").catch(() => null);
   if (prevHtml !== null && prevHtml !== html) {
     const backupDir = path.join(jobDir, ".prev", path.basename(outDir));
-    await mkdir(backupDir, { recursive: true });
-    await copyFile(htmlPath, path.join(backupDir, fileName));
+    // fileName 可能是子目录路由（zh-CN/index.html）：备份目标也要建到它的父目录，
+    // 旧实现只 mkdir(.prev/out) 就 copyFile，子目录站点重跑 build 会 ENOENT。
+    const backupPath = path.join(backupDir, fileName);
+    await mkdir(path.dirname(backupPath), { recursive: true });
+    await copyFile(htmlPath, backupPath);
     alertBox.warn(
       "output-overwritten",
-      `产物已重新生成，被覆盖的上一版备份在 ${path.relative(jobDir, path.join(backupDir, fileName))}`,
+      `产物已重新生成，被覆盖的上一版备份在 ${path.relative(jobDir, backupPath)}`,
       fileName,
     );
   }

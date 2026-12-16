@@ -28,6 +28,9 @@ export function isPaintless(node: KageNode): boolean {
   // 漏这一条会导致**全部 path 被剪掉**（实测 103 个全丢、产物 0 个 path）。
   // 这是「新增了数据类型但忘了同步剪枝判据」的典型遗漏。
   if (node.d) return false;
+  // SVG 图形/定义元素：几何或引用属性本身就是绘制来源（rect/circle/polygon/use/stop…）。
+  // 漏这条会按「style 里没有背景/边框」把它们全剪掉，use/clipPath/gradient 引用断链。
+  if (node.svgAttrs && Object.keys(node.svgAttrs).length > 0) return false;
   if (node.pse && (node.pse.before || node.pse.after)) return false;
   // iframe / canvas / video 不产生像素，但它们是「不可还原项」的信号，保留以便下游识别
   if (node.risk) return false;

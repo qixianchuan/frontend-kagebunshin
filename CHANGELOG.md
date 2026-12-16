@@ -5,6 +5,15 @@
 
 ---
 
+## 第 106 轮：SVG 图形原语与定义元素还原
+
+- 背景：第 105 轮更正后重建门禁已通过，但 `docs/22` 仍有真实缺口——直译器只对 `svg/path/g` 输出真标签，采集到的 `rect/circle/ellipse/polygon/use/defs/clipPath/渐变/stop` 都退化成不渲染的 `div`；用户「继续」。
+- IR/采集：`NodeSchema` 新增可选 `svgAttrs`（白名单属性，points≤8000、其余≤500、id≤100）；`script.ts` 对 SVG 命名空间元素采集几何/引用/定义属性（rect/circle/ellipse/line/polyline/polygon/use/defs/clipPath/mask/symbol/pattern/filter/linearGradient/radialGradient/stop + transform/clip-path/fill-rule/stroke-linecap 等），`href` 仅接受 `#...`（含 xlink:href 回退），stop 颜色/透明度与绘制细节从 computed style 补齐；所有 SVG 图形元素（不再仅 path）采集 computed fill/stroke/strokeWidth；SVG 元素不再因「零尺寸无文字」被采集跳过。
+- 剪枝/直译：`isPaintless()` 对 svgAttrs 非空节点返回 false；`renderTagOf()` 映射 SVG 规范标签并按关键几何属性判定（缺属性回退 div，use 仅安全 `#` href）；`renderExtraAttrs()` 新增读侧白名单 `renderSvgAttrs()`（拒引号/尖括号/非 # href/非 url(#id) 的 clip-path/mask/filter）；图形标签统一补 fill/stroke/stroke-width；`svg` 的 viewBox 不再与 svgAttrs 重复；非 `<svg>` 的 SVG 图形/定义标签不走 HTML 盒模型 CSS（避免 CSS width/height 覆盖 SVG 几何属性），path/g 维持原输出。
+- 顺带修复：子目录路由入口（`zh-CN/index.html`）重跑 `kage build` 覆盖备份时 `.prev/out/zh-CN` 父目录未创建导致 ENOENT；改为对备份目标路径父目录递归 mkdir。
+- 真实站点验证（重新采集 element-plus，2026-12-16，新任务 `.test-tmp/r106-ep/20261216112322-930a63df`）：266 节点、直译 253 元素、双抓一致通过；像素 99.5（差异 14,666/3,121,920，0.47%）、综合 89（视觉 0.988 / 结构 0.760）、内容门禁通过（文字 37/37、图片 5/5、SVG 12/12 空壳 0）；新产物含 rect 20、circle 8、defs 3、clipPath 2、path 83、svg 12，clipPath 内 rect 与 `clip-path="url(#...)"` 可用；重跑 build 备份成功且无 viewBox 重复。
+- 验证：新增 `svg-primitives.test.ts` 4 条（结构/安全过滤/剪枝/子目录备份）；`capture-script.test.ts` +1 条 SVG 采集浏览器测试；全量 **1028 条 / 84 文件** 通过；typecheck:all 绿；check-docs 15/15；新增 `docs/104-第106轮SVG图形原语与定义元素还原.md`，docs/103 加第 106 轮校订补注。
+
 ## 第 105 轮：子目录入口引用校验修复与旧产物误归因更正
 
 - 背景：继续核查第 104 轮复测结果时发现，apple / element-plus / vuejs 三个任务里的 `out/index.html` 早于 R81（`z-index` 堆叠嵌套）与第 104 轮 SVG 嵌套修复（apple `out/` 写于 12-06 12:33，`out-r81` 写于 17:38；旧 `out` 的 footer 子节点被拍平到兄弟层，才被 `box-67` 的 z-index:1 盖住）。第 104 轮 `verifyJob` 只重渲染既有 `out/`，没有重新直译 `capture.json`，因此把旧产物症状误归因给了当前直译器。
@@ -374,6 +383,7 @@
 | 104 | `feat(第103轮): 同域多页镜像抓取` | 功能 | `101` | archive maxPages BFS + 页面互链本地化 + pages 元数据；CLI --pages；Web 默认 6 页/800 资源；修复 CSS 重复下载/未入 assetMap；1016 单测 |
 | 105 | `fix(第104轮): 内容完整性门禁校准与 SVG 嵌套` | 修复 | `102` | 门禁 version 2：遮挡感知可见文字、data-pseudo 落地计数、SVG 空壳检测；直译器 SVG 子节点强制嵌套；重测 apple/element-plus/runoob/vuejs；1022 单测 |
 | 106 | `fix(第105轮): 子目录入口引用校验与旧产物误归因更正` | 修复 | `103` | 重跑当前代码更正旧 out 误归因（四站门禁通过）；checkRefs 传入口相对路径；1023 单测 |
+| 107 | `feat(第106轮): SVG 图形原语与定义元素还原` | 功能 | `104` | 采集并直译 rect/circle/polygon/use/defs/clipPath/渐变/stop；白名单属性校验与剪枝保留；修子目录路由 .prev 备份；1028 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -385,6 +395,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-16 · 第 106 轮（SVG 图形原语与定义元素还原）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 重建路线 SVG 支持 | 只输出 `svg/path/g` 真标签；rect/circle/use/defs/clipPath/渐变/stop 退化为 div 不渲染 | **rect/circle/ellipse/line/polyline/polygon/use/defs/clipPath/mask/linearGradient/radialGradient/stop 输出真标签**（白名单属性 + 读侧过滤） | 第 106 轮 `script.ts` + `schema.ts` + `transpile.ts`；element-plus 新采集产物 rect 20 / circle 8 / defs 3 / clipPath 2 |
+| IR 节点字段 | 只有 d/viewBox/svgFill/svgStroke/svgStrokeWidth | 新增可选 `svgAttrs`（白名单属性，截断保护） | 几何/引用属性（x/y/width/height/r/points/href/id/渐变 stop 等）computed style 拿不到 |
+| SVG 元素采集跳过判据 | 零尺寸无文字叶子直接跳过 | SVG 命名空间元素一律保留（defs/stop/use 等零尺寸节点不丢） | 否则 gradient/stop/clipPath/use 引用断链 |
+| 子目录路由重跑 build 备份 | 只建 `.prev/out`，子目录入口 copyFile ENOENT | 对备份目标父目录递归建目录 | 新采集 element-plus `/zh-CN/` 重跑 build 实测 |
+| 单测 / 文件数 | 1023 条 / 83 文件 | **1028 条 / 84 文件** | 新增 `svg-primitives.test.ts` 4 条 + `capture-script.test.ts` 1 条 |
+| 文档篇数 | 103 篇（01~103） | **104 篇（01~104）** | 新增 `docs/104-第106轮SVG图形原语与定义元素还原.md` |
 
 ### 2026-12-16 · 第 105 轮（子目录入口校验与旧产物误归因更正）
 
@@ -692,7 +713,7 @@
 | 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:527-528` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 镜像模式整站爬取 | 第 103 轮已支持同域多页 BFS（Web 默认 6 页 / 800 资源；CLI `--pages N` 默认 1 页）；仍只跟随 `<a href>`，按 `origin+pathname` 去重忽略 query，无 sitemap/查询参数变体/无限爬取 | 轻量整站镜像定位；sitemap 与查询参数页面未做 |
 | 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
-| 重建路线 SVG 复杂图形 | 直译器只对 `svg`/`path`/`g` 输出真标签，采集到的 `rect/circle/ellipse/polygon/use/defs/clipPath` 等仍退化为 `div` 不渲染（第 105 轮重跑 element-plus 门禁已通过、SVG 12/12 非空，但细节图元可能缺失）；渐变/滤镜不还原 | 未做（需补齐 SVG 图形原语输出）|
+| 重建路线 SVG 复杂图形 | 第 106 轮已支持 `rect/circle/ellipse/line/polyline/polygon/use/defs/clipPath/mask/linearGradient/radialGradient/stop` 真标签与几何/transform/clip-path 属性（element-plus 新采集 99.5/89、rect 20/circle 8 门禁通过）；仍不支持 SVG `<text>/<tspan>`、滤镜原语（feGaussianBlur 等）、pattern/foreignObject 与 CSS transform | 未做（需采集滤镜节点并处理 CSS transform 矩阵）|
 | ~~重建路线堆叠遮挡/空壳~~ | 第 105 轮用当前代码重跑证实：R81 堆叠嵌套与 R104 SVG 嵌套已让 apple 页脚（文字 87/87）与 element-plus SVG（12/12 空壳 0）恢复；第 104 轮「页脚缺失/主插画空壳」结论来自旧 `out/` 产物 | 已销账（旧任务目录需重建后再验）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
 | 跨域 `@font-face` | `packages/core/src/capture/script.ts` 的 `walkSheets` 跨域 CSSOM 抛错即跳过（第 77 轮只修了**同源**样式表的 `url()` base）| 未做（跨域需 Node 侧抓 CSS 文本再正则）|
@@ -711,4 +732,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 105 轮（子目录入口引用校验修复 + 旧产物误归因更正）
+> 最后更新：2026-12-16 · 第 106 轮（SVG 图形原语与定义元素还原）

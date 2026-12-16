@@ -111,6 +111,15 @@ export const NodeSchema = z.object({
   svgStroke: z.string().optional(),
   svgStrokeWidth: z.string().optional(),
   /**
+   * SVG 元素的白名单属性（第 106 轮新增）。
+   *
+   * 只靠 computed style 无法还原 rect 的 x/y/width/height、circle 的 r、
+   * polygon 的 points、use 的 href，以及 defs/clipPath/gradient/stop 的定义属性；
+   * 这些几何与引用属性没有对应的 CSS 属性，必须从 DOM attribute 采集。
+   * 采侧按标签白名单截断后写入；读侧渲染前再次校验键名与值。
+   */
+  svgAttrs: z.record(z.string(), z.string()).optional(),
+  /**
    * 混排文字的行内流式结构（0.2 新增，见 docs/23 §3.4）。
    *
    * 只有「流式容器」才有这个字段：这类节点的文字与行内子元素（a/code/span）交错，
