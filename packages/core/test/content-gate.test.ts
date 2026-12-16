@@ -86,6 +86,36 @@ describe("computeContentGate · 硬门判据", () => {
     expect(gate.failures.some((f) => f.includes("SVG 缺失"))).toBe(true);
   });
 
+  it("可见 SVG 里出现空壳（无图形子节点）也判失败（第104轮 element-plus 首屏插画场景）", () => {
+    const gate = computeContentGate({
+      nodes: [node("svg"), node("svg")],
+      rendered: { text: "", images: 0, loadedImages: 0, svgs: 2, emptySvgs: 1 },
+      assetMissing: 0,
+    });
+    expect(gate.version).toBe(2);
+    expect(gate.pass).toBe(false);
+    expect(gate.svg).toMatchObject({ expected: 2, rendered: 2, missing: 0, empty: 1 });
+    expect(gate.failures.some((f) => f.includes("SVG 空壳") && f.includes("1 个"))).toBe(true);
+  });
+
+  it("源站 visually-hidden / sr-only / 1px 读屏节点不计入可见文字清单（第104轮）", () => {
+    const gate = computeContentGate({
+      nodes: [
+        { ...node("a", "跳转到内容"), cls: "skip-link visually-hidden" },
+        { ...node("div", "已经加载完毕"), cls: "visually-hidden", rect: [0, 0, 1, 1] },
+        { ...node("span", "读屏摘要"), cls: "sr-only" },
+        node("p", "离屏抽屉文字", [1457, 21, 75, 14]),
+        node("p", "正文"),
+      ],
+      rendered: { text: "正文", images: 0, loadedImages: 0, svgs: 0 },
+      assetMissing: 0,
+      canvas: { width: 1440, height: 4627 },
+    });
+    expect(gate.text.total).toBe(1);
+    expect(gate.text.missing).toBe(0);
+    expect(gate.pass).toBe(true);
+  });
+
   it("源站有伪元素图标（图标字体）产物一个都没渲染 -> 伪元素缺失失败（runoob 场景）", () => {
     const withPseudo = (text: string) =>
       ({ tag: "i", text, rect: [0, 0, 20, 20], pse: { before: { content: "\\e6b8", style: {} } } }) as unknown as KageNode;

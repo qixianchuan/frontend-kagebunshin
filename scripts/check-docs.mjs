@@ -138,6 +138,8 @@ check("当前口径文档无旧值残留", () => {
     { file: "docs/22-已知限制清单.md", pattern: /不采交互状态（hover\/展开）/, why: "显式折叠面板已支持，仅 hover/Tab/表单等不采" },
     { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:381-382/, why: "R98/R99 后 verify.ts 下移到 385-386" },
     { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:385-386/, why: "第102轮在 verify.ts 前部新增门禁采集代码，行号下移到 407-408" },
+    { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:407-408/, why: "第104轮新增 VISIBLE_TEXT_SCRIPT 后行号下移到 522-523" },
+    { file: "docs/22-已知限制清单.md", pattern: /runoob 99 缺 35 个图标字体/, why: "第104轮校准：runoob 35 个伪元素已落地，门禁 v2 通过" },
     // 第 103 轮：镜像支持同域多页 BFS，旧的「只抓入口页」说法不能回流
     { file: "README.md", pattern: /仍只抓入口页，不整站爬取/, why: "第103轮已支持同域多页 BFS（Web 默认 6 页 / CLI --pages）" },
     { file: "README.md", pattern: /只抓入口页 \+ 预热 5 个站内路由 chunk/, why: "第103轮已支持同域多页 BFS" },

@@ -5,6 +5,15 @@
 
 ---
 
+## 第 104 轮：内容完整性门禁校准（version 2）
+
+- 背景：第 102 轮内容门禁第一版实测有三处口径错位——① 直译器把伪元素落地为 `<span data-pseudo>` DOM 节点，verify 只数原生 `::before/::after` computed content，导致 runoob 35 个已渲染图标被判 0（误报）；② 文字用 `body.innerText` 比对，不判断遮挡，apple 页脚整块被不透明背景层 `box-67`（z-index:1）盖住仍判 95/95「全在」（漏报）；③ SVG 只数 `<svg>` 标签数量，element-plus 首屏 5 个主插画 SVG 存在但 0 个图形子节点被放行（漏报）。
+- `content-gate.ts` 升 version 2：`RenderedSignals` 新增 `emptySvgs?`，`svg` 报告新增 `empty`，空壳失败项；`text` 定义改为可见且未被不透明层遮挡的文字；`pseudos` 定义改为可见 `[data-pseudo]` 落地节点 + 未带 data-pseudo 的原生伪元素；源站文字清单过滤 `visHidden`、visually-hidden/sr-only/skip-link 等读屏 class、≤2px 盒子、画布 `scrollWidth×scrollHeight` 之外的离屏节点（新增可选 `canvas` 输入，verify 传源站滚动尺寸）。
+- `verify.ts` 新增 `VISIBLE_TEXT_SCRIPT`（字符串 evaluate）：逐文本节点查祖先 display/visibility/opacity → Range.getClientRects → 滚动到视口等一帧 → `elementsFromPoint` 命中栈找相关元素 → 只把真正会绘制内容的元素（媒体/非透明背景/背景图/边框/阴影/滤镜）当遮挡物；临时注入 `*{pointer-events:auto!important}` 后移除并恢复滚动。计数 evaluate 更新伪元素（先数可见 data-pseudo，再数原生）与 `emptySvgs`（可见且无图形子节点的 svg）。
+- 实测重测（2026-12-16）：apple 99.3 → 失败（文字缺失 56/87 页尾、空壳 SVG 3）；element-plus 98.2 → 失败（空壳 SVG 5、资源引用缺失 1，文字 37/37）；runoob 99.0 → **通过**（文字 368/368、data-pseudo 35/35）；vuejs 98.9 → 通过。
+- 直译器 SVG 子节点嵌套修复：新门禁让 Web e2e 的 example.com rebuild 暴露 `<svg></svg><path>` 拍平问题——`isNested()` 增加父节点为 `<svg>` 强制嵌套，`renderTagOf` 支持 `g` 输出真 `<g>`，example.com 书本 SVG 图标恢复且 rebuild 门禁通过。
+- 验证：`content-gate.test.ts` 12 条（+2 空壳/读屏与离屏过滤）；新增 `verify-content-gate.test.ts` 3 条浏览器口径（遮挡文字/透明覆盖/data-pseudo、原生伪元素、空壳 SVG）；`transpile.test.ts` +1 条 SVG 嵌套；全量 **1022 条 / 83 文件**；typecheck 绿；`check-docs` 15/15；Web e2e 3 条通过（archive 7.7s / rebuild 15.8s）；新增 `docs/102-第104轮内容完整性门禁校准.md`，docs/100 加第 104 轮补注。
+
 ## 第 103 轮：同域多页镜像抓取
 
 - 背景：第 102 轮把 archive 提为 Web 默认主路线后仍只抓入口页（站内链接指回原站），资源上限 400；用户「继续推进吧」。
@@ -25,6 +34,7 @@
 - 验证：runoob 改后 `内容完整性门禁 ✖ 伪元素/图标内容缺失：源站 35 个，产物渲染 0 个`，退出码 5；example.com 门禁通过退出码 0；Web e2e 默认 archive 7.7s 通过（含重启恢复）、显式 rebuild 17.0s 通过（带 gate）；新增 15 条测试（content-gate 纯函数 10、zip 镜像说明 1、UI 2、Web e2e 2），全量 **1014 条 / 81 文件**通过；core+web typecheck 绿；`check-docs` 15/15；新增 `docs/100-第102轮镜像主路线与内容完整性门禁.md`。
 - 同时修正被本轮代码下移的行号锚点：`verify.ts:385-386` → `verify.ts:407-408`（docs/22 §四与 §四未销账清单）。
 - 校验器修三位编号：`check-docs` 多处把文档编号写死 `{2}`（`docs/100` 被判不存在、最新一轮匹配不到），改为 `{2,3}` 并按 `^\d+` 取编号；`check-docs` 15/15 重新 PASS。
+- **第 104 轮更正**：本轮第一版门禁的实测结论有误——runoob 的 35 个图标实际已落地为 `span[data-pseudo]`，旧版只数原生 computed pseudo 造成误报（v2 通过 35/35）；apple 页脚被不透明背景层盖住但 innerText 仍包含，旧版漏报；element-plus 首屏 5 个主插画 SVG 是 0 图形子节点空壳，旧版只看 svg 数量放行。详见第 104 轮记录与 `docs/102`。
 
 ## 第 101 轮：文档与实况对齐
 
@@ -354,6 +364,7 @@
 | 102 | `docs(第101轮): 文档与实况对齐` | 文档 | `99` | 折叠面板能力回写当前口径；修失效行号锚点与三处旧页脚；`check-docs` 第 15 项（轮次逐轮对应）与序号连续性 |
 | 103 | `feat(第102轮): 镜像影分身主路线与内容完整性门禁` | 功能 | `100` | Web 默认 archive（mode 可选 rebuild）；contentGate 五项硬门写进 report/CLI/UI；镜像任务下载/恢复；1014 单测 |
 | 104 | `feat(第103轮): 同域多页镜像抓取` | 功能 | `101` | archive maxPages BFS + 页面互链本地化 + pages 元数据；CLI --pages；Web 默认 6 页/800 资源；修复 CSS 重复下载/未入 assetMap；1016 单测 |
+| 105 | `fix(第104轮): 内容完整性门禁校准与 SVG 嵌套` | 修复 | `102` | 门禁 version 2：遮挡感知可见文字、data-pseudo 落地计数、SVG 空壳检测；直译器 SVG 子节点强制嵌套；重测 apple/element-plus/runoob/vuejs；1022 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -365,6 +376,20 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-16 · 第 104 轮（内容完整性门禁校准）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| contentGate 判据版本 | version 1（第 102 轮） | **version 2**（第 104 轮） | 旧版伪元素只数原生 computed pseudo 会误报落地的 data-pseudo；innerText 不判遮挡会漏报 apple 页脚；只看 svg 数量会放行空壳 |
+| 文字门禁口径 | `body.innerText` 包含即算存在 | 遮挡感知可见文字（祖先可见性 + elementsFromPoint 命中栈 + 不透明遮挡物判断）；源站过滤 visually-hidden/sr-only/≤2px/画布外节点 | 实测 apple 页脚 56/87 段被背景层盖住；element-plus/vuejs 读屏文字误计 |
+| 伪元素门禁口径 | 只数原生 `::before/::after` computed content | 可见 `[data-pseudo]` 落地节点 + 未带 data-pseudo 的原生伪元素 | runoob 35 个 `data-pseudo` 落地节点、apple 13 个（可见 11 个） |
+| SVG 门禁口径 | 只数 `<svg>` 数量 | 数量之外新增可见空壳检测（无 path/rect/circle/… 图形子节点） | element-plus 首屏 5 个主插画 SVG 为 0 图形子节点 |
+| runoob 99 分门禁结论 | 第 102 轮第一版判未通过（伪元素 0/35） | **version 2 通过**（文字 368/368、伪元素 35/35、图片 157/157） | 落地的 `span[data-pseudo]` 是已渲染内容，旧版误报 |
+| apple 门禁结论 | 第一版仅伪元素 1/0 失败、文字 95/95 通过 | **version 2 失败**：文字缺失 56/87（页尾 56）、空壳 SVG 3 | 页脚被 `DIV.box-67` 不透明背景层遮挡；3 个可见空 svg |
+| 单测 / 文件数 | 1016 条 / 82 文件 | **1022 条 / 83 文件** | 新增 `verify-content-gate.test.ts` 3 条 + `content-gate.test.ts` 2 条 + `transpile.test.ts` SVG 嵌套 1 条 |
+| `verify.ts` 行号锚点 | `verify.ts:407-408` | `verify.ts:522-523` | 本轮新增 `VISIBLE_TEXT_SCRIPT`（约 95 行）与门禁采集代码，行号下移 |
+| 文档篇数 | 101 篇（01~101） | **102 篇（01~102）** | 新增 `docs/102-第104轮内容完整性门禁校准.md` |
 
 ### 2026-12-16 · 第 103 轮（同域多页镜像抓取）
 
@@ -381,7 +406,7 @@
 | 项 | 旧值 | 新值 | 依据 |
 |---|---|---|---|
 | Web 默认生成方式 | 只有重建（`runCapture → runBuild`） | 默认镜像 `archive`；`mode=rebuild` 显式可选 | 本轮 `server.ts` + 前端模式单选；旧任务无 mode 仍按 rebuild 渲染 |
-| 可交付判据 | 看还原度/综合分 | **内容完整性门禁**另立硬门；缺字/缺图/SVG/伪元素/引用缺失即未通过，像素分不能单独作交付依据 | apple 99.3 / element-plus 98.2 / runoob 99 实测缺页脚、主图、35 个图标字体 |
+| 可交付判据 | 看还原度/综合分 | **内容完整性门禁**另立硬门；缺字/缺图/SVG/伪元素/引用缺失即未通过，像素分不能单独作交付依据 | apple 99.3 / element-plus 98.2 实测缺页脚、主插画；runoob 35 个伪元素实为 data-pseudo 落地节点，第 104 轮 v2 校准通过（第 102 轮第一版曾误报，见 docs/102） |
 | 重建产物定位 | 粘 URL 的默认产出 | 「可编辑重建」备选；默认产出为保留原站脚本的镜像副本 | 用户反馈任意 URL 效果不理想；参考仿站小工具/website-rebuild 均保留原站资源或源码 |
 | 单测 / 文件数 | 999 条 / 80 文件 | **1014 条 / 81 文件** | 新增 content-gate 纯函数 10 + zip 1 + UI 2 + Web e2e 2 |
 | 文档篇数 | 99 篇（01~99） | **100 篇（01~100）** | 新增 `docs/100-第102轮镜像主路线与内容完整性门禁.md` |
@@ -644,10 +669,10 @@
 | ~~Web 任务列表重启即失~~ | R86 启动恢复完整已评分产物，列表/详情/预览/下载回归通过（`docs/95`） | 已修；中断任务不续跑，未知历史指标不伪造 |
 | ~~模拟试用发现的视觉类 P1~~ | **已修**（第 77 轮）：三条根因在 `docs/87` —— 字体 URL 按页面解析致 7 个 404、伪元素恒绝对定位、只有行内子元素的容器进不了 flow；python.org 四条现象全消 | 已销账 |
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
-| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:407-408` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
+| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:522-523` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 镜像模式整站爬取 | 第 103 轮已支持同域多页 BFS（Web 默认 6 页 / 800 资源；CLI `--pages N` 默认 1 页）；仍只跟随 `<a href>`，按 `origin+pathname` 去重忽略 query，无 sitemap/查询参数变体/无限爬取 | 轻量整站镜像定位；sitemap 与查询参数页面未做 |
 | 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
-| 重建路线 SVG/伪元素渲染 | 直译器不输出 `<svg>` 与 `::before/::after` 图标字体；第 102 轮起由内容完整性门禁判未通过（不再以 99 分示人）| 未做（需直译器补渲染，不是门禁修好了）|
+| 重建路线 SVG 复杂图形 / 堆叠遮挡 | 直译器只采并输出 svg 的 path 与 data-pseudo 落地节点，rect/circle/polygon/use 等图元不采 → element-plus 首屏 5 个主插画成空壳；绝对定位拍平后 z-index 背景层遮挡页脚文字（apple 页尾 56 段缺失）；第 104 轮门禁 v2 已能判未通过 | 未做（需采集更多 SVG 图元与重建堆叠上下文）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
 | 跨域 `@font-face` | `packages/core/src/capture/script.ts` 的 `walkSheets` 跨域 CSSOM 抛错即跳过（第 77 轮只修了**同源**样式表的 `url()` base）| 未做（跨域需 Node 侧抓 CSS 文本再正则）|
 | 图片内文字 | apple 类站点剩余缺口（位图文字）| 不在克隆范畴（需 OCR，非还原问题）|
@@ -665,4 +690,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 103 轮（同域多页镜像抓取）
+> 最后更新：2026-12-16 · 第 104 轮（内容完整性门禁校准）

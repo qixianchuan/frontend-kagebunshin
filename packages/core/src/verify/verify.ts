@@ -60,6 +60,93 @@ export interface VerifyResult {
  */
 const RENDER_SETTLE_MS = 400;
 
+/**
+ * 收集产物「真正看得见的文字」（第 104 轮）。
+ *
+ * 为什么不用 `body.innerText`：
+ * - innerText 只反映 CSS display/visibility 隐藏，**不判断遮挡**。实测 apple 重建产物
+ *   页脚文字全在 DOM 里、innerText 也包含，但被一个不透明的 z-index 背景层整块盖住 →
+ *   第一版文字门禁误判「95/95 全在」，肉眼却是整块空白。
+ * - 做法：对每个非空文本节点，先查祖先链 display/visibility/opacity；
+ *   再用 Range.getClientRects 拿文本框，滚动到视口内用 `document.elementsFromPoint`
+ *   取命中栈，找到第一个与文本父元素相关的元素；它上面的元素里只要有**真正绘制内容**的
+ *   （媒体元素 / 非透明背景 / 背景图 / 边框 / 阴影 / 滤镜）就算被遮挡，透明空壳不算。
+ * - 必须用字符串形式 evaluate：tsx keepNames 会给具名函数注入 `__name`，浏览器里报错。
+ */
+const VISIBLE_TEXT_SCRIPT = `(async function(){
+  if (!document.body) return "";
+  var style = document.createElement("style");
+  style.textContent = "*{pointer-events:auto !important}";
+  (document.head || document.documentElement).appendChild(style);
+  var origY = window.scrollY;
+  var out = [];
+  var skipTags = {SCRIPT:1,STYLE:1,NOSCRIPT:1,TEMPLATE:1,TITLE:1};
+  function raf(){ return new Promise(function(r){ requestAnimationFrame(function(){ r(); }); }); }
+  function occluder(e) {
+    var tag = e.tagName;
+    if (tag === "IMG" || tag === "SVG" || tag === "CANVAS" || tag === "VIDEO" || tag === "IFRAME" || tag === "OBJECT" || tag === "PICTURE") return true;
+    var cs = getComputedStyle(e);
+    if (Number(cs.opacity) === 0 || cs.visibility === "hidden" || cs.display === "none") return false;
+    if (cs.backgroundImage && cs.backgroundImage !== "none") return true;
+    var bg = cs.backgroundColor || "";
+    var m = /rgba?\\(([^)]+)\\)/.exec(bg);
+    if (m) { var parts = m[1].split(",").map(function(s){ return parseFloat(s); }); var a = parts.length >= 4 ? parts[3] : 1; if (a > 0.02) return true; }
+    if (cs.boxShadow && cs.boxShadow !== "none") return true;
+    if (cs.filter && cs.filter !== "none") return true;
+    if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none") return true;
+    if (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== "none") return true;
+    return false;
+  }
+  try {
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      var raw = (node.textContent || "").trim();
+      if (!raw) continue;
+      var el = node.parentElement;
+      if (!el || skipTags[el.tagName]) continue;
+      var hidden = false;
+      var cur = el;
+      while (cur && cur !== document.documentElement) {
+        var cs = getComputedStyle(cur);
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse" || Number(cs.opacity) === 0) { hidden = true; break; }
+        cur = cur.parentElement;
+      }
+      if (hidden) continue;
+      var range = document.createRange();
+      range.selectNodeContents(node);
+      var rects = Array.prototype.slice.call(range.getClientRects()).filter(function(r){ return r.width > 1 && r.height > 1; }).slice(0, 3);
+      if (rects.length === 0) continue;
+      var visible = false;
+      for (var ri = 0; ri < rects.length; ri++) {
+        var r = rects[ri];
+        var absY = r.top + window.scrollY;
+        var maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        var targetScroll = Math.max(0, Math.min(maxScroll, absY + r.height / 2 - innerHeight / 2));
+        if (Math.abs(window.scrollY - targetScroll) > 2) { window.scrollTo(0, targetScroll); await raf(); }
+        var vy = absY - window.scrollY + r.height / 2;
+        var vx = Math.max(1, Math.min(innerWidth - 1, r.left + r.width / 2));
+        if (vy < 1 || vy > innerHeight - 1) continue;
+        var stack = document.elementsFromPoint(vx, vy);
+        var relatedAt = -1;
+        for (var i = 0; i < stack.length; i++) {
+          var se = stack[i];
+          if (se === el || el.contains(se) || se.contains(el)) { relatedAt = i; break; }
+        }
+        if (relatedAt < 0) continue;
+        var blocked = false;
+        for (var j = 0; j < relatedAt; j++) { if (occluder(stack[j])) { blocked = true; break; } }
+        if (!blocked) { visible = true; break; }
+      }
+      if (visible) out.push(raw);
+    }
+    return out.join("\\n");
+  } finally {
+    window.scrollTo(0, origY);
+    if (style.parentNode) style.parentNode.removeChild(style);
+  }
+})()`;
+
 /** 裁到两张图共同的尺寸（高度常差几像素，直接比会全员错位） */function cropTo(png: PNG, width: number, height: number): PNG {
   if (png.width === width && png.height === height) return png;
   const out = new PNG({ width, height });
@@ -152,7 +239,7 @@ export async function verifyJob(
   // 视口/等待/截图参数，否则测的不是同一件事。
   let pageChecks: VerifyReport["pageChecks"];
   let renderedText = "";
-  let renderedCounts: { images: number; loadedImages: number; svgs: number; pseudos: number } | undefined;
+  let renderedCounts: { images: number; loadedImages: number; svgs: number; emptySvgs: number; pseudos: number } | undefined;
   const doRender = async (
     htmlFile: string,
     outPng: string,
@@ -198,8 +285,10 @@ export async function verifyJob(
           .catch(() => 0)) as number) || 0;
 
       if (wantStructure) {
-        // 产物渲染后的可见文字（innerText 已反映真实可见性），供关键文字存在性检查。
-        renderedText = (await page.evaluate(() => (document.body ? document.body.innerText : "")).catch(() => "")) as string;
+        // 产物渲染后「可见且未被遮挡」的文字（第 104 轮）：见 VISIBLE_TEXT_SCRIPT 注释。
+        // 失败时回退 innerText，至少保留 display/visibility 层面的可见性结论。
+        renderedText = (await page.evaluate(VISIBLE_TEXT_SCRIPT).catch(() => null)) as string | null
+          ?? (await page.evaluate(() => (document.body ? document.body.innerText : "")).catch(() => "")) as string;
         // 主截图后只读检查：不点外链、不提交表单。跨域资源在这里最容易暴露
         // （字体/图片 404），所以文件源和 http 源都跑一遍。
         const counts = await page.evaluate(() => {
@@ -222,19 +311,45 @@ export async function verifyJob(
           }
           const images = Array.from(document.images);
           let pseudos = 0;
+          // 第 104 轮：直译器把伪元素落地成 [data-pseudo] 的 span/div，必须先数这些可见节点；
+          // 旧版只数 computed ::before/::after，把「已经渲染出来的图标」误判成 0 个。
+          const materialized = document.querySelectorAll("[data-pseudo]");
+          for (let i = 0; i < materialized.length; i++) {
+            const el = materialized[i];
+            if (!el) continue;
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            if (cs.display !== "none" && cs.visibility !== "hidden" && cs.visibility !== "collapse"
+              && Number(cs.opacity) !== 0 && r.width > 0 && r.height > 0) pseudos++;
+          }
+          // 原生 CSS ::before/::after（未落地的，如源站样式或镜像产物）；跳过 data-pseudo 避免重复计
           const allEls = document.querySelectorAll("*");
           for (let i = 0; i < allEls.length; i++) {
             const el = allEls[i];
-            if (!el) continue;
+            if (!el || el.hasAttribute("data-pseudo")) continue;
             for (const which of ["::before", "::after"]) {
               const c = getComputedStyle(el, which).content;
               if (c && c !== "none" && c !== "normal" && c !== '""' && c !== "''") { pseudos++; break; }
             }
           }
+          // 可见 SVG 空壳：有盒子但没有任何图形子节点（element-plus 首屏插画 SVG 就是 0 path）
+          const SVG_GRAPHICS = "path,rect,circle,ellipse,line,polyline,polygon,use,image,text,foreignObject";
+          let emptySvgs = 0;
+          const svgEls = document.querySelectorAll("svg");
+          for (let i = 0; i < svgEls.length; i++) {
+            const s = svgEls[i];
+            if (!s) continue;
+            const r = s.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) continue;
+            const cs = getComputedStyle(s);
+            if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) continue;
+            if (!s.querySelector(SVG_GRAPHICS)) emptySvgs++;
+          }
           return { anchors, missing, otherLinks: links.length - anchors, images: images.length,
             broken: images.filter(img => !img.naturalWidth).length,
             loadedImages: images.filter(img => img.naturalWidth > 0).length,
-            svgs: document.querySelectorAll("svg").length,
+            svgs: svgEls.length,
+            emptySvgs,
             pseudos,
             forms: document.forms.length, buttons: document.querySelectorAll("button").length };
         }).catch(() => null);
@@ -246,7 +361,7 @@ export async function verifyJob(
             sourceForms: raw.nodes.filter(n => n.tag.toLowerCase() === "form").length,
             sourceButtons: raw.nodes.filter(n => n.tag.toLowerCase() === "button").length,
           };
-          renderedCounts = { images: counts.images, loadedImages: counts.loadedImages, svgs: counts.svgs, pseudos: counts.pseudos };
+          renderedCounts = { images: counts.images, loadedImages: counts.loadedImages, svgs: counts.svgs, emptySvgs: counts.emptySvgs, pseudos: counts.pseudos };
         }
         // **必须用字符串形式的 evaluate，不能传函数**：tsx 的 keepNames 会给具名函数
         // 注入 `__name` 包装，序列化进浏览器后抛 ReferenceError（实测 100% 报错）。
@@ -422,6 +537,10 @@ export async function verifyJob(
         regions: regionDefs,
         rendered: { text: renderedText, ...renderedCounts } satisfies RenderedSignals,
         assetMissing,
+        canvas: {
+          width: raw.meta.scrollWidth || width,
+          height: raw.meta.scrollHeight || raw.meta.viewport?.height || 0,
+        },
       })
     : undefined;
   const report: VerifyReport = {

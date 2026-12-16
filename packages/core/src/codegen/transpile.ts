@@ -526,9 +526,11 @@ export async function transpile(
     if (t === "a" && toggleOf(node)) return "button";
     // a 必须有 href 才有意义（无 href 的 a 是锚点占位，保持 div 更安全）
     if (t === "a") return node.href && isSafeLinkHref(node.href) ? "a" : "div";
-    // svg / path：只有拿到了形状数据才值得输出真标签，否则空 svg 反而多一层
+    // svg / path / g：只有拿到了形状数据才值得输出真标签，否则空 svg 反而多一层
     if (t === "svg") return "svg";
     if (t === "path") return node.d ? "path" : "div";
+    // SVG 分组：必须给真 <g>，否则子 path 被包进 div 后不会渲染（第104轮 example.com 书本图标实测）
+    if (t === "g") return "g";
     if (SAFE_SEMANTIC_TAGS.has(t)) return t;
     return "div";
   };
@@ -838,13 +840,17 @@ export async function transpile(
       // 受控隐藏面板的后代必须嵌套在面板内：面板初始 display:none，
       // 平铺到 root 的兄弟不会随面板显隐（会在面板收起时仍然露出）。
       const inTogglePanel = self?.toggleHidden === true && par?.toggleHidden === true;
+      // ⛔ 第 104 轮：SVG 子节点必须嵌套在 <svg> 内。旧逻辑只按 flex/裁剪/堆叠判定，
+      // svg 不是 flex 容器时 path/g 被拍平到 #kage-root 成为 `<svg></svg><path>` 兄弟，
+      // path 脱离 svg 不渲染（example.com 书本图标整块消失、门禁报空壳 SVG）。
+      const insideSvg = (par?.tag ?? "").toLowerCase() === "svg";
       const clippedByParent = self && par ? mustNestForClip(self, par) : false;
       // ⛔ R81：父节点 z-index 为正数且与子节点重叠 → 必须保持嵌套。
       // 拍平后两者成为同层兄弟，父的 z-index 会盖住子节点。
       // 实测 people 跑马灯：父 .news-container{z-index:9} 与子 .news-wrapper 矩形完全重合，
       // 拍平后整条跑马灯文字墨量 262,584 → 0。
       const stackedByParent = self && par ? mustNestForStacking(self, par) : false;
-      v = inFlow || inTogglePanel || clippedByParent || stackedByParent || isNested(p);
+      v = inFlow || inTogglePanel || clippedByParent || stackedByParent || insideSvg || isNested(p);
     }
     nestedMemo.set(i, v);
     return v;

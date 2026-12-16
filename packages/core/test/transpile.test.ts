@@ -1191,6 +1191,28 @@ describe("transpile · SVG path 的 fill/stroke 还原", () => {
     expect(html).not.toContain("stroke=");
     await rm(job, { recursive: true, force: true });
   });
+
+  it("svg 不是 flex 容器时，path/g 也必须嵌套在 <svg> 内（第104轮 example.com 书本图标）", async () => {
+    const job = await mk([
+      { id: "p", parent: null, depth: 0, tag: "div", rect: [0, 0, 100, 100], style: {} },
+      { id: "s", parent: 0, depth: 1, tag: "svg", rect: [10, 10, 44, 44], style: {}, viewBox: "0 0 20 20" },
+      { id: "g", parent: 1, depth: 2, tag: "g", rect: [12, 12, 10, 8], style: {} },
+      { id: "pt", parent: 2, depth: 3, tag: "path", rect: [12, 12, 5, 8], style: {}, d: "M0,0H4V4Z", svgFill: "rgb(0, 0, 0)" },
+    ]);
+    const r = await transpile(job, { outDir: "o" });
+    const html = await readFile(r.htmlPath, "utf8");
+    const svgAt = html.indexOf("<svg");
+    const gAt = html.indexOf("<g");
+    const pathAt = html.indexOf("<path");
+    const svgEnd = html.indexOf("</svg>");
+    expect(svgAt).toBeGreaterThanOrEqual(0);
+    expect(gAt).toBeGreaterThan(svgAt);
+    expect(pathAt).toBeGreaterThan(gAt);
+    expect(pathAt).toBeLessThan(svgEnd);
+    expect(html).toContain('<g data-tag="g"');
+    expect(html).not.toMatch(/<div[^>]*data-tag="g"/);
+    await rm(job, { recursive: true, force: true });
+  });
 });
 
 describe("transpile · flow 流式渲染（R20 T3）", () => {
