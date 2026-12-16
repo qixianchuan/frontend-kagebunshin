@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验十二项（对齐项目当前口径 + 本仓库踩过的坑）
+ * ## 校验十五项（对齐项目当前口径 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -30,6 +30,12 @@
  * 12. README 目录章节**覆盖**全部源文件（每文件恰好一次，集合口径；第 87 轮加）
  *    （第 87 轮实测：60 个 .ts 只登记 35 个，25 个从未出现，而 11/11 全 PASS ——
  *      第 4 项只查「列出的存在」，不查「该列的有没有列」，与第 75 轮同形）
+ * 13. 变更史索引表：首列表序号从 1 起连续不重复；最后一个带编号行指向最新文档；
+ *    docs/README「最新一轮」指向最大编号（第 92 轮加；第 101 轮收窄并补上未判的 gap）
+ * 14. 「我要接手继续做」编号连续且不重复（第 92 轮加）
+ * 15. 变更史章节与轮次表逐轮对应：每个轮次章节必须在提交标题/阶段列有且只有一行同轮标记
+ *    （第 101 轮加：第 92 轮起表序号 ≠ 轮次号，表 95=第 92 轮……表 101=第 100 轮，
+ *      旧第 13 项拿章节号比表序号，数字巧合让缺行/错位也能 PASS）
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -123,6 +129,13 @@ check("当前口径文档无旧值残留", () => {
     // 第 87 轮：结论已被后续轮次推翻，但原文还挂在「当前状态」里当待办
     { file: "README.md", pattern: /下一轮优先验证截图与 DOM 的一致性采集方案/, why: "R79 已修（冻结 JS 轮播），见 docs/88" },
     { file: "README.md", pattern: /84% 的剩余缺口/, why: "apple 保真当前 90%，84% 是 R27 当时值" },
+    // 第 101 轮：R91/R96/R97/R100 已支持显式 aria-controls 折叠面板，旧的「完全不支持交互」结论回流即拦
+    { file: "README.md", pattern: /采集交互状态 \| ❌ 未做/, why: "已支持显式 aria-controls 折叠面板，见 docs/98" },
+    { file: "README.md", pattern: /如 apple 84%/, why: "apple 保真当前 90%（R27 时 84%）" },
+    { file: "README.md", pattern: /不还原交互，只还原/, why: "显式 aria-controls 折叠面板已可切换，见 docs/98" },
+    { file: "docs/22-已知限制清单.md", pattern: /只采静态快照，不采交互状态/, why: "R91/R96 起支持显式 aria-controls 折叠面板" },
+    { file: "docs/22-已知限制清单.md", pattern: /不采交互状态（hover\/展开）/, why: "显式折叠面板已支持，仅 hover/Tab/表单等不采" },
+    { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:381-382/, why: "R98/R99 后 verify.ts 下移到 385-386" },
   ];
   const hit = [];
   for (const { file, pattern, why } of STALE) {
@@ -328,20 +341,17 @@ check("根 README 文档索引完整且不重复", () => {
   return `${actual.length} 篇各登记 1 次（索引行 ${targets.length} 行）`;
 });
 
-// ---- 13) 变更史：每轮章节都有索引行，序号连续；「最新一轮」指向最大编号 ----
-// 为什么需要（第 92 轮）：CHANGELOG 的轮次索引表停在 R88，R89~R91 三轮只在正文有章节，
-// 而 check-docs 12/12 全 PASS —— 既有的第 10 项只查「根 README 的 docs 索引」，
-// 没有任何一项看「CHANGELOG 章节 ↔ 索引表」，与第 75/87 轮同形（判据只覆盖已知事故形态）。
-// 判据：① 每个 `## R<n>` 或 `## 第<n>轮` 章节必须恰好出现在一行 `| <序号> |` 索引里；
-// ② 索引序号从 1 起连续、不重复（允许中间空号会导致「漏一行」查不出来）；
+// ---- 13) 变更史索引表：序号连续不重复；最新文档有登记 ----
+// 为什么需要（第 92 轮）：CHANGELOG 的轮次索引表停在 R88，R89~R91 只在正文有章节，
+// 而 check-docs 12/12 全 PASS —— 既有的第 10 项只查「根 README 的 docs 索引」。
+// 第 101 轮收窄：原判据拿 `## 第 n 轮` 的 n 去比轮次表首列表序号，但第 92 轮起
+// 表序号 ≠ 轮次号（表 95=第 92 轮……表 101=第 100 轮），数字巧合让缺行/错位也能 PASS；
+// 逐轮对应改由第 15 项按提交标题/阶段列的轮次标记判定。
+// 判据：① 索引序号从 1 起连续、不重复；
+// ② 最后一个带文档编号的行必须指向 docs 编号最大的一篇；
 // ③ docs/README 的「最新一轮」必须指向 docs 下编号最大的文档。
-check("变更史章节与索引表一致", () => {
+check("变更史索引表连续且最新文档有登记", () => {
   const text = readDoc(path.join(ROOT, "CHANGELOG.md"));
-  const sections = new Set();
-  for (const line of text.split("\n")) {
-    const m = line.match(/^##\s+(?:R(\d+)\b|第\s*(\d+)\s*轮)/);
-    if (m) sections.add(Number(m[1] ?? m[2]));
-  }
   const rows = [];
   // 只认轮次索引表：第二列是反引号包裹的提交标题。
   for (const line of text.split("\n")) {
@@ -349,11 +359,12 @@ check("变更史章节与索引表一致", () => {
     if (m) rows.push(Number(m[1]));
   }
   const problems = [];
-  const missing = [...sections].filter((n) => !rows.includes(n)).sort((a, b) => a - b);
-  if (missing.length) problems.push(`章节有、索引表缺：R${missing.join(" / R")}`);
   const dup = rows.filter((n, i) => rows.indexOf(n) !== i);
   if (dup.length) problems.push(`索引序号重复：${[...new Set(dup)].join(", ")}`);
   const sorted = [...new Set(rows)].sort((a, b) => a - b);
+  // 第 101 轮补：原代码算了 gap 却没写进 problems，注释承诺的「序号连续」是空的。
+  const gapIndex = sorted.findIndex((n, i) => n !== i + 1);
+  if (gapIndex >= 0) problems.push(`索引序号不连续：第 ${gapIndex + 1} 行应为 ${gapIndex + 1}，实际 ${sorted[gapIndex]}`);
   // 删末尾行会让「元素 == 下标+1」全部成立，必须独立校验末位：索引表里
   // **最后一个带文档编号的行**必须指向 docs 编号最大的一篇。基准取自文件系统，删行不会把它带偏。
   // 注意：没有新文档的轮次（纯代码/校验器轮）文档列是「—」，因此末尾可能连续多行不带编号，
@@ -369,16 +380,54 @@ check("变更史章节与索引表一致", () => {
   else if (linkedDoc < maxDoc) {
     problems.push(`索引最后一个带编号行指向 docs/${linkedDoc}，最新文档已是 ${maxDoc}，末尾缺行`);
   }
-  const gap = sorted.findIndex((n, i) => n !== i + 1);
 
   const docsIdx = readDoc(path.join(DOCS, "README.md"));
-  const nums = readdirSync(DOCS).filter((f) => /^[0-9]{2}-.*\.md$/.test(f)).map((f) => Number(f.slice(0, 2)));
-  const maxNo = Math.max(...nums);
+  const maxNo = maxDoc;
   const latest = docsIdx.match(/>\s*\*\*最新一轮\*\*：\[`(\d{2})-/);
   if (!latest) problems.push("docs/README.md 缺「最新一轮」声明");
   else if (Number(latest[1]) !== maxNo) problems.push(`「最新一轮」指向 ${latest[1]}，最大编号是 ${maxNo}`);
   if (problems.length) throw new Error(problems.join("\n    "));
-  return `${sections.size} 轮章节均在索引表内，连续 1~${sorted.length}；最新一轮=${maxNo}`;
+  return `索引连续 1~${sorted.length}；最新一轮=${maxNo}`;
+});
+
+// ---- 15) 变更史章节与轮次表逐轮对应（第 101 轮加）----
+// 第 13 项曾把 `## 第 n 轮` 的 n 当作表序号去比对，但第 92 轮起表序号 ≠ 轮次号：
+// | 95 | feat(第92轮) ... | ... | 101 | feat(第100轮) ... |
+// 章节号 100 恰好撞上表 100（实际第 99 轮）也能 PASS —— 数字巧合掩盖了错位。
+// 判据：每个顶层 `## R<n>` / `## 第<n>轮` 章节解析出轮次号（可多个，如 R78/R79），
+// 轮次表的**提交标题列或阶段列**里必须有且只有一行带同一轮标记（第n轮 / R<n>）。
+check("变更史章节与轮次表逐轮对应", () => {
+  const text = readDoc(path.join(ROOT, "CHANGELOG.md"));
+  const sections = new Map(); // 轮次号 -> 章节标题
+  for (const line of text.split("\n")) {
+    const hm = line.match(/^##\s+(.+)$/);
+    if (!hm) continue;
+    const head = hm[1];
+    if (!/^(?:R\d+|第\s*\d+\s*轮)/.test(head)) continue; // 只看轮次章节；日期类小节跳过
+    const nums = [];
+    for (const m of head.matchAll(/\bR(\d+)\b/g)) nums.push(Number(m[1]));
+    for (const m of head.matchAll(/第\s*(\d+)\s*轮/g)) nums.push(Number(m[1]));
+    for (const n of nums) if (!sections.has(n)) sections.set(n, head);
+  }
+  // 轮次表数据行：| 序号 | `提交标题` | 阶段 | 文档 | 关键产物 |
+  const rows = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\|\s*(\d+)\s*\|\s*`([^`]+)`\s*\|\s*([^|]*)\|/);
+    if (m) rows.push({ seq: Number(m[1]), title: m[2], stage: m[3] });
+  }
+  const problems = [];
+  for (const [n, head] of [...sections.entries()].sort((a, b) => a[0] - b[0])) {
+    const roundRe = new RegExp(`第\\s*${n}\\s*轮`);
+    const rRe = new RegExp(`(^|[^A-Za-z0-9])R${n}(?![0-9])`);
+    const hit = rows.filter((r) => {
+      const hay = `${r.title} ${r.stage}`;
+      return roundRe.test(hay) || rRe.test(hay);
+    });
+    if (hit.length === 0) problems.push(`章节「${head}」在轮次表里找不到带第${n}轮/R${n}标记的行`);
+    else if (hit.length > 1) problems.push(`章节「${head}」匹配到 ${hit.length} 行：表 ${hit.map((r) => r.seq).join("、")}`);
+  }
+  if (problems.length) throw new Error(problems.join("\n    "));
+  return `${sections.size} 个轮次号均唯一对应 1 行（轮次表 ${rows.length} 行）`;
 });
 
 // ---- 14) 「我要接手继续做」编号连续且不重复 ----
