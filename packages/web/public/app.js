@@ -241,7 +241,7 @@
     box.replaceChildren();
     box.appendChild(el("strong", null, g.pass ? "内容完整性门禁：通过" : "内容完整性门禁：未通过"));
     if (g.pass) {
-      box.appendChild(el("span", null, job.mode === "archive" ? "资源下载与引用完整" : "文字、图片、SVG 与资源引用均通过检查"));
+      box.appendChild(el("span", null, job.mode === "archive" ? "资源、字体、图片与画面一致性均通过检查" : "文字、图片、SVG 与资源引用均通过检查"));
       return;
     }
     var list = document.createElement("ul");
@@ -257,6 +257,7 @@
     box.appendChild(el("h2", null, "镜像副本信息"));
     var cards = document.createElement("div");
     cards.className = "cards";
+    var m = a.mirror;
     [
       ["页面数", a.pages == null ? 1 : a.pages],
       ["资源成功", a.assetsOk],
@@ -265,6 +266,10 @@
       ["页面引用总数", a.totalRefs],
       ["引用下载失败", a.failedDownload],
       ["锚点本地化", a.anchorsLocalized + " / " + a.anchors],
+      ["画面相似度", m && m.verified ? m.pixelSimilarity + "%" : "—"],
+      ["破图 / 图片", m ? m.brokenImages + " / " + m.images : "—"],
+      ["字体失败", m ? m.fontErrors : "—"],
+      ["本地请求失败", m ? m.localFailedRequests : "—"],
     ].forEach(function (pair) {
       var c = document.createElement("div");
       c.className = "card";
@@ -297,7 +302,7 @@
     if (isArchive) {
       renderArchiveSummary(job);
       $("entry-guide-text").textContent = "下载 ZIP 解压后，用本地 HTTP 服务打开";
-      $("entry-tip").textContent = "（镜像保留原站脚本，ES Module 不能用 file:// 直接双击）。";
+      $("entry-tip").textContent = "（镜像副本已冻结脚本，请通过本地 HTTP 服务预览，避免 file:// 路径问题）。";
     } else {
       $("entry-guide-text").textContent = "完整解压 ZIP 后，打开";
       $("entry-tip").textContent = "请保留样式和素材目录。";
@@ -324,7 +329,7 @@
     if (!job.artifacts) return;
 
     var rows = isArchive
-      ? [["HTML", files.html], ["镜像元信息", files.meta]]
+      ? [["HTML", files.html], ["镜像元信息", files.meta], ["镜像差异图", files.diffPng]]
       : [["HTML", job.artifacts.html], ["CSS", job.artifacts.css], ["还原度报告", job.artifacts.report], ["差异热力图", job.artifacts.diffPng]];
     rows.forEach(function (r) {
       if (!r[1]) return;

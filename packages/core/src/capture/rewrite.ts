@@ -240,6 +240,53 @@ export interface RewriteOut {
 }
 
 /**
+ * 冻结可执行脚本（第 107 轮）。
+ *
+ * 归档保存的是**脚本执行后的 DOM 快照**：样式、类名、插入的段落/SVG 都已落在 outerHTML 里。
+ * 如果再把原站 `<script>` 原样留在副本里，本地打开时脚本会在这份「已执行过」的 DOM 上
+ * 再跑一遍——实测 example.com 的 `s.js` 会向 body 再插入 5 段文字和第二个 SVG，
+ * 页面从 900px 变高到 1303px，内容重复（画面校验因此判失败）。
+ *
+ * 所以镜像副本默认冻结脚本：移除可执行 `<script>` 与内联 `on*` 事件处理器，
+ * 保留 `application/ld+json` / `application/json` / 模板类等非可执行脚本块；
+ * 样式、字体、图片、文字与多页导航（普通 `<a href>`）不受影响。
+ * 需要保留交互（主题切换、折叠面板等）时用 `keepScripts: true` 显式开启。
+ */
+export function stripExecutableScripts(html: string): string {
+  let out = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (full, attrs: string) => {
+    const m = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+    const type = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim().toLowerCase();
+    const executable =
+      !type ||
+      type === "module" ||
+      type === "text/javascript" ||
+      type === "application/javascript" ||
+      type === "application/ecmascript" ||
+      type === "text/ecmascript" ||
+      type === "text/jscript" ||
+      type === "text/livescript" ||
+      type === "application/x-javascript" ||
+      type === "text/x-javascript";
+    return executable ? "" : full;
+  });
+  // XHTML 风格自闭合 <script .../>
+  out = out.replace(/<script\b[^>]*\/\s*>/gi, "");
+  // 内联事件处理器（<body onload>、<img onerror> 等）也不应再触发；
+  // 跳过保留的非可执行 <script> 数据块，避免误改 JSON-LD 里的字符串。
+  const parts = out.split(/(<script\b[^>]*>[\s\S]*?<\/script\s*>)/i);
+  out = parts
+    .map((seg) =>
+      /^<script\b/i.test(seg)
+        ? seg
+        : seg.replace(/<[a-zA-Z][^<>]*>/g, (tag) =>
+            tag.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, ""),
+          ),
+    )
+    .join("");
+  return out;
+}
+
+/**
  * 重写 HTML 里的资源引用。
  *
  * @param docUrl      该 HTML 在原站的 URL（解析相对引用）
@@ -274,7 +321,7 @@ export function rewriteHtmlRefs(
   };
 
   let out = html;
-  out = out.replace(/(\s)(src|poster)="([^"]*)"/gi, (full, sp, attr: string, val: string) => {
+  out = out.replace(/(\s)(src|poster|data-src|data-original|data-lazy-src|data-poster)="([^"]*)"/gi, (full, sp, attr: string, val: string) => {
     const got = make(val);
     return got === null ? full : `${sp}${attr}="${got}"`;
   });
@@ -283,7 +330,7 @@ export function rewriteHtmlRefs(
     const got = make(val);
     return got === null ? full : `${pre}${sp}${attr}="${got}"`;
   });
-  out = out.replace(/(\s)(srcset)="([^"]*)"/gi, (_full, sp, attr, val: string) => {
+  out = out.replace(/(\s)(srcset|data-srcset)="([^"]*)"/gi, (_full, sp, attr: string, val: string) => {
     const parts = val.split(",").map((p) => {
       const seg = p.trim();
       if (!seg) return seg;
@@ -293,6 +340,36 @@ export function rewriteHtmlRefs(
       return [got, ...segSp.slice(1)].join(" ");
     });
     return `${sp}${attr}="${parts.join(", ")}"`;
+  });
+  // 第 107 轮：内联 style="background-image:url(...)" 里的引用
+  out = out.replace(/(\sstyle)="([^"]*)"/gi, (full, pre: string, css: string) => {
+    if (!/url\(/i.test(css)) return full;
+    const r = rewriteCssText(css, docUrl, docLocalRel, map, failed);
+    rewritten += r.rewritten;
+    keptRemote += r.keptRemote;
+    failedDownload += r.failedDownload;
+    for (const u of r.unresolved) unresolved.add(u);
+    // rewriteCssText 会给 url() 加双引号；写回 HTML 属性必须转义 `&quot;`，否则属性被截断
+    return `${pre}="${r.text.replace(/"/g, "&quot;")}"`;
+  });
+  // 第 107 轮：懒加载 data-bg / data-background / data-background-image
+  out = out.replace(/(\s)(data-bg|data-background|data-background-image)="([^"]*)"/gi, (full, sp, attr: string, val: string) => {
+    if (/url\(/i.test(val)) {
+      const r = rewriteCssText(val, docUrl, docLocalRel, map, failed);
+      rewritten += r.rewritten;
+      keptRemote += r.keptRemote;
+      failedDownload += r.failedDownload;
+      for (const u of r.unresolved) unresolved.add(u);
+      return `${sp}${attr}="${r.text.replace(/"/g, "&quot;")}"`;
+    }
+    const got = make(val);
+    return got === null ? full : `${sp}${attr}="${got}"`;
+  });
+  // 第 107 轮：SVG <image href="..."> / xlink:href
+  out = out.replace(/(<image\b[^>]*?)(\s)(href|xlink:href)="([^"]*)"/gi, (full, pre: string, sp: string, attr: string, val: string) => {
+    if (/^#/.test(val.trim())) return full;
+    const got = make(val);
+    return got === null ? full : `${pre}${sp}${attr}="${got}"`;
   });
   // inline <style> 里的 url()
   out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, css: string, close) => {

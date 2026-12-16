@@ -10,7 +10,8 @@ import { autoScrollFully } from "../util/scroll";
 import { launchBrowser } from "./launch";
 import { waitForSettle } from "../util/settle";
 import { errorStatusWarning } from "../util/page-status";
-import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath } from "./rewrite";
+import { NO_ANIM_CSS } from "./no-anim-css";
+import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
 
 /**
  * 源稿归档（source archive）——「直接扒网站源码」路径。
@@ -62,6 +63,13 @@ export interface ArchiveOptions {
    * 并把指向已抓页面的链接改写成产物内相对路径。
    */
   maxPages?: number;
+  /**
+   * 是否保留原站脚本（第 107 轮）。默认 false = 冻结脚本：
+   * outerHTML 已是脚本执行后的 DOM 快照，移除可执行 <script>/on* 处理器可避免
+   * 本地打开时脚本二次执行导致内容重复（如 example.com 的 s.js）或触发埋点。
+   * 设为 true 保留原站脚本与交互（主题切换等），但可能出现重复注入。
+   */
+  keepScripts?: boolean;
   onProgress?: (msg: string) => void;
 }
 
@@ -106,6 +114,8 @@ export interface ArchiveResult {
   htmlRel: string;
   /** 本次实际抓到的页面清单（至少 1 个；第 103 轮起可多页） */
   pages: Array<{ url: string; finalUrl: string; htmlRel: string; title: string; httpStatus?: number }>;
+  /** 入口页原站截图（相对 jobDir，存在时才填；第 107 轮镜像校验用） */
+  entryShot?: string;
   warnings: string[];
 }
 
@@ -184,23 +194,46 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
     ["link","href","style-or-font"],["iframe","src","iframe"],
     ["source","src","media"],["source","srcset","media"],
     ["video","src","media"],["video","poster","image"],["audio","src","media"],
-    ["embed","src","other"],["object","data","other"],["input","src","image"]
+    ["embed","src","other"],["object","data","other"],["input","src","image"],
+    // 第 107 轮：懒加载属性（页面初始 HTML 里 src 可能是占位图，真实地址藏在 data-*）
+    ["img","data-src","image"],["img","data-srcset","image"],["img","data-original","image"],["img","data-lazy-src","image"],
+    ["source","data-src","media"],["source","data-srcset","media"],
+    ["video","data-src","media"],["video","data-poster","image"],["audio","data-src","media"],
+    // 第 107 轮：SVG <image href>（xlink:href 兼容旧写法）
+    ["image","href","image"],["image","xlink:href","image"]
   ];
+  const pushUrl = (u, kind) => { if (u && !u.startsWith("data:") && !u.startsWith("blob:")) out.push({ url: u, kind: kind }); };
   for (const t of RES_ATTRS) {
     const tag=t[0], attr=t[1], kind=t[2];
     const els = Array.from(document.querySelectorAll(tag));
     for (const el of els) {
       const v = el.getAttribute(attr);
       if (!v) continue;
-      if (attr === "srcset") {
+      if (attr === "srcset" || attr === "data-srcset") {
         for (const part of v.split(",")) {
-          const u = abs((part.trim().split(/\\s+/)[0]) || null);
-          if (u) out.push({ url: u, kind: kind });
+          pushUrl(abs((part.trim().split(/\\s+/)[0]) || null), kind);
         }
       } else {
-        const u = abs(v);
-        if (u) out.push({ url: u, kind: kind });
+        pushUrl(abs(v), kind);
       }
+    }
+  }
+  // 第 107 轮：内联 style="background-image:url(...)" 与懒加载 data-bg / data-background 等
+  const styleAttrRe = /url\\(\\s*['"]?([^'")]+)['"]?\\s*\\)/gi;
+  const scanCssText = (text) => {
+    let m;
+    styleAttrRe.lastIndex = 0;
+    while ((m = styleAttrRe.exec(text))) pushUrl(abs(m[1]), "image");
+  };
+  for (const el of Array.from(document.querySelectorAll("[style]"))) {
+    const s = el.getAttribute("style") || "";
+    if (/url\\(/i.test(s)) scanCssText(s);
+  }
+  for (const attr of ["data-bg", "data-background", "data-background-image"]) {
+    for (const el of Array.from(document.querySelectorAll("[" + attr + "]"))) {
+      const v = el.getAttribute(attr) || "";
+      if (/url\\(/i.test(v)) scanCssText(v);
+      else if (v.trim()) pushUrl(abs(v.trim()), "image");
     }
   }
   const cssLinks = [];
@@ -211,6 +244,21 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
   }
   const inlineStyles = Array.from(document.querySelectorAll("style")).map((s) => s.textContent || "");
   return { out: out, cssLinks: cssLinks, inlineStyles: inlineStyles };
+})()`;
+
+/**
+ * 第 107 轮：Performance 资源条目兜底。
+ * 网络监听偶尔会漏掉「命中内存/Service Worker 缓存、未再发网络请求」的资源；
+ * performance.getEntriesByType('resource') 记录所有初始化过的资源 URL（含缓存命中）。
+ */
+const PERF_RESOURCES_SCRIPT = `(() => {
+  const out = [];
+  try {
+    for (const e of performance.getEntriesByType("resource")) {
+      if (e && e.name && /^https?:/i.test(e.name)) out.push({ url: e.name, initiator: e.initiatorType || "" });
+    }
+  } catch (e) {}
+  return out;
 })()`;
 
 async function collectResources(page: Page): Promise<{
@@ -457,6 +505,11 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   // 产物根下的 site/ 镜像原站路径（见 rewrite.ts 顶部说明：ES Module 相对 import 必须靠真实目录结构）
   const siteDir = path.join(dir, "site");
   await mkdir(siteDir, { recursive: true });
+  const shotsDir = path.join(dir, "shots");
+  await mkdir(shotsDir, { recursive: true });
+  const entryShotFile = `${options.viewport?.width ?? 1440}.png`;
+  const entryShotRel = `shots/${entryShotFile}`;
+  let entryShotSaved = false;
 
   const warnings: string[] = [];
   const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -484,16 +537,25 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       if (ct.includes("javascript") || /\.m?js(\?|$)/i.test(u)) return "script";
       if (ct.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg|avif|ico)(\?|$)/i.test(u)) return "image";
       if (ct.startsWith("font/") || /\.(woff2?|ttf|otf|eot)(\?|$)/i.test(u)) return "font";
+      if (ct.includes("wasm") || /\.wasm(\?|$)/i.test(u)) return "wasm";
+      if (ct.includes("json") || /\.json(\?|$)/i.test(u)) return "json";
       if (ct.includes("html")) return "html";
       return "other";
     };
     context.on("response", (res) => {
       const u = res.url();
       if (!u.startsWith("http")) return;
+      // 第 107 轮：跳过 XHR/fetch/事件流等接口与埋点请求。
+      // 实测 element-plus 的 Google Analytics /g/collect 被算成「资源失败 2 个（空响应）」，
+      // 导致资源门禁假红；这些请求不是页面渲染资源，镜像离线也用不到。
+      const rt = res.request().resourceType();
+      if (rt === "xhr" || rt === "fetch" || rt === "eventsource" || rt === "websocket" || rt === "ping" || rt === "beacon") return;
       // 只收会真正用到的资源类型（HTML 文档本身不收，避免把别的页面拉进来）
       const ct = (res.headers()["content-type"] || "").toLowerCase();
       if (ct.includes("text/html")) return;
-      if (!netSeen.has(u)) netSeen.set(u, kindOfUrl(u, ct));
+      const kind = kindOfUrl(u, ct);
+      if (kind === "other") return;
+      if (!netSeen.has(u)) netSeen.set(u, kind);
     });
 
     const page = await context.newPage();
@@ -548,7 +610,43 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       // 收集 HTML 引用必须在「预热前」—— 预热会导航到别的页（实测：预热后再扫，引用全来自错误页）。
       log(isEntry ? "收集资源引用…" : `  收集 ${targetUrl} 的资源引用…`);
       const res0 = await collectResources(page);
+      // 第 107 轮：performance resource 条目兜底（缓存命中未触发网络响应的资源）
+      try {
+        const perf = (await page.evaluate(PERF_RESOURCES_SCRIPT)) as Array<{ url: string; initiator?: string }>;
+        for (const p of perf) {
+          try {
+            const u = new URL(p.url);
+            if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+            // 埋点/接口类 initiator 不算页面渲染资源（第 107 轮，防资源门禁被 beacon 假红）
+            if (p.initiator === "fetch" || p.initiator === "xmlhttprequest" || p.initiator === "beacon") continue;
+            const k = kindOfUrl(p.url, "");
+            if (k === "other" || k === "html") continue;
+            res0.tasks.push({ url: p.url, kind: k });
+          } catch {
+            /* 非法 URL 跳过 */
+          }
+        }
+      } catch {
+        /* performance 不可用时忽略 */
+      }
       const links = await collectSameOriginLinks(page);
+      // 第 107 轮：入口页原站截图（在 outer/引用收集之后冻结动画再截，避免注入的
+      // NO_ANIM_CSS <style> 污染 outerHTML）；镜像校验拿它和本地副本做像素比对。
+      if (isEntry) {
+        try {
+          await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
+          await page
+            .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
+            .catch(() => {});
+          await page
+            .evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))))
+            .catch(() => {});
+          await page.screenshot({ path: path.join(shotsDir, entryShotFile), fullPage: true, timeout: 60_000 });
+          entryShotSaved = true;
+        } catch (e) {
+          warnings.push(`入口页截图失败（镜像校验将缺少原站对照）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
+        }
+      }
       return {
         requestedUrl: targetUrl,
         finalUrl,
@@ -700,6 +798,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const queue: Array<{ url: string; kind: string }> = [];
     const enqueue = (url: string, kind: string): void => {
       if (seen.has(url) || url.startsWith("data:") || url.startsWith("blob:")) return;
+      // 第 107 轮：默认冻结脚本时，脚本资源不再下载 —— 副本不会执行它们，
+      // 既省体积也避免第三方统计脚本下载失败把资源门禁拖红。
+      if (!options.keepScripts && kind === "script") return;
       seen.add(url);
       queue.push({ url, kind });
     };
@@ -737,8 +838,23 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
             continue;
           }
           assets.push({ url: t.url, kind: t.kind, status: "ok", localPath: rel, bytes: r.buf.length });
-          // JS：解析内部 import，发现的依赖入队（用该 JS 的 URL 作 base 解析相对路径）
-          if (/\.m?js$/i.test(new URL(t.url).pathname) && r.buf.length < 5_000_000) {
+          const pathname = (() => { try { return new URL(t.url).pathname; } catch { return ""; } })();
+          // 第 107 轮：递归处理 CSS @import 链。此前 @import 的 CSS 只当普通素材下载，
+          // 它内部的 url()（字体/背景图）和更深层 @import 不会入队，也不会被重写。
+          const isCssAsset =
+            t.kind === "css-ref" ||
+            /\.css$/i.test(pathname) ||
+            (r.contentType ?? "").toLowerCase().includes("text/css");
+          if (isCssAsset) {
+            if (!cssLocalMap[t.url]) cssLocalMap[t.url] = rel;
+            try {
+              const cssText = r.buf.toString("utf8");
+              for (const ref of cssResourceRefs(cssText, t.url)) enqueue(ref, "css-ref");
+            } catch {
+              /* 解析失败不影响资源本身 */
+            }
+          } else if (/\.m?js$/i.test(pathname) && r.buf.length < 5_000_000) {
+            // JS：解析内部 import，发现的依赖入队（用该 JS 的 URL 作 base 解析相对路径）
             const jsText = r.buf.toString("utf8");
             for (const ref of extractJsImportRefs(jsText)) {
               try {
@@ -798,7 +914,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const renderedHtml = new Map<PageCapture, string>();
     for (const p of pages) {
       const rel = pageRelMap.get(p)!;
-      const rw = rewriteHtmlRefs(p.outer, p.finalUrl, rel, assetMap, failedUrlSet);
+      // 第 107 轮：镜像默认冻结脚本，避免在已执行过的 DOM 快照上二次执行（重复注入）。
+      const sourceHtml = options.keepScripts ? p.outer : stripExecutableScripts(p.outer);
+      const rw = rewriteHtmlRefs(sourceHtml, p.finalUrl, rel, assetMap, failedUrlSet);
       totalRefs += rw.totalRefs;
       failedDownload += rw.failedDownload;
       agg.rewritten += rw.rewritten;
@@ -870,6 +988,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           httpStatus,
           capturedAt: new Date().toISOString(),
           htmlBytes: Buffer.byteLength(outer, "utf8"),
+          entryShot: entryShotSaved ? entryShotRel : null,
           pageCount: pages.length,
           pages: pagesMeta,
           cssLinks,
@@ -879,7 +998,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
           warnings,
           rewrite: rewriteSummary,
-          note: "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 资源按原站目录结构镜像到 site/ + 引用相对化",
+          note:
+            "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 资源按原站目录结构镜像到 site/ + 引用相对化" +
+            (options.keepScripts ? " + 保留原站脚本" : " + 冻结可执行脚本（避免二次注入）"),
         },
         null,
         2,
@@ -901,6 +1022,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       siteDir,
       htmlRel,
       pages: pagesMeta,
+      ...(entryShotSaved ? { entryShot: entryShotRel } : {}),
       warnings,
     };
   } finally {

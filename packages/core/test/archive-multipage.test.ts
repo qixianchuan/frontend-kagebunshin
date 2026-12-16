@@ -45,6 +45,8 @@ describe("archive 同域多页抓取（第 103 轮）", () => {
         allowLoopback: true,
         maxPages: 3,
         settleMs: 100,
+        // 本条用例验证多页与脚本资源本地化；默认冻结脚本见 mirror-r107.test.ts
+        keepScripts: true,
       });
       expect(out.jobId).toBe("20261216120000-abcdef01");
       // BFS：index → 出队 a（入队 c）→ 出队 b → 达到上限 3；c 不抓

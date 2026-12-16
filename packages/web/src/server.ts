@@ -9,6 +9,7 @@ import { runCapture, runBuild, runArchive } from "../../core/src/pipeline";
 import type { ArchiveResult } from "../../core/src/capture/archive";
 import { preflight } from "../../core/src/capture/preflight";
 import { verifyJob } from "../../core/src/verify/verify";
+import { verifyMirror, type MirrorVerifyReport } from "../../core/src/verify/mirror-verify";
 import type { VerifyReport } from "../../core/src/verify/report";
 import { gradeOf } from "../../core/src/verify/score";
 import {
@@ -107,6 +108,7 @@ const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
  */
 export function summarizeArchive(
   res: Pick<ArchiveResult, "htmlRel" | "assets" | "rewrite" | "warnings"> & { pages?: readonly unknown[]; pageCount?: number },
+  mirror?: Pick<MirrorVerifyReport, "verified" | "pass" | "pixelSimilarity" | "images" | "brokenImages" | "fontErrors" | "localFailedRequests" | "localFailedUrls" | "failures" | "mirrorShotRel" | "diffRel"> | null,
 ): { gate: { pass: boolean; failures: string[] }; archive: ArchiveSummary } {
   const assetsOk = res.assets.filter((a) => a.status === "ok").length;
   const assetsFail = res.assets.filter((a) => a.status === "fail").length;
@@ -116,6 +118,10 @@ export function summarizeArchive(
     failures.push(`资源下载失败：${Math.max(assetsFail, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`);
   }
   if (assetsSkipped > 0) failures.push(`超过资源上限被跳过：${assetsSkipped} 个，副本不完整`);
+  if (mirror && !mirror.pass) {
+    for (const f of mirror.failures.slice(0, 5)) failures.push(`画面校验未通过：${f}`);
+    if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");
+  }
   return {
     gate: { pass: failures.length === 0, failures },
     archive: {
@@ -129,6 +135,23 @@ export function summarizeArchive(
       anchors: res.rewrite.anchors,
       anchorsLocalized: res.rewrite.anchorsLocalized,
       anchorsToOrigin: res.rewrite.anchorsToOrigin,
+      ...(mirror
+        ? {
+            mirror: {
+              verified: mirror.verified,
+              pass: mirror.pass,
+              pixelSimilarity: mirror.pixelSimilarity,
+              images: mirror.images,
+              brokenImages: mirror.brokenImages,
+              fontErrors: mirror.fontErrors,
+              localFailedRequests: mirror.localFailedRequests,
+              localFailedUrls: mirror.localFailedUrls.slice(0, 5),
+              failures: mirror.failures.slice(0, 5),
+              mirrorShotRel: mirror.mirrorShotRel,
+              diffRel: mirror.diffRel,
+            },
+          }
+        : {}),
       warnings: res.warnings.slice(0, 20),
     },
   };
@@ -162,6 +185,39 @@ async function restoreArchiveJob(root: string, id: string, jobDir: string): Prom
     const rw = meta.rewrite ?? {};
     const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
     const warnings = Array.isArray(meta.warnings) ? meta.warnings.filter((w): w is string => typeof w === "string") : [];
+    // 第 107 轮：恢复时需带上镜像画面校验结果（旧任务没有这份报告 → 不阻塞，但也不会显示通过）
+    let restoredMirror: MirrorVerifyReport | null = null;
+    try {
+      const rawMirror = JSON.parse(await readFile(path.join(jobDir, "mirror", "mirror-report.json"), "utf8")) as Partial<MirrorVerifyReport>;
+      if (rawMirror && rawMirror.version === 1 && typeof rawMirror.pass === "boolean") {
+        restoredMirror = {
+          version: 1,
+          verified: rawMirror.verified === true,
+          pass: rawMirror.pass,
+          checkedAt: typeof rawMirror.checkedAt === "string" ? rawMirror.checkedAt : new Date().toISOString(),
+          htmlRel,
+          ...(typeof rawMirror.sourceUrl === "string" ? { sourceUrl: rawMirror.sourceUrl } : {}),
+          width: typeof rawMirror.width === "number" ? rawMirror.width : 0,
+          height: typeof rawMirror.height === "number" ? rawMirror.height : 0,
+          original: rawMirror.original ?? { width: 0, height: 0 },
+          mirror: rawMirror.mirror ?? { width: 0, height: 0 },
+          diffPixels: typeof rawMirror.diffPixels === "number" ? rawMirror.diffPixels : 0,
+          totalPixels: typeof rawMirror.totalPixels === "number" ? rawMirror.totalPixels : 0,
+          pixelSimilarity: typeof rawMirror.pixelSimilarity === "number" ? rawMirror.pixelSimilarity : 0,
+          threshold: typeof rawMirror.threshold === "number" ? rawMirror.threshold : 90,
+          images: typeof rawMirror.images === "number" ? rawMirror.images : 0,
+          brokenImages: typeof rawMirror.brokenImages === "number" ? rawMirror.brokenImages : 0,
+          fontErrors: typeof rawMirror.fontErrors === "number" ? rawMirror.fontErrors : 0,
+          localFailedRequests: typeof rawMirror.localFailedRequests === "number" ? rawMirror.localFailedRequests : 0,
+          localFailedUrls: Array.isArray(rawMirror.localFailedUrls) ? rawMirror.localFailedUrls.filter((u): u is string => typeof u === "string") : [],
+          failures: Array.isArray(rawMirror.failures) ? rawMirror.failures.filter((f): f is string => typeof f === "string") : [],
+          mirrorShotRel: typeof rawMirror.mirrorShotRel === "string" ? rawMirror.mirrorShotRel : null,
+          diffRel: typeof rawMirror.diffRel === "string" ? rawMirror.diffRel : null,
+        };
+      }
+    } catch {
+      /* 旧任务没有 mirror-report.json */
+    }
     const summary = summarizeArchive({
       htmlRel,
       pageCount: num(meta.pageCount) || (Array.isArray(meta.pages) ? meta.pages.length : 1),
@@ -177,7 +233,7 @@ async function restoreArchiveJob(root: string, id: string, jobDir: string): Prom
         anchorsToOrigin: num(rw.anchorsToOrigin),
       },
       warnings,
-    });
+    }, restoredMirror);
     const createdAtRaw = typeof meta.capturedAt === "string" ? meta.capturedAt : null;
     const stamp = id.slice(0, 14);
     const idDate = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}Z`;
@@ -489,18 +545,21 @@ async function runPipeline(job: Job): Promise<void> {
         },
       });
       job.jobDir = arc.dir;
-      const summary = summarizeArchive(arc);
-      stepEnd(true, `${summary.archive.assetsOk} 个资源`);
-      push("S2", { message: `镜像抓取完成：${summary.archive.pages} 页、${summary.archive.assetsOk} 个资源、${summary.archive.totalRefs} 处引用`, singlePage: true });
+      const archivedOk = arc.assets.filter((a) => a.status === "ok").length;
+      stepEnd(true, `${archivedOk} 个资源`);
+      push("S2", { message: `镜像抓取完成：${arc.pages.length} 页、${archivedOk} 个资源、${arc.rewrite.totalRefs} 处引用`, singlePage: true });
       await new Promise((r) => setTimeout(r, 50));
 
-      push("S3", { message: "正在校验资源完整性…" });
+      push("S3", { message: "正在校验资源完整性与原站画面一致性…" });
       stepStart("verify");
-      stepEnd(summary.gate.pass, summary.gate.pass ? "资源完整" : summary.gate.failures.join("；").slice(0, 140));
+      const mirror = await verifyMirror(arc.dir, { channel: process.env.KAGE_CHANNEL || "chrome" });
+      const summary = summarizeArchive(arc, mirror);
+      stepEnd(summary.gate.pass, summary.gate.pass ? "资源与画面均完整" : summary.gate.failures.join("；").slice(0, 140));
 
       const artifacts = {
         html: artifactRel(arc.dir, arc.htmlPath),
         meta: "archive.meta.json",
+        ...(mirror.diffRel ? { diffPng: mirror.diffRel } : {}),
         shots: [] as string[],
       };
       push("S4", {

@@ -42,6 +42,20 @@ export interface ArchiveSummary {
   anchors: number;
   anchorsLocalized: number;
   anchorsToOrigin: number;
+  /** 第 107 轮：原站 vs 本地镜像的像素/内容校验（旧任务可能没有） */
+  mirror?: {
+    verified: boolean;
+    pass: boolean;
+    pixelSimilarity: number;
+    images: number;
+    brokenImages: number;
+    fontErrors: number;
+    localFailedRequests: number;
+    localFailedUrls: string[];
+    failures: string[];
+    mirrorShotRel: string | null;
+    diffRel: string | null;
+  };
   warnings: string[];
 }
 

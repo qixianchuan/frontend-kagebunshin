@@ -67,11 +67,11 @@ export async function zipDir(dir: string, options: ZipDirOptions = {}): Promise<
     "如何查看.txt",
     options.archive
       ? [
-          "这个压缩包是网页镜像副本（原样保留原站 HTML / CSS / JS 与资源）。",
+          "这个压缩包是网页镜像副本（保存脚本执行后的 DOM 快照，默认冻结脚本，避免二次注入）。",
           "",
           `1. 解压后在当前目录启动本地静态服务，例如：python -m http.server 8000`,
-          `2. 浏览器访问 http://localhost:8000/${entryHtml}（不要直接双击 HTML：ES Module 在 file:// 下会被浏览器拦截）。`,
-          "3. 这是「原样镜像」：文字、图片与页面交互随原站脚本保留；依赖原站远程接口/登录的功能仍需联网或不可用。",
+          `2. 浏览器访问 http://localhost:8000/${entryHtml}（不要直接双击 HTML：路径与 CORS 在 file:// 下不稳定）。`,
+          "3. 这是视觉与内容快照：文字、图片、字体与样式已本地化；原站脚本默认不再执行，登录/支付/搜索等动态交互不保留。",
           "4. 只有公开且你有权使用的页面才适合这样存档。",
         ].join("\n")
       : [

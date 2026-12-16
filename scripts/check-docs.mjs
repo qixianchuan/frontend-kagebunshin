@@ -145,6 +145,8 @@ check("当前口径文档无旧值残留", () => {
     { file: "README.md", pattern: /apple 99\.3 实测页脚整块被背景层盖住/, why: "第105轮用当前代码重跑 apple 99.7/95.2 门禁通过，旧 out/ 早于 R81" },
     { file: "docs/22-已知限制清单.md", pattern: /第 104 轮实测：apple 99\.3/, why: "第105轮用当前代码重跑四站门禁通过，旧 out/ 早于 R81/R104" },
     { file: "docs/22-已知限制清单.md", pattern: /element-plus 98\.2 → 5 个空壳 SVG/, why: "第105轮重跑 element-plus 99.4/86.1、SVG 12/12 空壳 0 门禁通过" },
+    // 第 107 轮：镜像门禁已升级为资源完整 + verifyMirror 画面/破图/字体/本地请求校验
+    { file: "README.md", pattern: /资源完整落盘才算通过（镜像门禁）/, why: "第107轮起镜像门禁还包含 verifyMirror 画面校验（像素/破图/字体/本地请求）" },
     // 第 106 轮：SVG 图形原语已支持，旧的「rect/circle 等退化为 div」说法不能回流
     { file: "README.md", pattern: /SVG 仅 `svg\/path\/g` 输出真标签/, why: "第106轮已支持 rect/circle/polygon/use/defs/clipPath/渐变/stop" },
     { file: "docs/22-已知限制清单.md", pattern: /rect\/circle\/ellipse\/polygon\/use\/defs\/clipPath` 等仍退化为 `div`/, why: "第106轮已支持 SVG 图形原语与定义元素" },

@@ -126,7 +126,11 @@ describe("Web 工作台 · 真实端到端（R64 / 第 102 轮默认镜像）", 
     // ② 镜像模式给出内容完整性门禁与归档摘要（没有像素评分）
     expect(last!.gate).toMatchObject({ pass: true });
     const archive = last!.archive as Record<string, unknown>;
-    expect(archive.assetsOk as number).toBeGreaterThan(0);
+    // example.com 只有脚本资源；默认冻结脚本后不再下载脚本，资源数可为 0，
+    // 但不得有失败/跳过，且画面校验仍必须通过（见 gate.pass）。
+    expect(archive.assetsFail).toBe(0);
+    expect(archive.assetsSkipped).toBe(0);
+    expect(archive.assetsOk as number).toBeGreaterThanOrEqual(0);
 
     // ③ 产物清单指向真实存在的镜像入口（site/...，不再是 out/...）
     const artifacts = last!.artifacts as Record<string, unknown>;

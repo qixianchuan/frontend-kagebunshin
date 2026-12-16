@@ -22,6 +22,7 @@ import { resolveJobDir, resolveServeDir } from "./util/jobdir";
 import { pickServeTarget } from "./util/serve-target";
 import { checkCaptureUrl } from "./util/url";
 import { verifyJob } from "./verify/verify";
+import { verifyMirror } from "./verify/mirror-verify";
 import type { VerifyReport } from "./verify/report";
 import { mobileBuildRequest, runBuild, runCapture, type BuildRequest, type CaptureRequest } from "./pipeline";
 
@@ -256,6 +257,7 @@ kage — 前端影分身之术 CLI
   --mobile <WxH>     移动端视口（默认 375x812）
   --settle <ms>      稳定等待（默认 700）
   --pages <n>        archive 同域多页抓取上限（1~50 的整数，默认 1 = 只抓入口页）
+  --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
   --css-dir <name>   CSS 目录名（默认 css）
   --name <file>      输出文件名，如 aboutus.html（默认按路由：/ → index.html，/about → about.html）
@@ -385,6 +387,7 @@ async function main(): Promise<void> {
       ...(flags.channel === undefined ? {} : { channel: flags.channel }),
       ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
       maxPages: parsePages(flags.pages),
+      ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     // 错误页要在标题行就点破，而不是埋在 warning 列表里（R58）。
@@ -410,6 +413,18 @@ async function main(): Promise<void> {
         ? `（其中 ${rw.anchorsToOrigin} 处同源页面未归档，已指回原站）`
         : "";
     console.log(`  导航链接 ${rw.anchors} 处 → 产物内可打开 ${rw.anchorsLocalized} / 指回原站 ${rw.anchorsToOrigin}${anchorNote}`);
+    if (!flags["no-verify"]) {
+      console.log(`  正在校验本地镜像与原站画面一致性…`);
+      const mv = await verifyMirror(out.dir, {
+        ...(flags.channel === undefined ? {} : { channel: flags.channel }),
+      });
+      console.log(
+        `  镜像校验 ${mv.pass ? "✔ 通过" : "✖ 未通过"}  画面相似度 ${mv.pixelSimilarity}%  破图 ${mv.brokenImages}/${mv.images}  字体失败 ${mv.fontErrors}  本地请求失败 ${mv.localFailedRequests}`,
+      );
+      if (!mv.pass) {
+        for (const f of mv.failures.slice(0, 5)) console.log(`    · ${f}`);
+      }
+    }
     console.log(`  本地预览：npm run kage -- serve ${path.basename(out.dir)}（ES Module 需 HTTP，file:// 会被 CORS 拦）`);
     if (out.warnings.length) {
       console.log(`\n⚠ 提示 ${out.warnings.length} 条：`);

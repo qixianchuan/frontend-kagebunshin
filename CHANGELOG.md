@@ -5,6 +5,20 @@
 
 ---
 
+## 第 107 轮：镜像资源补全与画面校验
+
+- 背景：用户只关心样式和内容；镜像路线此前只有「资源下载统计 + 引用重写」门禁，缺懒加载/内联 style/SVG image/嵌套 @import 资源，也缺「原站 vs 本地镜像」的直接画面校验；用户确认「按你的思路继续推进」（① 资源补全 + ② 画面/内容校验）。
+- 采集补全（`archive.ts`）：`COLLECT_RESOURCES_SCRIPT` 新增懒加载属性（img/source/video/audio 的 data-src/data-srcset/data-original/data-lazy-src/data-poster）、内联 `style` 属性 `url()`、`data-bg/data-background/data-background-image`、SVG `<image href|xlink:href>`；新增 `PERF_RESOURCES_SCRIPT` 从 performance resource entries 兜底；网络监听与 perf 兜底过滤 `xhr/fetch/eventsource/websocket/ping/beacon` 与 `other` 类型（修复 element-plus Google Analytics `/g/collect` 空响应导致资源门禁假红，实测失败 2 → 0）；`kindOfUrl` 增加 wasm/json；worker 对 `css-ref`/`.css`/`text/css` 递归解析 `cssResourceRefs` 并入队、写入 `cssLocalMap`，嵌套 `@import` 链会下载并被重写；入口页 outer 收集后冻结动画并保存 `shots/<width>.png`，`entryShot` 写入 ArchiveResult/meta。
+- 重写补全（`rewrite.ts`）：`rewriteHtmlRefs` 重写 `data-src/data-original/data-lazy-src/data-poster`、`data-srcset`、全部 `style="..."` 属性里的 `url()`（属性内双引号转义 `&quot;`，否则会截断 HTML 属性——单测实测踩到）、`data-bg/data-background*`、SVG `<image href|xlink:href>`。
+- 画面校验（新增 `packages/core/src/verify/mirror-verify.ts`）：`verifyMirror(jobDir)` 读取 meta/原站截图 → `serve(siteDir)` 本地 HTTP 打开镜像 → 同视口冻结动画/自动滚动/等图片字体 → 截 `mirror/render.png`、`pixelmatch` 生成 `mirror/diff.png`、统计破图/字体失败/本地请求失败 → 写 `mirror/mirror-report.json`；默认阈值 90；缺截图/meta 非法/浏览器异常不抛崩、返回 `verified=false` 报告。
+- 接入：CLI `kage archive` 默认跑 `verifyMirror`（`--no-verify` 跳过）并打印 `镜像校验 ✔/✖ 通过 画面相似度 xx% 破图 x/y 字体失败 x 本地请求失败 x`；Web archive 流水线 S3 跑 `verifyMirror`，`summarizeArchive(arc, mirror)` 把画面失败并入 gate、`archive.mirror` 指标下发，恢复任务时读 `mirror-report.json`（旧任务无报告则不阻塞）；`ArchiveSummary` 新增 `mirror` 字段；`app.js` 摘要新增画面相似度/破图/字体失败/本地请求失败 4 卡片与「镜像差异图」链接，archive 通过态门禁文案更新。
+- 冻结脚本（`archive.ts` / `rewrite.ts`）：对齐 example.com 时发现 outerHTML 已含 `s.js` 注入内容但脚本仍保留，本地再次执行导致 DOM 重复（页高 900→1303px、相似度 67.5%）。新增 `stripExecutableScripts()` 默认移除可执行 `<script>` 与内联 `on*` 处理器（保留 JSON-LD/模板块），`enqueue` 冻结模式跳过脚本资源下载；`ArchiveOptions.keepScripts`（CLI `--keep-scripts`）可保留交互。改后 example.com 100% 通过、element-plus 资源失败 0 / 镜像 99.4% 通过；同步更新 Web/CLI/zip 文案为样式与内容快照。
+- 真实站点验证（element-plus，2026-12-16）：
+  - 首次 `archive --pages 2`（`.test-tmp/r107-ep/20261216143723-930a63df`）：2 页、资源成功 103，但 Google Analytics `/g/collect` 2 条空响应把资源门禁判失败；镜像校验通过：1440×2168 相同、diffPixels 0/3,121,920、相似度 100%、图片 6 破图 0、字体失败 0、本地请求失败 0。
+  - 过滤埋点后复测单页（`.test-tmp/r107-ep2/20261216143902-930a63df`）：资源成功 104 / 失败 0、CSS 文件 22（嵌套 CSS 链被处理）、镜像校验 100% 通过。
+  - 冻结脚本后复测：example.com（`.test-tmp/r107-ex3/20261216145604-b559c7ed`）资源 0/0、镜像 100% 通过（1440×900）；element-plus（`.test-tmp/r107-ep4/20261216145615-930a63df`）资源 46/0、CSS 22、镜像 99.4% 通过（1440×2168）。
+- 测试：新增 `packages/core/test/mirror-r107.test.ts` 2 条（嵌套 @import/内联 style/data-src/SVG image 补全 + 默认冻结脚本/keepScripts + 入口截图；verifyMirror 忠实副本通过、删除嵌套 CSS 后判失败）；新增 `rewrite.test.ts` 1 条 `stripExecutableScripts` 单测；新增 `packages/web/test/mirror-summary.test.ts` 3 条（mirror 通过/失败/旧任务兼容）；全量 **1035 条 / 86 文件**（上一轮旧口径 1028 实际为 1029，本轮 +6）、typecheck:all 绿、check-docs 15/15；新增 `docs/105-第107轮镜像资源补全与画面校验.md`。
+
 ## 第 106 轮：SVG 图形原语与定义元素还原
 
 - 背景：第 105 轮更正后重建门禁已通过，但 `docs/22` 仍有真实缺口——直译器只对 `svg/path/g` 输出真标签，采集到的 `rect/circle/ellipse/polygon/use/defs/clipPath/渐变/stop` 都退化成不渲染的 `div`；用户「继续」。
@@ -384,6 +398,7 @@
 | 105 | `fix(第104轮): 内容完整性门禁校准与 SVG 嵌套` | 修复 | `102` | 门禁 version 2：遮挡感知可见文字、data-pseudo 落地计数、SVG 空壳检测；直译器 SVG 子节点强制嵌套；重测 apple/element-plus/runoob/vuejs；1022 单测 |
 | 106 | `fix(第105轮): 子目录入口引用校验与旧产物误归因更正` | 修复 | `103` | 重跑当前代码更正旧 out 误归因（四站门禁通过）；checkRefs 传入口相对路径；1023 单测 |
 | 107 | `feat(第106轮): SVG 图形原语与定义元素还原` | 功能 | `104` | 采集并直译 rect/circle/polygon/use/defs/clipPath/渐变/stop；白名单属性校验与剪枝保留；修子目录路由 .prev 备份；1028 单测 |
+| 108 | `feat(第107轮): 镜像资源补全与画面校验` | 功能 | `105` | 懒加载/内联 style/SVG image/Performance/递归 @import 补全；verifyMirror 接入 CLI/Web 门禁；默认冻结脚本修复二次注入；1035 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -395,6 +410,19 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-16 · 第 107 轮（镜像资源补全与画面校验）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 镜像资源采集 | 只扫 HTML 常规 src/href/srcset + 网络监听（含埋点接口） | 新增 data-src/data-srcset/data-original/data-lazy-src/data-poster、style 属性 url()、data-bg、SVG image、performance 兜底；过滤 xhr/fetch/beacon/other | 第 107 轮 `archive.ts`；本地 fixture + element-plus 实测 |
+| CSS @import 链 | `@import` CSS 只下载不解析内部 url()、不重写；style 属性 url() 不重写 | worker 递归解析 css-ref 并加入 cssLocalMap；style 属性重写并转义引号 | 单测断言嵌套 theme.css 与 bg.png 下载、HTML style 属性转义 |
+| 镜像门禁 | 仅资源下载成功/引用失败/超限 | 增加 `verifyMirror`：原站截图 vs 本地 HTTP 镜像像素（阈值 90）、破图、字体失败、本地请求失败；gate.failures 带画面校验原因 | `mirror-verify.ts` + server `summarizeArchive` + CLI |
+| 埋点假红 | element-plus Google Analytics `/g/collect` 空响应 → 资源失败 2 → 门禁假红 | 过滤非渲染请求 → 资源成功 104 / 失败 0 | `.test-tmp/r107-ep2/20261216143902-930a63df` |
+| 镜像实测 | 无画面校验数据 | element-plus 1440×2168 vs 1440×2168、diff 0/3,121,920、相似度 100%、破图 0/6、字体失败 0、本地请求失败 0 | `.test-tmp/r107-ep/20261216143723-930a63df/mirror-report.json` |
+| 镜像脚本策略 | outerHTML 保留原站 `<script>`，在已执行快照上二次注入（example.com 重复段落/SVG，1440×900 vs 1303、相似度 67.5%） | **默认冻结可执行脚本/内联事件、跳过脚本下载**；`--keep-scripts` 保留交互；example.com 100%、element-plus 99.4% 通过 | `stripExecutableScripts`；`.test-tmp/r107-ex3/20261216145604-b559c7ed`、`.test-tmp/r107-ep4/20261216145615-930a63df` |
+| 单测 / 文件数 | 1028 条（实际 1029）/ 84 文件 | **1035 条 / 86 文件** | 新增 `mirror-r107.test.ts` 2 条 + `mirror-summary.test.ts` 3 条 + `rewrite.test.ts` 1 条（+6） |
+| 文档篇数 | 104 篇（01~104） | **105 篇（01~105）** | 新增 `docs/105-第107轮镜像资源补全与画面校验.md` |
 
 ### 2026-12-16 · 第 106 轮（SVG 图形原语与定义元素还原）
 
@@ -712,6 +740,8 @@
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
 | 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:527-528` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 镜像模式整站爬取 | 第 103 轮已支持同域多页 BFS（Web 默认 6 页 / 800 资源；CLI `--pages N` 默认 1 页）；仍只跟随 `<a href>`，按 `origin+pathname` 去重忽略 query，无 sitemap/查询参数变体/无限爬取 | 轻量整站镜像定位；sitemap 与查询参数页面未做 |
+| 镜像资源补全与画面校验 | 第 107 轮已补懒加载 data-*、style 属性 url()、data-bg、SVG image、performance 兜底、递归 @import 并重写；`verifyMirror` 对入口页做原站截图 vs 本地 HTTP 镜像像素比对（90 阈值）+ 破图/字体/本地请求失败硬门；xhr/fetch/beacon 不纳入门禁 | 已接入 CLI/Web 与任务恢复；子页逐页像素比对未做 |
+| 镜像脚本二次注入 | 第 107 轮默认冻结可执行脚本与内联事件、跳过脚本下载（`stripExecutableScripts`），`--keep-scripts` 可保留交互；example.com 镜像 100% 通过、element-plus 99.4% 通过 | 已支持；仅适合有权使用的公开页面 |
 | 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
 | 重建路线 SVG 复杂图形 | 第 106 轮已支持 `rect/circle/ellipse/line/polyline/polygon/use/defs/clipPath/mask/linearGradient/radialGradient/stop` 真标签与几何/transform/clip-path 属性（element-plus 新采集 99.5/89、rect 20/circle 8 门禁通过）；仍不支持 SVG `<text>/<tspan>`、滤镜原语（feGaussianBlur 等）、pattern/foreignObject 与 CSS transform | 未做（需采集滤镜节点并处理 CSS transform 矩阵）|
 | ~~重建路线堆叠遮挡/空壳~~ | 第 105 轮用当前代码重跑证实：R81 堆叠嵌套与 R104 SVG 嵌套已让 apple 页脚（文字 87/87）与 element-plus SVG（12/12 空壳 0）恢复；第 104 轮「页脚缺失/主插画空壳」结论来自旧 `out/` 产物 | 已销账（旧任务目录需重建后再验）|
@@ -732,4 +762,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 106 轮（SVG 图形原语与定义元素还原）
+> 最后更新：2026-12-16 · 第 107 轮（镜像资源补全与画面校验）

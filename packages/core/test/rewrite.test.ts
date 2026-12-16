@@ -11,6 +11,7 @@ import {
   sanitizeHostSegment,
   assetRelPath,
   dedupeRelPath,
+  stripExecutableScripts,
 } from "../src/capture/rewrite";
 
 /**
@@ -278,5 +279,27 @@ describe("urlToSitePath · 末段无扩展名时补回（R57）", () => {
   it("不把未知后缀当扩展名（只认 KNOWN_ASSET_EXT）", () => {
     // `lib.foo` 里的 .foo 不在白名单 → 不补
     expect(urlToSitePath("https://x.test/lib.foo/bar")).toBe("lib.foo/bar");
+  });
+});
+
+describe("stripExecutableScripts · 镜像冻结脚本（R107）", () => {
+  it("移除可执行 script 与内联 on* 事件，保留 JSON-LD/模板等非可执行块", () => {
+    const html =
+      `<!DOCTYPE html><html><head>` +
+      `<script>window.x=1</script>` +
+      `<script type="module" src="a.js"></script>` +
+      `<script type="application/ld+json">{"name":"<a onload=x>"}</script>` +
+      `<script type="text/x-template"><div>模板</div></script>` +
+      `</head><body onload="dup()"><img src="a.png" onerror="dup()"><p>正文</p></body></html>`;
+    const out = stripExecutableScripts(html);
+    expect(out).not.toContain("window.x=1");
+    expect(out).not.toContain('src="a.js"');
+    expect(out).not.toContain("onload=\"dup()\"");
+    expect(out).not.toContain("onerror=\"dup()\"");
+    expect(out).toContain('type="application/ld+json"');
+    expect(out).toContain('{"name":"<a onload=x>"}');
+    expect(out).toContain('type="text/x-template"');
+    expect(out).toContain("<p>正文</p>");
+    expect(out).toContain('src="a.png"');
   });
 });

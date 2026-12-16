@@ -159,7 +159,7 @@ export function assessFeasibility(capture: CaptureResult): FeasibilityReport {
 
   if (verdict === "good" && reasons.length === 0) {
     reasons.push(`静态内容为主：${s.nodeCount} 个节点、${s.textChars} 个文字字符、Canvas/iframe 占比 ${pct(s.canvasAreaRatio)}`);
-    advice.push("适合克隆：优先用镜像影分身（原样保留原站脚本与资源）；可编辑重建以内容完整性门禁为准，像素分只作参考");
+    advice.push("适合克隆：优先用镜像影分身（保存原站的样式、图片与内容快照）；可编辑重建以内容完整性门禁为准，像素分只作参考");
   }
 
   // 分数：从 100 往下按风险扣，只用于展示与排序
