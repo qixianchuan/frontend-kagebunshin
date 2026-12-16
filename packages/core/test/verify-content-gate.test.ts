@@ -116,6 +116,27 @@ describe("verifyJob · 内容门禁渲染侧（第104轮校准）", () => {
     expect(g.pass).toBe(true);
   });
 
+  it("子目录路由的入口 HTML 按相对 outDir 路径检查资源（第105轮）", async () => {
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;min-height:300px;background:#fff;font:14px sans-serif}</style></head><body>
+      <div>子目录正文</div><img src="../assets/logo.png" alt="" style="width:10px;height:10px">
+    </body></html>`;
+    const dir = await makeJob("nested-route", html, [n("div", "子目录正文", { rect: [0, 0, 120, 20] })]);
+    await mkdir(path.join(dir, "out", "zh-CN"), { recursive: true });
+    await mkdir(path.join(dir, "out", "assets"), { recursive: true });
+    await rm(path.join(dir, "out", "index.html"), { force: true });
+    await writeFile(path.join(dir, "out", "zh-CN", "index.html"), html);
+    await writeFile(path.join(dir, "out", "kage.manifest.json"), JSON.stringify({ route: "/zh-CN/", file: "zh-CN/index.html", css: null, assetsDir: "assets" }));
+    await writeFile(path.join(dir, "out", "assets", "logo.png"), Buffer.from("x"));
+    const r = await verifyJob(dir, { channel: "chrome" }).catch((e: Error) => {
+      if (/无法启动用于比对的浏览器/.test(e.message)) return null;
+      throw e;
+    });
+    if (r === null) return;
+    expect(r.report.contentGate?.asset.missing).toBe(0);
+    expect(r.report.issues.asset).toBe(0);
+    expect(r.report.contentGate?.pass).toBe(true);
+  });
+
   it("可见空壳 SVG 判失败，带图形子节点的 SVG 不算空壳", async () => {
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;min-height:300px;background:#fff}</style></head><body>
       <svg viewBox="0 0 10 10" style="width:20px;height:20px;display:block"></svg>

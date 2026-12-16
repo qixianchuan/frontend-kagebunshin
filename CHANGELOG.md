@@ -5,6 +5,14 @@
 
 ---
 
+## 第 105 轮：子目录入口引用校验修复与旧产物误归因更正
+
+- 背景：继续核查第 104 轮复测结果时发现，apple / element-plus / vuejs 三个任务里的 `out/index.html` 早于 R81（`z-index` 堆叠嵌套）与第 104 轮 SVG 嵌套修复（apple `out/` 写于 12-06 12:33，`out-r81` 写于 17:38；旧 `out` 的 footer 子节点被拍平到兄弟层，才被 `box-67` 的 z-index:1 盖住）。第 104 轮 `verifyJob` 只重渲染既有 `out/`，没有重新直译 `capture.json`，因此把旧产物症状误归因给了当前直译器。
+- 用当前代码重新直译（`runBuild({ flow: true, outSuffix: "-r105" })` + `verifyJob({ outDirName: "out-r105" })`）后：apple 99.7/95.2、门禁通过（文字 87/87、图片 12/12、SVG 32/32 空壳 0、伪元素缺失 0、资源缺失 0）；element-plus 99.4/86.1、文字 37/37、图片 5/5、SVG 12/12 空壳 0；vuejs 99.1/98.0、门禁通过（文字 66/66、图片 38/38、SVG 78/78 空壳 0）。
+- 修复 element-plus 重跑后暴露的真实 bug：`verify.ts` 的内容门禁资源检查调用 `checkRefs(outDir, path.basename(htmlPath), cssRel)`，对路由入口在子目录的站点（`/zh-CN/` → `zh-CN/index.html`）会去查不存在的 `out/index.html`，固定误报 `entry:index.html 不存在`（「资源引用缺失 1 个」）。改为传 `path.relative(outDir, htmlPath)` 并统一 `/` 分隔的入口相对路径，复测 element-plus 门禁通过（资源缺失 0）。
+- 测试：`verify-content-gate.test.ts` 新增第 4 条浏览器口径测试「子目录路由的入口 HTML 按相对 outDir 路径检查资源」（manifest 指向 `zh-CN/index.html`、引用 `../assets/logo.png`，断言 `contentGate.asset.missing === 0`、`issues.asset === 0` 且门禁通过）；该文件 4/4 通过，全量 **1023 条 / 83 文件**、`typecheck:all` 绿、`check-docs` 15/15。
+- 文档：新增 `docs/103-第105轮子目录入口校验与旧产物误归因更正.md`；`docs/102` 与 `docs/100` 加第 105 轮更正补注；`docs/22`、根 `README.md`、`docs/README.md` 同步当前口径、篇数 102→103、`verify.ts:522-523` → `verify.ts:527-528`；`check-docs` 增加旧结论 STALE 规则。
+
 ## 第 104 轮：内容完整性门禁校准（version 2）
 
 - 背景：第 102 轮内容门禁第一版实测有三处口径错位——① 直译器把伪元素落地为 `<span data-pseudo>` DOM 节点，verify 只数原生 `::before/::after` computed content，导致 runoob 35 个已渲染图标被判 0（误报）；② 文字用 `body.innerText` 比对，不判断遮挡，apple 页脚整块被不透明背景层 `box-67`（z-index:1）盖住仍判 95/95「全在」（漏报）；③ SVG 只数 `<svg>` 标签数量，element-plus 首屏 5 个主插画 SVG 存在但 0 个图形子节点被放行（漏报）。
@@ -365,6 +373,7 @@
 | 103 | `feat(第102轮): 镜像影分身主路线与内容完整性门禁` | 功能 | `100` | Web 默认 archive（mode 可选 rebuild）；contentGate 五项硬门写进 report/CLI/UI；镜像任务下载/恢复；1014 单测 |
 | 104 | `feat(第103轮): 同域多页镜像抓取` | 功能 | `101` | archive maxPages BFS + 页面互链本地化 + pages 元数据；CLI --pages；Web 默认 6 页/800 资源；修复 CSS 重复下载/未入 assetMap；1016 单测 |
 | 105 | `fix(第104轮): 内容完整性门禁校准与 SVG 嵌套` | 修复 | `102` | 门禁 version 2：遮挡感知可见文字、data-pseudo 落地计数、SVG 空壳检测；直译器 SVG 子节点强制嵌套；重测 apple/element-plus/runoob/vuejs；1022 单测 |
+| 106 | `fix(第105轮): 子目录入口引用校验与旧产物误归因更正` | 修复 | `103` | 重跑当前代码更正旧 out 误归因（四站门禁通过）；checkRefs 传入口相对路径；1023 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -376,6 +385,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-16 · 第 105 轮（子目录入口校验与旧产物误归因更正）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| apple 当前代码门禁结论 | 第 104 轮：99.3 / 90.6，false（文字缺 56/87、空壳 SVG 3） | **当前代码重跑：99.7 / 95.2，true**（文字 87/87、SVG 32/32 空壳 0） | 第 104 轮量的是早于 R81 的旧 `out/`；`out-r105` 重新直译后 footer 嵌套正常 |
+| element-plus 当前代码门禁结论 | 第 104 轮：98.2 / 81.4，false（空壳 SVG 5、资源缺 1） | **当前代码重跑：99.4 / 86.1，true**（SVG 12/12 空壳 0、资源缺 0） | 同上；旧 `out/` 早于 R104 SVG 嵌套修复 |
+| 子目录路由入口引用检查 | `checkRefs(outDir, path.basename(htmlPath), cssRel)`（恒传 `index.html`） | `checkRefs(outDir, entryRel, cssRel)`，`entryRel = path.relative(outDir, htmlPath)` 统一 `/` | `/zh-CN/` 站点入口在 `zh-CN/index.html`，旧实现误报 `entry:index.html 不存在` |
+| `verify.ts` 行号锚点 | `verify.ts:522-523` | `verify.ts:527-528` | 资源检查新增 `entryRel` 注释与计算（4 行）后下移 |
+| 单测 / 文件数 | 1022 条 / 83 文件 | **1023 条 / 83 文件** | `verify-content-gate.test.ts` 新增子目录入口浏览器测试 1 条 |
+| 文档篇数 | 102 篇（01~102） | **103 篇（01~103）** | 新增 `docs/103-第105轮子目录入口校验与旧产物误归因更正.md` |
 
 ### 2026-12-16 · 第 104 轮（内容完整性门禁校准）
 
@@ -669,10 +689,11 @@
 | ~~Web 任务列表重启即失~~ | R86 启动恢复完整已评分产物，列表/详情/预览/下载回归通过（`docs/95`） | 已修；中断任务不续跑，未知历史指标不伪造 |
 | ~~模拟试用发现的视觉类 P1~~ | **已修**（第 77 轮）：三条根因在 `docs/87` —— 字体 URL 按页面解析致 7 个 404、伪元素恒绝对定位、只有行内子元素的容器进不了 flow；python.org 四条现象全消 | 已销账 |
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
-| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:522-523` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
+| 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:527-528` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 镜像模式整站爬取 | 第 103 轮已支持同域多页 BFS（Web 默认 6 页 / 800 资源；CLI `--pages N` 默认 1 页）；仍只跟随 `<a href>`，按 `origin+pathname` 去重忽略 query，无 sitemap/查询参数变体/无限爬取 | 轻量整站镜像定位；sitemap 与查询参数页面未做 |
 | 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
-| 重建路线 SVG 复杂图形 / 堆叠遮挡 | 直译器只采并输出 svg 的 path 与 data-pseudo 落地节点，rect/circle/polygon/use 等图元不采 → element-plus 首屏 5 个主插画成空壳；绝对定位拍平后 z-index 背景层遮挡页脚文字（apple 页尾 56 段缺失）；第 104 轮门禁 v2 已能判未通过 | 未做（需采集更多 SVG 图元与重建堆叠上下文）|
+| 重建路线 SVG 复杂图形 | 直译器只对 `svg`/`path`/`g` 输出真标签，采集到的 `rect/circle/ellipse/polygon/use/defs/clipPath` 等仍退化为 `div` 不渲染（第 105 轮重跑 element-plus 门禁已通过、SVG 12/12 非空，但细节图元可能缺失）；渐变/滤镜不还原 | 未做（需补齐 SVG 图形原语输出）|
+| ~~重建路线堆叠遮挡/空壳~~ | 第 105 轮用当前代码重跑证实：R81 堆叠嵌套与 R104 SVG 嵌套已让 apple 页脚（文字 87/87）与 element-plus SVG（12/12 空壳 0）恢复；第 104 轮「页脚缺失/主插画空壳」结论来自旧 `out/` 产物 | 已销账（旧任务目录需重建后再验）|
 | 超长页分块截图 | `grep 'tile\|16384\|MAX_HEIGHT' packages/core/src` 0 命中 | 未做（>16384px 仍可能被裁）|
 | 跨域 `@font-face` | `packages/core/src/capture/script.ts` 的 `walkSheets` 跨域 CSSOM 抛错即跳过（第 77 轮只修了**同源**样式表的 `url()` base）| 未做（跨域需 Node 侧抓 CSS 文本再正则）|
 | 图片内文字 | apple 类站点剩余缺口（位图文字）| 不在克隆范畴（需 OCR，非还原问题）|
@@ -690,4 +711,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 104 轮（内容完整性门禁校准）
+> 最后更新：2026-12-16 · 第 105 轮（子目录入口引用校验修复 + 旧产物误归因更正）

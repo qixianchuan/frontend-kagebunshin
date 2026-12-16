@@ -511,7 +511,12 @@ export async function verifyJob(
         return null;
       }
     })();
-    const refResult = checkRefs(outDir, path.basename(htmlPath), cssRel);
+    // 入口 HTML 可能在子目录（如 /zh-CN/ → zh-CN/index.html）。这里必须传相对
+    // outDir 的完整路径，不能传 basename：旧实现传 "index.html"，checkRefs 在
+    // out/index.html 找不到入口，把每个子目录路由站点都误报成「资源引用缺失 1 个」
+    // （第 105 轮用 element-plus /zh-CN/ 实测踩到）。
+    const entryRel = path.relative(outDir, htmlPath).split(path.sep).join("/");
+    const refResult = checkRefs(outDir, entryRel, cssRel);
     assetMissing = refResult.missing.length;
   }
   const issues: IssueCounts = {

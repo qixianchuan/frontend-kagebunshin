@@ -139,7 +139,12 @@ check("当前口径文档无旧值残留", () => {
     { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:381-382/, why: "R98/R99 后 verify.ts 下移到 385-386" },
     { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:385-386/, why: "第102轮在 verify.ts 前部新增门禁采集代码，行号下移到 407-408" },
     { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:407-408/, why: "第104轮新增 VISIBLE_TEXT_SCRIPT 后行号下移到 522-523" },
+    { file: "docs/22-已知限制清单.md", pattern: /verify\.ts:522-523/, why: "第105轮资源检查新增 entryRel 后行号下移到 527-528" },
     { file: "docs/22-已知限制清单.md", pattern: /runoob 99 缺 35 个图标字体/, why: "第104轮校准：runoob 35 个伪元素已落地，门禁 v2 通过" },
+    // 第 105 轮：用当前代码重跑后更正第 104 轮旧产物误归因，旧结论不能回流
+    { file: "README.md", pattern: /apple 99\.3 实测页脚整块被背景层盖住/, why: "第105轮用当前代码重跑 apple 99.7/95.2 门禁通过，旧 out/ 早于 R81" },
+    { file: "docs/22-已知限制清单.md", pattern: /第 104 轮实测：apple 99\.3/, why: "第105轮用当前代码重跑四站门禁通过，旧 out/ 早于 R81/R104" },
+    { file: "docs/22-已知限制清单.md", pattern: /element-plus 98\.2 → 5 个空壳 SVG/, why: "第105轮重跑 element-plus 99.4/86.1、SVG 12/12 空壳 0 门禁通过" },
     // 第 103 轮：镜像支持同域多页 BFS，旧的「只抓入口页」说法不能回流
     { file: "README.md", pattern: /仍只抓入口页，不整站爬取/, why: "第103轮已支持同域多页 BFS（Web 默认 6 页 / CLI --pages）" },
     { file: "README.md", pattern: /只抓入口页 \+ 预热 5 个站内路由 chunk/, why: "第103轮已支持同域多页 BFS" },
