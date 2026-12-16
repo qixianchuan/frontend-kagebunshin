@@ -58,6 +58,15 @@ export interface IssueCounts {
 }
 
 export interface VerifyReport {
+  /**
+   * 关键文字（h1/h2）存在性检查，旧报告可能缺失。
+   * 像素分看不出的「删掉标题」由此单独报告，不参与还原度打分。
+   */
+  keyText?: {
+    total: number;
+    missing: number;
+    missingItems: Array<{ text: string; tag: string }>;
+  };
   /** 评分时的静态检查，旧报告可能缺失。控件数不代表行为可用。 */
   pageChecks?: {
     anchors: number; missing: number; otherLinks: number;

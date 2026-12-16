@@ -606,7 +606,8 @@
     try {
       var response = await fetch(path, { signal: AbortSignal.timeout(8000), cache: "no-store" });
       if (!response.ok) throw new Error("report");
-      var c = (await response.json()).pageChecks;
+      var report = await response.json();
+      var c = report.pageChecks;
       if (state.current !== job) return;
       if (!checkNumbers(c)) {
         box.textContent = unknown;
@@ -614,6 +615,13 @@
       }
       box.replaceChildren();
       function item(text, warn) { box.appendChild(el("span", warn ? "attention" : null, text)); }
+      // 关键文字存在性：源站标题文字丢失时单独提醒（旧报告没有该字段时不显示）
+      if (report.keyText && Number.isSafeInteger(report.keyText.total) && Number.isSafeInteger(report.keyText.missing)) {
+        if (report.keyText.missing > 0) {
+          var names = (report.keyText.missingItems || []).map(function (m) { return "「" + m.text + "」"; }).join("、");
+          item("关键标题 " + report.keyText.total + " 处，产物缺少 " + report.keyText.missing + " 处" + (names ? "：" + names : ""), true);
+        } else item("关键标题 " + report.keyText.total + " 处均在产物中", false);
+      }
       if (c.missing) item("页内链接 " + c.anchors + " 个，缺少目标 " + c.missing + " 个", true);
       else item("页内链接 " + c.anchors + " 个，目标齐全", false);
       if (c.broken) item("图片 " + c.images + " 张，未加载 " + c.broken + " 张", true);

@@ -376,6 +376,28 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
     } finally { await page.close(); }
   });
 
+  it("关键标题缺失时评分页单独提醒，包含缺失的标题文字", async () => {
+    expect(browser, skipReason).not.toBeNull();
+    const page = await browser!.newPage();
+    const job = { ...BASE_JOB, status: "S4", failure: undefined,
+      score: { total:100, grade:"优秀", visual:1, structure:1, pixel:100 },
+      artifacts: { html:"out/index.html", shots:["shots/1440.png"], diffPng:"out/diff.png", report:"out/report.json" } };
+    try {
+      await page.route("**/api/jobs", r => r.fulfill({json:{jobs:[job]}}));
+      await page.route("**/api/jobs/J1", r => r.fulfill({json:job}));
+      await page.route("**/files/J1/**", r => r.fulfill({contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="900"><rect width="400" height="900" fill="white"/></svg>'}));
+      await page.route("**/files/J1/out/report.json", r => r.fulfill({json: {
+        pageChecks: { anchors:3, missing:0, otherLinks:0, images:4, broken:0, sourceForms:0, forms:0, sourceButtons:0, buttons:0 },
+        keyText: { total: 2, missing: 1, missingItems: [{ text: "一条旧街", tag: "h1" }] }
+      }}));
+      await page.goto(server!.url);
+      await page.click(".recent-item");
+      await page.waitForSelector('#wipe[data-view="split"]:visible');
+      await page.getByText("关键标题 2 处，产物缺少 1 处：「一条旧街」").waitFor();
+      expect(await page.locator("#page-checks .attention").allTextContents()).toContain("关键标题 2 处，产物缺少 1 处：「一条旧街」");
+    } finally { await page.close(); }
+  });
+
   it("失败时收起扫描台，不让它看起来还在跑", async () => {
     if (!browser) return void expect(skipReason).toBeTruthy();
     const page = await openWithJob(BASE_JOB);

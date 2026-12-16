@@ -21,6 +21,7 @@ import {
   type RegionReport,
   type VerifyReport,
 } from "./report";
+import { keyTextOf, checkKeyText, type KeyTextCheck } from "./key-text";
 
 export interface VerifyResult {
   width: number;
@@ -149,6 +150,7 @@ export async function verifyJob(
   // 抽成函数的原因：确定性自检要对「同一产物」再渲染一次，两处必须走完全相同的
   // 视口/等待/截图参数，否则测的不是同一件事。
   let pageChecks: VerifyReport["pageChecks"];
+  let renderedText = "";
   const doRender = async (
     htmlFile: string,
     outPng: string,
@@ -194,6 +196,8 @@ export async function verifyJob(
           .catch(() => 0)) as number) || 0;
 
       if (wantStructure) {
+        // 产物渲染后的可见文字（innerText 已反映真实可见性），供关键文字存在性检查。
+        renderedText = (await page.evaluate(() => (document.body ? document.body.innerText : "")).catch(() => "")) as string;
         // 主截图后只读检查：不点外链、不提交表单。跨域资源在这里最容易暴露
         // （字体/图片 404），所以文件源和 http 源都跑一遍。
         const counts = await page.evaluate(() => {
@@ -383,7 +387,14 @@ export async function verifyJob(
   };
 
   const score = Math.round((1 - ratio) * 1000) / 10;
+  // 关键文字存在性检查：源站 IR 的 h1/h2 是否仍出现在产物可见文字里。
+  // 只在产物渲染成功时判定；旧调用路径未采集 renderedText 时不产出（不编造）。
+  let keyText: KeyTextCheck | undefined;
+  if (actualStructure.length > 0) {
+    keyText = checkKeyText(keyTextOf(raw.nodes.map((n) => ({ tag: n.tag, text: n.text }))), renderedText);
+  }
   const report: VerifyReport = {
+    ...(keyText ? { keyText } : {}),
     ...(pageChecks ? { pageChecks } : {}),
     jobId: path.basename(path.resolve(jobDir)),
     scoredAt: new Date().toISOString(),
