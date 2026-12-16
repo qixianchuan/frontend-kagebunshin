@@ -419,11 +419,11 @@ export async function verifyJob(
           : Math.round((regionReports.reduce((a, rr) => a + rr.unrecoverablePx, 0) / (w * h)) * 10000) / 10000,
     },
   };
-  await writeFile(path.join(outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
 
   // ---- 同侧确定性自检（外部方法论 determinism.md §0 的硬前提）----
   // 同一产物渲染两次、两张渲染图**直接互比**，差异必须为 0。
   // 不相等说明渲染侧不确定（随机/时序），后续所有分数都是噪声，必须让人看见。
+  // 放在写 report 之前：双渲染返回值也要落进报告，供后续复跑对照。
   let determinism: VerifyResult["determinism"] = null;
   if (options.determinismCheck) {
     const secondRenderPath = path.join(outDir, "render-2.png");
@@ -441,6 +441,13 @@ export async function verifyJob(
     };
     await unlink(secondRenderPath).catch(() => {});
   }
+
+  // 整页差异像素/总像素与双渲染返回值落盘到 report.json：
+  // 规划第五节第 2 条要求报告可解释，区域差异与整页 pixelmatch 口径不同，都留原始数。
+  report.diffPixels = diffPixels;
+  report.totalPixels = totalPixels;
+  report.determinism = determinism;
+  await writeFile(path.join(outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
 
   return {
     width: w,

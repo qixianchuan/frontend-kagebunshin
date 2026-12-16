@@ -95,4 +95,18 @@ describe("verifyJob · measuredAt 与确定性（R51）", () => {
     expect(r.determinism!.pass).toBe(true);
     expect(r.determinism!.secondDiffPixels).toBe(0);
   });
+
+  it("report.json 落盘整页差异像素/总像素，以及双渲染确定性返回值", async () => {
+    const r = await verifyJob(path.join(root, "j"), { channel: "chrome", determinismCheck: true }).catch((e: Error) => {
+      if (/无法启动用于比对的浏览器/.test(e.message)) return null;
+      throw e;
+    });
+    if (r === null) return;
+    const { readFile } = await import("node:fs/promises");
+    const saved = JSON.parse(await readFile(path.join(root, "j", "out", "report.json"), "utf8"));
+    expect(saved.diffPixels).toBe(r.diffPixels);
+    expect(saved.totalPixels).toBe(r.totalPixels);
+    expect(saved.determinism).toEqual(r.determinism);
+    expect(saved.determinism.pass).toBe(true);
+  });
 });

@@ -93,6 +93,17 @@ export interface VerifyReport {
   /** 图片与产物尺寸 */
   size: { width: number; height: number; originalH: number; renderH: number };
   /**
+   * 整页差异像素数与总像素数（与 score 同口径，pixelmatch 没有容差）。
+   * 新增字段，旧报告可能缺失。
+   */
+  diffPixels?: number;
+  totalPixels?: number;
+  /**
+   * 双渲染确定性自检返回值（仅 verify 开启 determinismCheck 时有值）。
+   * 同一产物连拍两次的差异像素；不相等说明后续分数全是噪声。旧报告可能缺失。
+   */
+  determinism?: { pass: boolean; firstDiffPixels: number; secondDiffPixels: number } | null;
+  /**
    * 这道门「在哪里测的」——归类残差的前提。
    *
    * 为什么必须有（R51，源自外部复刻方法论的 gate-failure-modes §1.8.3）：
