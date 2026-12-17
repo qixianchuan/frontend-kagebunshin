@@ -1,6 +1,6 @@
 # 文档索引
 
-> **110 篇文档（01~110）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **111 篇文档（01~111）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -38,7 +38,7 @@
 
 ### 我要接手继续做
 
-> **最新一轮**：[`110-第112轮Web任务运行器抽取.md`](110-第112轮Web任务运行器抽取.md) —— 架构收敛：Web `runPipeline` / `artifactRel` / `readFidelity` 抽到 `web/job-runner.ts`，配置由 `JobRunnerConfig` 注入；`server.ts` 837→646 行，只做 HTTP/SSE/任务表/静态文件，接口与 SSE 行为不变
+> **最新一轮**：[`111-第113轮WebHTTP原语抽取.md`](111-第113轮WebHTTP原语抽取.md) —— 架构收敛：HTTP I/O 原语（JSON 响应/请求体上限/路径越界检查/URL 解码/静态文件）从 `web/server.ts` 抽到 `web/http-io.ts`；server.ts 646→575 行，路由/状态编排不动，兼容导出保留
 
 1. [`100-第102轮镜像主路线与内容完整性门禁.md`](100-第102轮镜像主路线与内容完整性门禁.md) —— 第 102 轮：Web 默认改走镜像影分身（archive）、重建退为可编辑备选；新增内容完整性硬门（第一版门禁口径已由 docs/102 校准补注，旧产物复测结论已由 docs/103 更正）
 2. [`99-第101轮文档与实况对齐.md`](99-第101轮文档与实况对齐.md) —— 第 101 轮：文档与实况对齐——折叠面板能力回写当前口径、修失效行号锚点与旧页脚、校验器补轮次逐轮对应
@@ -197,6 +197,7 @@
 | [108](108-第110轮归档资源图下载模块抽取.md) | 第110轮架构收敛：资源图下载抽到 `capture/archive-resources.ts`（CSS/JS 依赖闭包、并发/重试/冻结/上限/写盘容错）；archive.ts 1071→812 行 |
 | [109](109-第111轮页面冻结快照原语统一.md) | 第111轮架构收敛：页面冻结快照原语（NO_ANIM_CSS/图片 decode/两帧 rAF）抽到 `capture/page-snapshot.ts`；归档/镜像校验/重建校验共用；镜像校验补齐两帧等待 |
 | [110](110-第112轮Web任务运行器抽取.md) | 第112轮架构收敛：Web `runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 注入；server.ts 837→646 行，兼容导出不变 |
+| [111](111-第113轮WebHTTP原语抽取.md) | 第113轮架构收敛：HTTP I/O 原语（sendJson/readBody 上限/safeResolve 越界/decodePathComponent/serveFile）抽到 `web/http-io.ts`；server.ts 646→575 行 |
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 

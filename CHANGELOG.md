@@ -5,6 +5,14 @@
 
 ---
 
+## 第 113 轮：Web HTTP I/O 原语抽取
+
+- 背景：docs/110 指出 server.ts 仍含 HTTP 路由与 I/O 细节；第 113 轮先抽无业务状态的安全/协议原语，不搬路由处理。
+- 新增 `packages/web/src/http-io.ts`（91 行）：`JSON_HEADERS`/`sendJson`、`MAX_BODY_BYTES=1MB`/`HttpError`/`readBody`（超限 413）、`safeResolve`（严格落在 jobDir 内，拒绝目录穿越/绝对路径逃逸）、`decodePathComponent`（非法百分号编码返回 null）、`serveFile`（404/200 + MIME + no-store 流式响应）。
+- `packages/web/src/server.ts`（646→575 行）：删除本地 I/O 原语并改为从 `http-io.js` 导入；保留 `export { safeResolve, decodePathComponent } from "./http-io.js"` 兼容导出；清理 `createReadStream`/`contentTypeFor` imports；`handle` 路由、SSE、任务表/恢复、启动逻辑原位不动。
+- 测试：新增 `packages/web/test/http-io.test.ts` 4 条（safeResolve 越界/兼容导出、decodePathComponent 非法编码、readBody 1MB 上限 + HttpError(413)、sendJson 与结构守卫）；定向 3 文件 23 条通过；Web 生命周期/SSE/zip 3 文件 15 条通过；全量 **1059 条 / 92 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/111-第113轮WebHTTP原语抽取.md`。
+- 架构后续（本轮未做）：可拆 server 路由 `handle`；评估归档/镜像 settle 参数差异；补 core 公共入口导出；见 `docs/111` 第四节。
+
 ## 第 112 轮：Web 任务运行器抽取
 
 - 背景：docs/109 将「拆 web/src/server.ts 的 runner 与路由」列为下一优先级。server.ts 同时管 HTTP/SSE/任务表/恢复/静态文件与整条 runPipeline（预检→archive/capture→verifyMirror/verifyJob→S1~S4/FAILED），且运行器直接依赖模块级环境常量。
@@ -453,6 +461,7 @@
 | 111 | `refactor(第110轮): 归档资源图下载模块抽取` | 重构 | `108` | 资源图下载（CSS @import/JS import 递归/并发/冻结/上限/写盘容错）抽到 `capture/archive-resources.ts`；archive.ts 1071→812 行；1048 单测 |
 | 112 | `refactor(第111轮): 页面冻结快照原语统一` | 重构 | `109` | NO_ANIM_CSS/图片 decode/两帧 rAF 抽到 `capture/page-snapshot.ts`；归档/镜像校验/重建校验共用；镜像校验补齐两帧等待；1052 单测 |
 | 113 | `refactor(第112轮): Web任务运行器抽取` | 重构 | `110` | `runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 注入；server.ts 837→646 行；1055 单测 |
+| 114 | `refactor(第113轮): Web HTTP I/O原语抽取` | 重构 | `111` | `sendJson`/`readBody`/`safeResolve`/`decodePathComponent`/`serveFile` 抽到 `web/http-io.ts`；server.ts 646→575 行；1059 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -464,6 +473,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 113 轮（Web HTTP I/O 原语抽取）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| HTTP I/O 归属 | `sendJson`/`readBody`/`safeResolve`/`decodePathComponent`/`serveFile`/`HttpError` 内联在 `web/server.ts` | 抽到 `web/http-io.ts`；server 保留 `safeResolve`/`decodePathComponent` 兼容导出 | server.ts 646→575 行、http-io.ts 91 行；typecheck:all 通过 |
+| 测试形态 | 路径穿越/1MB 上限/非法编码只能经整条 HTTP 测试间接覆盖 | 新增 `http-io.test.ts` 4 条直接验证（无网络）+ 结构守卫 | 定向 23 条通过；Web 生命周期/SSE/zip 15 条回归通过 |
+| 单测 / 文件数 | 1055 条 / 91 文件 | **1059 条 / 92 文件** | 新增 `http-io.test.ts` 4 条（+4） |
+| 文档篇数 | 110 篇（01~110） | **111 篇（01~111）** | 新增 `docs/111-第113轮WebHTTP原语抽取.md` |
 
 ### 2026-12-17 · 第 112 轮（Web 任务运行器抽取）
 
@@ -862,4 +880,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 112 轮（Web 任务运行器抽取）
+> 最后更新：2026-12-17 · 第 113 轮（Web HTTP I/O 原语抽取）
