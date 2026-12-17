@@ -1,6 +1,19 @@
 # 前端影分身之术 · frontend-kagebunshin
 
-> 把任意前端项目「蒸馏」成结构化资产，再分化出多个可运行的分身。
+> 把任意公开网页的「样式与内容外衣」原样扒下来，并在本机落地运行。
+
+## 30 秒上手（镜像路线，默认）
+
+```powershell
+npm install
+npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
+npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.0.0.1:8123/
+# 或者用 Web 工作台（输入框可直接填 www.baidu.com）：npm run web
+```
+
+> 裸域名会自动补 `https://`；`file://`、`javascript:`、`ftp:` 等仍会被协议白名单拒绝。详细用法、参数、产物结构、门禁读法与 FAQ 见 **[docs/115 使用指南](docs/115-第117轮使用指南-从URL到落地镜像.md)**；模块与架构见 **[docs/116 架构总览](docs/116-第117轮架构总览与模块地图.md)**。
+
+实测百度首页（Chrome 1440×900）：**142 个资源成功 / 0 失败、564 处引用全部本地化、本地镜像与原站画面相似度 100%**（证据见 [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)）。
 
 ## ⚠️ 当前实现范围（先读这个）
 
@@ -47,7 +60,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（114 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（116 篇怎么读）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -163,12 +176,18 @@
 | [docs/112-第114轮Web路由处理抽取.md](docs/112-第114轮Web路由处理抽取.md) | 第114轮架构收敛：路由处理 handle 抽到 http-routes.ts（HttpRouteDeps 注入任务表/emit/snapshot/运行器启动）；Job 类型归 job-runner；server.ts 575→406 行 | v1 |
 | [docs/113-第115轮core公共入口与Web消费边界.md](docs/113-第115轮core公共入口与Web消费边界.md) | 第115轮架构收敛：core index 补齐 archive/verifyMirror/artifacts/preflight/url/path/mime 公共导出；Web src 全部改从 `@kage/core` 导入，禁止深层跨包引用，补公共入口契约测试 | v1 |
 | [docs/114-第116轮真实站点落地实测与百度修复.md](docs/114-第116轮真实站点落地实测与百度修复.md) | 第116轮真实落地：裸域名 `www.baidu.com` 自动补 `https://` 可直接归档；跳过 2xx 空响应统计像素（Content-Length:0/204）防资源门禁假红；百度实测 142 资源 0 失败、564 引用全本地化、镜像画面 100% | v1 |
+| [docs/115-第117轮使用指南-从URL到落地镜像.md](docs/115-第117轮使用指南-从URL到落地镜像.md) | 第117轮文档提升：使用指南（30 秒上手、CLI/Web、参数、产物目录、门禁读法、FAQ、边界） | v1 |
+| [docs/116-第117轮架构总览与模块地图.md](docs/116-第117轮架构总览与模块地图.md) | 第117轮文档提升：架构总览（模块地图、镜像数据流、Web 请求流、契约归属、测试地图、扩展规则、架构后续） | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
 
 ```bash
 npm install
+
+# 【推荐：镜像路线】扒公开网站样式与内容（裸域名可省略 https://）
+npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
+npm run kage -- serve <任务号> --port 8123    # 浏览器打开 http://127.0.0.1:8123/
 
 # 工作台可填入示例地址，按「开始生成」后才会提交。评分只反映画面与结构。
 # 在长截图中滚动，切换原站、分身和差异图可保留位置。下载解压后按交付页提示打开实际入口。
@@ -216,6 +235,19 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 常用参数：`--css file|inline`、`--css-dir css`、`--name aboutus.html`、`--channel chrome|msedge`、`--viewport 1440x900`、`--out <dir>`、`--layout flex|absolute`。
 
 `--layout absolute` 是 A/B 对照臂（平铺产物），**不是回到 D3 的安全网**——剪枝判据已变，回不到旧产物。
+
+镜像任务（`archive`，默认主路线）落在 `<out>/<时间戳>-<url哈希>/`：
+
+```
+site/index.html              渲染后的入口页（默认冻结可执行脚本，引用已本地化）
+site/...                     镜像原站目录结构的 CSS/JS/图片/字体（跨域在 _ext/<host>/）
+archive.meta.json            契约：源/最终 URL、页列表、资源清单、重写统计、warnings
+shots/1440.png               入口页原站整页截图（多页另有 shots/pages/page-N.png）
+mirror/render.png            本地镜像渲染截图；mirror/diff.png 为逐像素差异图
+mirror/mirror-report.json    画面校验报告（入口页 + pages[] 逐页明细，默认阈值 90）
+```
+
+完整说明、参数、门禁读法与 FAQ 见 [docs/115 使用指南](docs/115-第117轮使用指南-从URL到落地镜像.md)。
 
 ## 测试
 
