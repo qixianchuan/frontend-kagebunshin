@@ -145,6 +145,6 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 ## 8. Authoritative references
 
 - Patterns / limits master list (Chinese): [docs/22](../22-已知限制清单.md) · English summary: [limitations.md](limitations.md)
-- Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) · [docs/122](../122-第124轮归档资源总字节预算-max-bytes.md) · [docs/123](../123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) · [docs/124](../124-第126轮Web任务对比-API与工作台对比面板.md) · [docs/125](../125-第127轮Web配置集中化与对比忽略规则.md)
+- Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) · [docs/122](../122-第124轮归档资源总字节预算-max-bytes.md) · [docs/123](../123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) · [docs/124](../124-第126轮Web任务对比-API与工作台对比面板.md) · [docs/125](../125-第127轮Web配置集中化与对比忽略规则.md) · [docs/126](../126-第128轮前端拆分-对比面板独立compare.js.md)
 - Real-site test (Chinese): [docs/114](../114-第116轮真实站点落地实测与百度修复.md)
 - Architecture overview: [architecture.md](architecture.md)

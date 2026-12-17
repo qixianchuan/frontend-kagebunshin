@@ -5,6 +5,15 @@
 
 ---
 
+## 第 128 轮：前端拆分——对比面板独立为 `public/compare.js`
+
+- 背景：第 126/127 轮连续把「对比两次镜像」面板加进 `public/app.js`，文件从 788 涨到 945 行；本轮把对比面板整块拆出，保持原生 JS 无构建。用户说「继续」后实施。
+- 新增 `packages/web/public/compare.js`（198 行）：IIFE + 本地 `$`/`el`/`recentTime` 副本；包含 `renderCompare`/`renderCompareResult`/`runCompare`/`init`，暴露 `window.KageCompare = { render: renderCompare, init: init }`；`init()` 幂等（`initialized` 标志）绑定 `#compare-run` 点击、恢复 `localStorage["kage.compare.ignore"]`；脚本加载时自动 `init()`；全部服务端文本仍 `textContent` 不拼 `innerHTML`。
+- `public/app.js`（945→788 行）：删除 compare 相关 5 个函数/变量（`compareBusy`/`renderCompare`/`comparePct`/`renderCompareResult`/`runCompare`）与按钮绑定/localStorage 恢复；`renderRecent()` 改为 `if (window.KageCompare) window.KageCompare.render(d.jobs || [])`；其余逻辑不变。
+- `public/index.html`（316→317 行）：末尾脚本顺序 `<script src="/compare.js"></script>` 在 `<script src="/app.js"></script>` 之前；`style.css` 1448 行不变。
+- 测试：新增 `packages/web/test/frontend-compare-split.test.ts` 2 条——结构守卫（index 加载顺序、app.js 不再内联对比面板且调用 KageCompare、compare.js 暴露接口/含 `fetch("/api/compare?a="` 与 `&ignore=`/无 `.innerHTML =`）与 `node:vm` 最小假 DOM/localStorage 独立运行（init 幂等/恢复忽略输入；render 过滤非 S4/重建/失败/运行中，≥2 个 S4 镜像才显示，默认 A=旧/B=新，1 个时隐藏）；`node --check` 两个前端脚本通过；全量 **1114 条 / 103 文件**（新增测试文件 1 个）全部通过；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/126-第128轮前端拆分-对比面板独立compare.js.md`（编号文档 125→126 篇）；同步 README（目录新增 `public/compare.js`）/README.en/docs/README/docs/116/docs/en/CHANGELOG。
+
 ## 第 127 轮：Web 配置集中化（config.ts）与对比忽略规则（`ignore` 参数 + 面板输入）
 
 - 背景：`server.ts` 顶部散落 10 个环境变量读取/校验（端口非法会 NaN、空白 host 变空串、无独立单测）；Web 对比 API/面板仍不支持 `--ignore-asset` 等价能力。用户说「继续」后本轮收口。
@@ -608,6 +617,7 @@
 | 126 | `feat(第125轮): 归档对比增强二（额外视口视觉对比+HTML变化摘要）` | 代码+文档 | `123` | `kage compare` `extraShots` 逐视口 `extraVisuals`、`htmlChange` 首个差异片段与 `htmlChangePreview`；1106 条/101 文件；文档 123 篇 |
 | 127 | `feat(第126轮): Web任务对比（GET /api/compare + 工作台对比两次镜像面板）` | 代码+文档 | `124` | Web 对比 API（400/404/409/422/200）、首屏 `#compare` 面板（S4 镜像任务、摘要/页面/额外视口/HTML 片段/资源列表）；1108 条/101 文件；文档 124 篇 |
 | 128 | `feat(第127轮): Web配置集中化（config.ts）+对比忽略规则（ignore参数与面板输入）` | 代码+文档 | `125` | `parseWebConfig/envInt/runnerConfigFor` 纯函数配置解析（非法回落）、`GET /api/compare` 可重复 `ignore`（≤20条/≤500字符/非法400）与面板忽略输入 localStorage 记忆；1112 条/102 文件；文档 125 篇 |
+| 129 | `feat(第128轮): 前端拆分（对比面板独立compare.js，window.KageCompare，无构建）` | 代码+文档 | `126` | 对比面板从 app.js 拆到 `public/compare.js`（198行，`{render,init}`），app.js 945→788 行，index 先 compare.js 后 app.js；结构守卫 + VM 假 DOM 测试；1114 条/103 文件；文档 126 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -619,6 +629,14 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 128 轮（前端拆分 compare.js）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1112 条 / 102 文件 | **1114 条 / 103 文件** | 新增 `frontend-compare-split.test.ts` 2 条（结构守卫 + VM 运行）；新增测试文件 1 个；本轮 test 实测 |
+| 编号文档篇数 | 125 篇（01~125） | **126 篇（01~126）** | 新增 `docs/126-第128轮前端拆分-对比面板独立compare.js.md`；README/docs/README 篇数声明同步 |
+| 前端文件 | `public/app.js` 945 行内联对比面板；index 加载 316 行 | **`public/compare.js` 198 行（`window.KageCompare={render,init}`）；app.js 945→788 行；index 317 行先 compare.js 后 app.js；style.css 1448 不变** | `frontend-compare-split.test.ts`；`node --check` 两个脚本 |
 
 ### 2026-12-17 · 第 127 轮（Web 配置集中化 + 对比忽略规则）
 
@@ -1158,4 +1176,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 127 轮（Web 配置集中化 `config.ts` 与 `/api/compare` + 面板 `ignore` 资源忽略规则）
+> 最后更新：2026-12-17 · 第 128 轮（前端拆分：对比面板独立为 `public/compare.js`，`window.KageCompare={render,init}`，无构建）
