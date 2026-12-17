@@ -7,7 +7,7 @@ import { autoScrollFully } from "../util/scroll";
 import { launchBrowser } from "./launch";
 import { waitForSettle } from "../util/settle";
 import { errorStatusWarning } from "../util/page-status";
-import { NO_ANIM_CSS } from "./no-anim-css";
+import { freezePageForScreenshot } from "./page-snapshot";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
 import { downloadArchiveResources } from "./archive-resources";
 import type { ArchiveMetaFile } from "../artifacts/types";
@@ -536,13 +536,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const shotAbs = pageNo === 1 ? path.join(shotsDir, entryShotFile) : path.join(shotsDir, "pages", `page-${pageNo}.png`);
       let shotSaved = false;
       try {
-        await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
-        await page
-          .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
-          .catch(() => {});
-        await page
-          .evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))))
-          .catch(() => {});
+        // 第 111 轮：冻结样式 → 图片 decode → 两帧 rAF 统一走 page-snapshot.ts
+        await freezePageForScreenshot(page);
         await page.screenshot({ path: shotAbs, fullPage: true, timeout: 60_000 });
         shotSaved = true;
         if (pageNo === 1) entryShotSaved = true;

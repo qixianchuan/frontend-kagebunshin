@@ -5,6 +5,18 @@
 
 ---
 
+## 第 111 轮：页面冻结快照原语统一
+
+- 背景：docs/107/108 后继续架构收敛。同一套「截图前准备」散落三处：`capture/archive.ts`（注入 NO_ANIM_CSS + 图片 decode + 两帧 rAF）、`verify/mirror-verify.ts`（注入 NO_ANIM_CSS + 图片 decode，**缺两帧 rAF**）、`verify/verify.ts`（注入 NO_ANIM_CSS + 图片 decode 接 settle）。任何一处顺序/步数漂移都会制造像素假差异。
+- 新增 `packages/core/src/capture/page-snapshot.ts`（65 行）：`injectFreezeStyle`、`waitForImagesDecoded`、`waitForPaintFrames(page, frames=2)`、`freezePageForScreenshot(page, { injectStyle?, frames? })`；统一序列为「注入冻结样式（可关）→ 等图片 decode → 等两帧 rAF」。
+- 调用方切换：
+  - `capture/archive.ts`（约 812→807 行）：截图前 `freezePageForScreenshot(page)`，行为不变（仍在 outerHTML/引用收集后执行）。
+  - `verify/mirror-verify.ts`：滚动/settle 前 `injectFreezeStyle(page)`（保持先冻再滚/settle）；settle 后 `freezePageForScreenshot(page, { injectStyle: false })`，图片 decode 后补齐两帧 rAF 绘制等待。
+  - `verify/verify.ts`：改用 `injectFreezeStyle` + `waitForImagesDecoded`，动作与顺序不变（后面仍接 waitForSettle）。
+  - `capture.ts` 保留自有注入 try/catch（需捕获失败并告警 `freeze-style-failed`），不静默吞掉。
+- 测试：新增 `packages/core/test/page-snapshot.test.ts` 4 条（fake Page 验证顺序/帧数/失败吞掉 + 三处结构守卫）；定向 5 文件 25 条通过；浏览器回归 `mirror-r107` + `archive-multipage` 4 条通过（~48s）；全量 **1052 条 / 90 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/109-第111轮页面冻结快照原语统一.md`。
+- 架构后续（本轮未做）：拆 `web/src/server.ts` runner/路由；评估归档与镜像校验的滚动/settle 参数差异；见 `docs/109` 第四节。
+
 ## 第 110 轮：归档资源图下载模块抽取
 
 - 背景：第 109 轮架构收敛后，`docs/107` 将「拆 capture/archive.ts 资源图下载」列为下一优先级。`archive.ts` 同时承担浏览器抓页/多页 BFS/截图、资源图下载、引用重写与产物落盘，资源队列规则（CSS @import、JS import() 递归、assetLimit、脚本冻结、写盘容错、重试）只能靠完整浏览器归档测试覆盖。
@@ -431,6 +443,7 @@
 | 109 | `feat(第108轮): 镜像多页逐页画面校验` | 功能 | `106` | 每页原站截图；verifyMirror 逐页比对、pages[] 明细与子页 render/diff；CLI/Web 显示画面校验页；1037 单测 |
 | 110 | `refactor(第109轮): 镜像产物契约与架构边界收敛` | 重构 | `107` | core `artifacts` 层收口产物类型/门禁摘要/读写与恢复校验；Web server 1005→837 行；补契约与结构守卫测试；1044 单测 |
 | 111 | `refactor(第110轮): 归档资源图下载模块抽取` | 重构 | `108` | 资源图下载（CSS @import/JS import 递归/并发/冻结/上限/写盘容错）抽到 `capture/archive-resources.ts`；archive.ts 1071→812 行；1048 单测 |
+| 112 | `refactor(第111轮): 页面冻结快照原语统一` | 重构 | `109` | NO_ANIM_CSS/图片 decode/两帧 rAF 抽到 `capture/page-snapshot.ts`；归档/镜像校验/重建校验共用；镜像校验补齐两帧等待；1052 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -442,6 +455,14 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 111 轮（页面冻结快照原语统一）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 截图前冻结准备 | archive / mirror-verify / verify.ts 三处各自手写 `addStyleTag(NO_ANIM_CSS)` + 图片 decode（仅 archive 有两帧 rAF） | 抽到 `capture/page-snapshot.ts` 四个原语；三处共用；mirror-verify 补齐两帧 rAF，archive/verify.ts 动作不变 | 定向 25 条通过；mirror-r107 + archive-multipage 4 条浏览器回归通过 |
+| 单测 / 文件数 | 1048 条 / 89 文件 | **1052 条 / 90 文件** | 新增 `page-snapshot.test.ts` 4 条（+4） |
+| 文档篇数 | 108 篇（01~108） | **109 篇（01~109）** | 新增 `docs/109-第111轮页面冻结快照原语统一.md` |
 
 ### 2026-12-17 · 第 110 轮（归档资源图下载模块抽取）
 
@@ -823,4 +844,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 110 轮（归档资源图下载模块抽取）
+> 最后更新：2026-12-17 · 第 111 轮（页面冻结快照原语统一）

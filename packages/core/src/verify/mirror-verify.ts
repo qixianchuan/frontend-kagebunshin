@@ -4,7 +4,7 @@ import type { BrowserContext } from "playwright-core";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { launchBrowser } from "../capture/launch";
-import { NO_ANIM_CSS } from "../capture/no-anim-css";
+import { freezePageForScreenshot, injectFreezeStyle } from "../capture/page-snapshot";
 import { serve } from "../capture/serve";
 import { autoScrollFully } from "../util/scroll";
 import { waitForSettle } from "../util/settle";
@@ -128,12 +128,11 @@ async function verifyOnePage(
     }
     await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
     await page.evaluate(() => document.fonts?.ready).catch(() => {});
-    await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
+    // 第 111 轮：先冻动画再滚动/settle（保持镜像侧原节奏），画前再 decode 图片 + 两帧 rAF
+    await injectFreezeStyle(page);
     await autoScrollFully(page).catch(() => {});
     await waitForSettle(page, { floorMs: 400, capMs: 12_000 }).catch(() => {});
-    await page
-      .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
-      .catch(() => {});
+    await freezePageForScreenshot(page, { injectStyle: false });
 
     await mkdir(path.dirname(mirrorAbs), { recursive: true }).catch(() => {});
     await page.screenshot({ path: mirrorAbs, fullPage: true, timeout: 60_000 });

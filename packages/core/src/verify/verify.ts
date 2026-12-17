@@ -7,7 +7,7 @@ import pixelmatch from "pixelmatch";
 import { censusPng, judgeBlankFrames, type BlankFrameVerdict } from "./frame-census";
 import { waitForSettle } from "../util/settle";
 import { launchBrowser } from "../capture/launch";
-import { NO_ANIM_CSS } from "../capture/no-anim-css";
+import { injectFreezeStyle, waitForImagesDecoded } from "../capture/page-snapshot";
 import { loadCapture } from "../ir/schema";
 import { strictRelPath, isInsideDir } from "../util/pathsafe";
 import { checkRefs } from "./refs";
@@ -270,11 +270,9 @@ export async function verifyJob(
       }
       // ⛔ 与 capture 同样的冻结（R73）：CSS 动画 + JS 自动播放，两侧必须同一规则。
       // 否则源站截图冻了、产物渲染没冻（或反过来），差的就是冻结不一致而非真实差异。
-      await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
-      // 等图片解码完，否则会截到半张图
-      await page
-        .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
-        .catch(() => {});
+      await injectFreezeStyle(page);
+      // 等图片解码完，否则会截到半张图（第 111 轮与归档/镜像校验共用画前原语）
+      await waitForImagesDecoded(page);
       // ⛔ 状态化 settle（R72）：不再固定等 RENDER_SETTLE_MS。
       // RENDER_SETTLE_MS 保留为墙钟地板（语义不变），在它之上再要求签名连续不变。
       await waitForSettle(page, { floorMs: RENDER_SETTLE_MS, capMs: 15_000 });
