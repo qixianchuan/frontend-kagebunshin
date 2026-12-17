@@ -1,6 +1,7 @@
 # Usage Guide: From a URL to a Local Website Mirror
 
 > **English** | [简体中文](../115-第117轮使用指南-从URL到落地镜像.md)
+> Companion docs: [quickstart.md](quickstart.md) · [cli-reference.md](cli-reference.md) · [web-workbench.md](web-workbench.md) · [artifacts.md](artifacts.md) · [verification.md](verification.md) · [troubleshooting.md](troubleshooting.md) · [limitations.md](limitations.md)
 > Goal: given only a URL (for example `www.baidu.com`), save the public **style and content shell** and open it locally or package it for others. The default route is the **mirror shadow clone (`archive`)**: no rebuild, no distillation, no text loss — it stores the browser-rendered DOM and localized resources.
 
 ## 1. 30-second quick start (CLI)
@@ -103,6 +104,7 @@ Key fields in `mirror/mirror-report.json`:
 - `extraViewports[]`: `width / pass / verified / pixelSimilarity / brokenImages / localFailedRequests / failures / mirrorShotRel / diffRel`;
 - `content`: `{ verified, textSimilarity, threshold, originalTextLength, mirrorTextLength, original, mirror, missingSamples }`;
 - Default pixel threshold 90 and text content threshold 95; a mirror job passes only when **all checked pages and viewports have `pass && verified`, there are no failed/skipped resources, and `remoteDeps.count === 0`**.
+- The CLI `archive` command prints `镜像校验 ✔/✖` with the first failures but **exits 0 even if the gate fails**; scripts should inspect `mirror/mirror-report.json` / `archive.meta.json` (or the Web job's `gate.pass`). Full field definitions: [artifacts.md](artifacts.md); gate details: [verification.md](verification.md).
 
 ## 5. What counts as “landed successfully”
 
@@ -147,4 +149,4 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 - Patterns / limits master list (Chinese): [docs/22](../22-已知限制清单.md) · English summary: [limitations.md](limitations.md)
 - Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) · [docs/122](../122-第124轮归档资源总字节预算-max-bytes.md) · [docs/123](../123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) · [docs/124](../124-第126轮Web任务对比-API与工作台对比面板.md) · [docs/125](../125-第127轮Web配置集中化与对比忽略规则.md) · [docs/126](../126-第128轮前端拆分-对比面板独立compare.js.md)
 - Real-site test (Chinese): [docs/114](../114-第116轮真实站点落地实测与百度修复.md)
-- Architecture overview: [architecture.md](architecture.md)
+- Full command/flag reference: [cli-reference.md](cli-reference.md) · Web API/env: [web-workbench.md](web-workbench.md) · Troubleshooting: [troubleshooting.md](troubleshooting.md) · Architecture: [architecture.md](architecture.md)

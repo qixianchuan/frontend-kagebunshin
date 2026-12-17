@@ -1,7 +1,7 @@
 # Limitations & Boundaries (English Summary)
 
 > **English** | [简体中文](../22-已知限制清单.md)
-> This is a concise English companion to the full Chinese master list [docs/22](../22-已知限制清单.md). If anything differs, the Chinese master list and current code/tests are authoritative.
+> This is the maintained English companion to the full Chinese master list [docs/22](../22-已知限制清单.md). If anything differs, the Chinese master list and current code/tests are authoritative. Detailed verification, API and security behavior: [verification.md](verification.md) · [web-workbench.md](web-workbench.md) · [security.md](security.md).
 
 ## 1. What the project guarantees
 
@@ -26,6 +26,7 @@
 | Multi-page discovery | Round 121 adds `--include/--exclude` pathname regexes, `--depth`, and same-origin `robots.txt`/`sitemap.xml` candidates (max 5 sitemaps, one index level, `--no-sitemap` disables); round 122 adds `--keep-query` to distinguish query variants exactly (unarchived query links do not alias archived pages; no query allowlist or parameter sorting yet); multi-level sitemapindex and total byte budget are not implemented. |
 | Archive comparison (`kage compare`, rounds 122/123/125/126) | Reads two completed mirror archives (`archive.meta.json`) locally — no browser, no network, no rebuild `out/` comparison: page added/removed/changed, text similarity from `content/page-N.json` snapshots (old archives report null/not comparable), asset added/removed/status changes and successful-file SHA1 changes, main-viewport screenshot visual similarity for every common page with both `shot` files (`pages[].visual`, `visualChanged`, `summary.pagesVisualChanged`) and per-width `extraShots` present on both sides (`pages[].extraVisuals`, any viewport <99.9 marks `visualChanged`), entry visual, and an HTML first-change preview when HTML hashes differ (`pages[].htmlChange`: first difference window/lengths, ≤260 chars per side with `…`, not a full HTML diff). Resource URLs are compared verbatim by default, so random beacon/version query URLs appear as added/removed noise; `--ignore-asset <regex>` / `ignoreAssetPatterns` excludes matching asset URLs (case-insensitive, counted in `summary.assetsIgnored`). Round 126 adds Web `GET /api/compare?a=&b=` (400 missing params, 404 unknown job, 409 missing archive, 422 compare error) and the home-screen "Compare two mirrors" panel (lists only completed S4 archive jobs, shown when at least two exist); round 127 adds repeatable `ignore=<regex>` params (max 20 rules, each ≤500 chars, invalid regex 400) passed to `ignoreAssetPatterns`, and an optional single ignore input in the panel (combine multiple patterns with `|`, remembered in browser localStorage only — not server-persisted; API GET URL length limits apply). No full HTML line/node diff or server-side ignore config. Adds `summary.changed`; CLI exit code stays 0. |
 | Web queue / cancel | Round 121: serial FIFO queue by default (`KAGE_WEB_MAX_CONCURRENCY` 1–8), `POST /api/jobs/:id/cancel` cancels queued jobs immediately and running jobs cooperatively via `AbortSignal` (`failure.code="CANCELLED"`); cancellation is checked at preflight/archive/verify checkpoints, so an in-flight `page.goto`/screenshot/rebuild capture call is not interrupted instantly; half-written job directories are not deleted. |
+| Web configuration & frontend (rounds 127–128) | Env vars are parsed once at startup in `packages/web/src/config.ts` (`parseWebConfig`/`envInt`/`runnerConfigFor`, safe fallbacks); no `.env`/config file/CLI override — restart required after changing env. The compare panel lives in `public/compare.js` (`window.KageCompare={render,init}`, loaded before `app.js`); `public/app.js` (788 lines) still hosts the other screens/SSE/review/download logic and can be split further. |
 | Snapshot fidelity | Default frozen scripts means dynamic DOM changes after load are not replayed; animations/transitions are frozen before capture; lazy content that only appears after specific interactions may be missed. |
 
 ## 3. Rebuild route boundaries
@@ -61,5 +62,5 @@
 
 - Chinese master list: [docs/22-已知限制清单.md](../22-已知限制清单.md)
 - Current scope table in project README: [README.en.md](../../README.en.md)
-- Real-site verification and fixes: [docs/114 (Chinese)](../114-第116轮真实站点落地实测与百度修复.md)
-- Usage details & FAQ: [usage.md](usage.md)
+- Real-site verification and fixes: [docs/114 (Chinese)](../114-第116轮真实站点落地实测与百度修复.md) · [real-site-test.md](real-site-test.md)
+- Usage details & FAQ: [usage.md](usage.md) · CLI flags: [cli-reference.md](cli-reference.md) · Troubleshooting: [troubleshooting.md](troubleshooting.md) · Security: [security.md](security.md)

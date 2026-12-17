@@ -62,8 +62,8 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（126 篇怎么读）| v1 |
-| [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（usage / architecture / limitations；与中文主文档同步维护）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（127 篇怎么读）| v1 |
+| [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（hub + 13 篇英文维护文档：quickstart/usage/cli-reference/web-workbench/artifacts/verification/troubleshooting/limitations/security/development/architecture/real-site-test/release-history；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -191,6 +191,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/124-第126轮Web任务对比-API与工作台对比面板.md](docs/124-第126轮Web任务对比-API与工作台对比面板.md) | 第126轮：Web API `GET /api/compare?a=&b=` 与工作台首屏「对比两次镜像」面板（仅已完成 S4 镜像任务，摘要/页面/额外视口/HTML 片段/资源变化） | v1 |
 | [docs/125-第127轮Web配置集中化与对比忽略规则.md](docs/125-第127轮Web配置集中化与对比忽略规则.md) | 第127轮：Web 环境变量解析集中 `web/config.ts`（parseWebConfig/envInt/runnerConfigFor，默认口径与非法回落）与 `/api/compare` + 面板的 `ignore` 资源忽略规则（≤20 条/单条 ≤500 字符/非法 400/localStorage 记忆） | v1 |
 | [docs/126-第128轮前端拆分-对比面板独立compare.js.md](docs/126-第128轮前端拆分-对比面板独立compare.js.md) | 第128轮：对比面板从 `app.js` 拆出为 `public/compare.js`（`window.KageCompare={render,init}`，app.js 945→788 行，index 先 compare.js 后 app.js，VM 假 DOM 测试） | v1 |
+| [docs/127-第129轮英文文档体系提升.md](docs/127-第129轮英文文档体系提升.md) | 第129轮（文档轮）：英文文档从 5 篇扩到 14 篇（新增 quickstart/cli-reference/web-workbench/artifacts/verification/security/development/troubleshooting/release-history，重写 README 中心并校正 usage/architecture/limitations/real-site-test 过期内容） | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -490,6 +491,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 - **Web 任务对比**（第126轮）——新增 `GET /api/compare?a=<jobA>&b=<jobB>`（缺参 400 / 任务不存在 404 / 缺镜像归档 409 / 对比错误 422，正常返回 `diffArchives` 报告）与首屏「对比两次镜像」面板：仅列出已完成（S4）镜像任务，至少两个时显示，默认旧→新，展示摘要条、入口文字/画面相似度、页面状态与额外视口、`htmlChange` 折叠片段、资源变化列表（见 [docs/124](docs/124-第126轮Web任务对比-API与工作台对比面板.md)）
 - **Web 配置集中化与对比忽略规则**（第127轮）——新增 `packages/web/src/config.ts`：`parseWebConfig(env)`/`envInt`/`runnerConfigFor` 统一解析端口/主机/任务根/试用开关/镜像页数/资源数/总字节预算/并发上限，非法值安全回落默认（端口不再可能 NaN），`server.ts` 460→446 行；`GET /api/compare` 支持可重复 `ignore=<regex>`（≤20 条、单条 ≤500 字符、非法 400）透传 `ignoreAssetPatterns`，工作台面板新增可选忽略资源正则输入并记忆在 localStorage（见 [docs/125](docs/125-第127轮Web配置集中化与对比忽略规则.md)）
 - **前端拆分：对比面板独立**（第128轮）——「对比两次镜像」面板从 `public/app.js` 整块拆到 `public/compare.js`（新增 198 行），通过 `window.KageCompare={render,init}` 暴露给 app.js 调用；`app.js` 945→788 行只保留 `if (window.KageCompare) window.KageCompare.render(d.jobs || [])`；`index.html` 先加载 compare.js 再加载 app.js；仍为原生 JS 无构建、样式与行为不变（见 [docs/126](docs/126-第128轮前端拆分-对比面板独立compare.js.md)）
+- **英文文档体系提升**（第129轮，文档轮）——`docs/en/` 从 5 个文件扩到 14 个（英文中心 `README.md` + 13 篇指南：quickstart、usage、cli-reference、web-workbench、artifacts、verification、troubleshooting、limitations、security、development、architecture、real-site-test、release-history）；按当前代码逐项校正 CLI 参数/默认值/退出码、Web API/状态码/环境变量、产物/校验字段与文件行数，删除过期描述；英文文档中心按目标/角色给出阅读路径与中英文权威映射（见 [docs/127](docs/127-第129轮英文文档体系提升.md)）
 - ~~**混排文字不修**~~ —— **已被 R19~R23 推翻**：改用「流式容器（flow）」，容器绝对定位、内部交还浏览器排版，文字从 60%→97%。见 [docs/25](docs/25-R20-flow渲染与GB闸门.md)
 
 ## 下一步

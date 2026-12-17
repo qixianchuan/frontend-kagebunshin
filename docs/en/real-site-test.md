@@ -38,11 +38,12 @@ After fixes: **142 ok / 0 failed / 0 skipped**, visual gate 100%.
 
 - **Landed**: public rendered DOM/CSS/images/fonts/text shell, localized references, local HTTP serving, per-page visual proof.
 - **Not promised**: login, CAPTCHA, payment, search suggestions, remote APIs, anti-bot pages; default frozen scripts means dynamic interactions are not replayed (`--keep-scripts` can keep scripts, with double-injection risk and still no remote service replacement).
-- Multi-page crawling is opt-in (`--pages N`; Web default 6 pages); dedupe ignores query/hash variants.
+- Multi-page crawling is opt-in (`--pages N`; Web default 6 pages); default dedupe ignores query/hash variants unless `--keep-query` is set.
+- Round 120 later added the content consistency gate (visible text Dice similarity), multi-viewport verification (375 mobile) and Shadow DOM capture; the same Baidu mirror then measured **text similarity 100% and viewports 2/2** (see [docs/118](../118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md)).
 
 ## 4. Tests & evidence
 
 - Tests added in existing files: `cssurl-url.test.ts` (bare-domain normalization) and `archive-resources.test.ts` (empty-response predicate).
-- Full suite: **1114 tests / 103 files**; `check-docs` 18/18; `typecheck:all` green.
-- Chinese full record with all numbers and fixes: [docs/114](../114-第116轮真实站点落地实测与百度修复.md).
-- Usage guide: [usage.md](usage.md) · Boundaries: [limitations.md](limitations.md).
+- Current full suite: **1114 tests / 103 files**; `check-docs` 18/18; `typecheck:all` green.
+- Chinese full record with all numbers and fixes: [docs/114](../114-第116轮真实站点落地实测与百度修复.md) · content/multi-viewport follow-up: [docs/118](../118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md).
+- Usage guide: [usage.md](usage.md) · Verification: [verification.md](verification.md) · Boundaries: [limitations.md](limitations.md).

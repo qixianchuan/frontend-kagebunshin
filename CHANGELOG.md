@@ -5,6 +5,15 @@
 
 ---
 
+## 第 129 轮：英文文档体系提升（`docs/en/` 5→14 篇，按当前代码校正）
+
+- 背景：用户指出英文文档较少、文档不准确会让程序用不起来。当时 `docs/en/` 仅 5 个文件，且第 120~128 轮改动后 `architecture.md`/`usage.md`/`limitations.md`/`real-site-test.md` 多处过期（错误行数、重复 Frontend 行、Web 请求流缺 cancel/compare、后续项仍写「配置未集中/前端单文件」、缺 CLI 退出码说明、百度实测缺第 120 轮文字/视口证据）。
+- 新增 9 篇英文文档：`quickstart.md`（首次使用全流程）、`cli-reference.md`（11 个命令 + archive/compare/serve/重建全选项/默认值/退出码/示例）、`web-workbench.md`（8 个环境变量、五屏流程、状态/取消、9 条 HTTP API 状态码、恢复/内存/安全边界）、`artifacts.md`（任务目录树、archive.meta/content/mirror-report 字段、ArchiveDiffReport 结构与判定）、`verification.md`（镜像门禁清单/实现/阈值/失败读法/调参、重建校验差异）、`security.md`（授权、协议白名单/SSRF/环回试用、路径安全、Web 模型、资源上限与残余风险）、`development.md`（仓库布局、脚本、测试地图/结构守卫、文档治理与 check-docs 18 项、约定）、`troubleshooting.md`（CLI/compare/Web/重建现象→原因→处理表与诊断命令）、`release-history.md`（当前基线、120~128 提交与摘要、103~119 里程碑）。
+- 重写/校正 5 篇已有英文文档：`docs/en/README.md` 重写为英文文档中心（目标索引、角色阅读路径、13 篇索引、双语策略、中英映射、维护清单）；`usage.md` 加 companion 入口与「CLI archive 校验失败仍 exit 0」说明；`architecture.md` 版本基线改为第129轮/`f0aed92`/docs 01–127，补 `preflight.ts` 行、修正 server 446/job-runner 285/job-state 228/mirror-verify 664 等行数、删重复旧 Frontend 行、补公共 API 与镜像/Web 数据流、修正后续项 5/6；`limitations.md` 增加 Web 配置与前端现状行；`real-site-test.md` 补第 120 轮文字 100%/视口 2/2 证据与 keep-query 口径。
+- 根 `README.en.md` 同步：顶部增加全部新英文文档入口；特性补充第129轮文档轮；`docs/en/` 说明改为 hub + 13 guides；双语策略列出 14 个英文文档。
+- 准确性核对：逐项对照 `cli.ts` HELP/分支、`util/args.ts` 标志表、`ArchiveOptions`、`http-routes.ts`/`job-state.ts`/`server.ts`/`config.ts`、`artifacts/types.ts`/`mirror-verify.ts`/`archive-diff.ts` 与 `git log` 最近提交；`npm run check-docs` 18/18（英文内链 15 文件有效、语言切换 12 对完整、13 篇非 README 英文文档全部登记无孤儿）；`npm test` 1114 条/103 文件；`typecheck:all` 绿。
+- 文档：新增 `docs/127-第129轮英文文档体系提升.md`（编号文档 126→127 篇）；同步 README/docs/README/docs/116/docs/en 全套/CHANGELOG。英文文档总数 14（README 中心 + 13 篇指南）。
+
 ## 第 128 轮：前端拆分——对比面板独立为 `public/compare.js`
 
 - 背景：第 126/127 轮连续把「对比两次镜像」面板加进 `public/app.js`，文件从 788 涨到 945 行；本轮把对比面板整块拆出，保持原生 JS 无构建。用户说「继续」后实施。
@@ -618,6 +627,7 @@
 | 127 | `feat(第126轮): Web任务对比（GET /api/compare + 工作台对比两次镜像面板）` | 代码+文档 | `124` | Web 对比 API（400/404/409/422/200）、首屏 `#compare` 面板（S4 镜像任务、摘要/页面/额外视口/HTML 片段/资源列表）；1108 条/101 文件；文档 124 篇 |
 | 128 | `feat(第127轮): Web配置集中化（config.ts）+对比忽略规则（ignore参数与面板输入）` | 代码+文档 | `125` | `parseWebConfig/envInt/runnerConfigFor` 纯函数配置解析（非法回落）、`GET /api/compare` 可重复 `ignore`（≤20条/≤500字符/非法400）与面板忽略输入 localStorage 记忆；1112 条/102 文件；文档 125 篇 |
 | 129 | `feat(第128轮): 前端拆分（对比面板独立compare.js，window.KageCompare，无构建）` | 代码+文档 | `126` | 对比面板从 app.js 拆到 `public/compare.js`（198行，`{render,init}`），app.js 945→788 行，index 先 compare.js 后 app.js；结构守卫 + VM 假 DOM 测试；1114 条/103 文件；文档 126 篇 |
+| 130 | `docs(第129轮): 英文文档体系提升（docs/en 5→14 篇，按当前代码校正）` | 文档 | `127` | 新增 quickstart/cli-reference/web-workbench/artifacts/verification/security/development/troubleshooting/release-history；重写 docs/en/README 中心；校正 usage/architecture/limitations/real-site-test 过期内容；1114 条/103 文件；文档 127 篇；英文 14 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -629,6 +639,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 129 轮（英文文档体系提升）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 编号文档篇数 | 126 篇（01~126） | **127 篇（01~127）** | 新增 `docs/127-第129轮英文文档体系提升.md`；README/docs/README 篇数声明同步 |
+| 英文文档数量 | 5 个文件（README + usage/architecture/limitations/real-site-test） | **14 个文件（README 中心 + 13 篇指南）**：新增 quickstart/cli-reference/web-workbench/artifacts/verification/security/development/troubleshooting/release-history | `docs/en/` 目录；`check-docs` 英文无孤儿 13 篇全部登记 |
+| 架构总览基线 | 第128轮 / 提交 `21fa078` / `docs/01–126`；server 411 行、重复旧 Frontend 行、后续项写配置未集中/前端单文件 | **第129轮（文档轮）/ 代码基线 `f0aed92` / `docs/01–127`；server 446 行、preflight 346、job-runner 285、job-state 228、mirror-verify 664；删重复行；配置/前端后续项按 127/128 轮现状改写** | 代码实测行数 + `git log` + `docs/116`/`docs/en/architecture.md` |
+| 单元测试/文件数 | 1114 条 / 103 文件（未变） | **1114 条 / 103 文件** | 本轮为纯文档轮，未改代码；test 实测 |
 
 ### 2026-12-17 · 第 128 轮（前端拆分 compare.js）
 
@@ -1176,4 +1195,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 128 轮（前端拆分：对比面板独立为 `public/compare.js`，`window.KageCompare={render,init}`，无构建）
+> 最后更新：2026-12-17 · 第 129 轮（英文文档体系提升：`docs/en/` 5→14 篇，hub 重写 + 新增 9 篇指南 + 校正 4 篇既有文档；代码基线 `f0aed92`）

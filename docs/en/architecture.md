@@ -1,7 +1,7 @@
 # Architecture Overview: Module Map, Data Flow and Extension Rules
 
 > **English** | [简体中文](../116-第117轮架构总览与模块地图.md)
-> Applies to round 128 (after commit `21fa078`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–126`.
+> Applies to documentation round 129 (after code commit `f0aed92`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–127`. Companion docs: [development.md](development.md) · [artifacts.md](artifacts.md) · [verification.md](verification.md) · [web-workbench.md](web-workbench.md).
 
 ## 1. Two routes in one line
 
@@ -18,7 +18,8 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 
 | Module | File (approx. lines) | Responsibility |
 |---|---|---|
-| Public API | `index.ts` | Stable exports only: pipelines `runCapture/runBuild/runArchive`, `archive`, `verifyMirror`, `diffArchives`, `verifyJob`, `summarizeArchive`, artifacts store/types, `preflight`, URL/path/mime utilities |
+| Public API | `index.ts` | Stable exports only: pipelines `runCapture/runBuild/runArchive`, `archive`, `verifyMirror`, `diffArchives`, `htmlChangePreview`, `verifyJob`, `summarizeArchive`, artifacts store/types (`ArchiveMetaFile`, `MirrorVerifyReport`, `ArchiveSummary`, `ArchiveDiffReport` and related types), `preflight`, `detectChallenge`, `discoverSitemapUrls`, URL/path/mime utilities, abort helpers |
+| Preflight / challenge | `capture/preflight.ts` (346) | Single-GET preflight before browser: URL/status/empty-shell/canvas-only checks and round-121 challenge detection (`detectChallenge` / `CHALLENGE_MARKERS`, `blockedBy="challenge"`, never bypassed) |
 | Archive orchestration | `capture/archive.ts` (1024) | Browser lifecycle, per-page `capturePage` (wait/scroll/settle, Shadow-DOM-aware serialization, reference/content collection, main + extra viewport screenshots), same-origin multi-page BFS (round 121 include/exclude/maxDepth/sitemap; round 122 `keepQuery` exact query dedupe/aliases), chunk warm-up, resource download/rewrite trigger (round 124 forwards `maxTotalBytes`), write `site/`/`content/`/`archive.meta.json` |
 | Resource graph | `capture/archive-resources.ts` (451) | External CSS fetch, `@import`/JS `import()` closure, concurrent queue, SSRF checks, transient retry, script freeze/asset limit/round-124 total byte budget (`maxTotalBytes`, reserve-before-write + rollback, `totalBytes` output), write-failure tolerance, empty-beacon detection |
 | Page snapshot primitives | `capture/page-snapshot.ts` (65) | `injectFreezeStyle` / `waitForImagesDecoded` / `waitForPaintFrames` / `freezePageForScreenshot`, shared by archive screenshot, mirror verification and rebuild verification |
@@ -26,7 +27,7 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 | Shadow DOM serialization | `capture/shadow-dom.ts` (92) | Round 120: clones DOM and emits `<template shadowrootmode="open">` for open `shadowRoot`, injects `adoptedStyleSheets` CSS into template `<style>` / cloned `<head>` |
 | Sitemap discovery | `capture/sitemap.ts` (192) | Round 121: parses same-origin `robots.txt` / `sitemap.xml` (one sitemapindex level, HTML-page filtering), feeds multi-page BFS candidates |
 | Artifact contract | `artifacts/types.ts` (252)<br>`artifacts/store.ts` (267)<br>`artifacts/summary.ts` (137) | Single source for `ArchiveMetaFile` / `MirrorVerifyReport` / `ArchiveSummary`; meta/mirror read/write, untrusted JSON normalization (incl. content/remoteDeps/extraViewports), completed-job recovery validation (realpath boundary check); `summarizeArchive` gate aggregation |
-| Mirror verification | `verify/mirror-verify.ts` (650) | Serves `site/` over local HTTP, per-page/per-viewport pixelmatch against original screenshots, broken images (including shadow roots)/fonts/local failed request diagnostics, text content similarity gate and remoteDeps audit; outputs `mirror/` renders/diffs and `mirror-report.json` |
+| Mirror verification | `verify/mirror-verify.ts` (664) | Serves `site/` over local HTTP, per-page/per-viewport pixelmatch against original screenshots, broken images (including shadow roots)/fonts/local failed request diagnostics, text content similarity gate and remoteDeps audit; outputs `mirror/` renders/diffs and `mirror-report.json` |
 | Archive diff | `verify/archive-diff.ts` (456) | Rounds 122/123/125: `diffArchives(dirA, dirB, options?)` reads two completed archives only — page added/removed/changed (finalUrl key, title, text Dice, HTML SHA1 + first-change preview `htmlChange`, per-page main-viewport `visual` and per-width `extraShots` `extraVisuals`), asset added/removed/status and successful-file hash changes (with `ignoreAssetPatterns`), entry visual — returns `ArchiveDiffReport` (`kage compare --json` / `--ignore-asset` + public `diffArchives`/`htmlChangePreview` export) |
 | Rebuild verification | `verify/verify.ts` (621) | Renders rebuilt output, region scoring, structure/content integrity gates, unrecoverable-region exclusion |
 | Capture / transpile / scoring / templates | `capture/`, `codegen/`, `distill/`, `verify/`, `ir/` | Rebuild-route DOM/geometry capture, pruning, layout inference, flow inline text, tokens, SVG primitives, scoring, templates and readable class names |
@@ -36,15 +37,14 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 
 | Module | File (approx. lines) | Responsibility |
 |---|---|---|
-| Startup & state host | `server.ts` (411) | Env/config, in-memory job table + eviction, SSE subscriber map, disk restore `restoreCompletedJobsFromDisk`, dependency wiring, `createWebServer/listenWebServer` |
+| Startup & state host | `server.ts` (446) | Reads config from `parseWebConfig()` (`config.ts`), in-memory job table + eviction, SSE subscriber map, disk restore `restoreCompletedJobsFromDisk`, dependency wiring, `createWebServer/listenWebServer` |
 | Config | `config.ts` (79) | Round 127: pure env config parsing — `WebConfig`, `WEB_CONFIG_DEFAULTS`, `envInt`, `parseWebConfig(env)`, `runnerConfigFor(cfg)`; validates port 0–65535, trims host, resolves jobsRoot, loopback only when `"1"`, archive page limit 1–50, asset limit 1–5000, byte budget 0–MAX_SAFE_INTEGER, concurrency 1–8; blank/non-integer/out-of-range falls back to defaults |
 | Routes | `http-routes.ts` (259) | Eight routes: `POST/GET /api/jobs` (list includes `queue` stats), `GET /api/jobs/:id`, `POST /api/jobs/:id/cancel`, SSE `/events`, `/files/:id/*`, `/api/jobs/:id/download` (archive/rebuild zip), round-126/127 `GET /api/compare?a=&b=[&ignore=...]` (400 missing params / 404 unknown job / 409 missing archive / 422 compare error; repeatable `ignore` max 20 rules, each ≤500 chars, invalid regex 400; calls core `diffArchives({ignoreAssetPatterns})`), static frontend with restrained SPA fallback; dependencies injected via `HttpRouteDeps` |
 | Frontend | `public/` (index.html 317 / app.js 788 / compare.js 198 / style.css 1448) | Vanilla 5-screen workbench: submit, capture report, rebuild/compare, score/download, failure two exits; SSE-driven state; round-126 home-screen "Compare two mirrors" panel (`#compare`, S4 archive jobs only, shown with ≥2, old/new selects + round-127 optional ignore input `#compare-ignore` persisted in localStorage → `GET /api/compare`, summary/metrics/pages/extra viewports/HTML `<details>`/asset list rendered via `textContent`); round 128 splits that panel into `public/compare.js` (`window.KageCompare={render,init}`, loaded before app.js; app.js only calls `if (window.KageCompare) window.KageCompare.render(d.jobs || [])`) |
 | HTTP I/O | `http-io.ts` (91) | `sendJson`, `readBody` (1 MB limit + `HttpError(413)`), `safeResolve` (strictly inside jobDir), `decodePathComponent`, `serveFile` |
 | Job queue | `job-queue.ts` (107) | Round 121: concurrency cap, FIFO waiting, queue-position callbacks, cancel queued jobs, `stats()`; releases slot even when start rejects |
-| Job runner | `job-runner.ts` (282) | `JobRunnerConfig`, `Job/RunnableJob`, `runPipeline(job, cfg, emit)` (preflight → archive/capture → verifyMirror/verifyJob → S1–S4/FAILED), cooperative cancellation (`abort`/`signal`/`failure.code=CANCELLED`, round 121), `artifactRel`, `readFidelity` |
-| Job state machine | `job-state.ts` (220) | S0–S4/FAILED transition whitelist, `createJob`, `failureFor` two exits, step record types; reuses `ArchiveSummary/IntegrityGate` from `@kage/core` |
-| Frontend | `public/` (index.html/app.js/style.css) | Vanilla JS five-screen workbench: submit, capture report, build/verify, result/download, error exits; SSE-driven state comes only from backend |
+| Job runner | `job-runner.ts` (285) | `JobRunnerConfig` (incl. optional `archiveMaxTotalBytes`), `Job/RunnableJob`, `runPipeline(job, cfg, emit)` (preflight → archive/capture → verifyMirror/verifyJob → S1–S4/FAILED), cooperative cancellation (`abort`/`signal`/`failure.code=CANCELLED`, round 121), `artifactRel`, `readFidelity` |
+| Job state machine | `job-state.ts` (228) | S0–S4/FAILED transition whitelist, `createJob`, `failureFor` two exits, step record types; reuses `ArchiveSummary/IntegrityGate` from `@kage/core` |
 
 Dependency direction is fixed: **Web → `@kage/core` public entry**. `packages/web/src/*.ts` must not contain `../../core/src/*` deep imports (guarded by `core-public-api.test.ts`); core never imports Web.
 
@@ -54,23 +54,24 @@ Dependency direction is fixed: **Web → `@kage/core` public entry**. `packages/
 User URL
   │ checkCaptureUrl (bare domains get https://; reject file/js/ftp/ws etc.)
   ▼
-preflight (one GET: 4xx/cross-domain/empty shell/canvas-only blocked before browser)
+preflight (one GET: challenge detection + 4xx/cross-domain/empty shell/canvas-only checks before browser; CLI archive blocks challenges early, other pages continue)
   ▼
 launchBrowser → newContext(1440×900 or chosen viewport)
   ▼
-archive.ts: capturePage × N (N = 1 or --pages)
+archive.ts: capturePage × N (N = 1 or --pages, ≤50; same-origin `<a href>` BFS + optional robots/sitemap candidates, --include/--exclude pathname filters, --depth, round-122 --keep-query exact query keys)
   ├─ goto(domcontentloaded) → networkidle (best effort) → document.fonts.ready
   ├─ autoScrollFully (trigger lazy load) → waitForSettle (state-based stability)
   ├─ outerHTML (with doctype) → collectResources (attrs/lazy-load/style/SVG)
   │   + Performance resource fallback + network listener (skip xhr/fetch/beacon & 2xx empty beacons)
-  ├─ collectSameOriginLinks → multi-page BFS (origin+pathname dedupe)
-  └─ freezePageForScreenshot (NO_ANIM_CSS → image decode → 2× rAF) → original screenshot shots/
+  ├─ collectSameOriginLinks → multi-page BFS (origin+pathname dedupe; or origin+pathname+search with --keep-query)
+  ├─ content snapshot (visible text incl. open shadow roots + DOM stats) → content/page-N.json
+  ├─ freezePageForScreenshot (NO_ANIM_CSS → image decode → 2× rAF) → original screenshot shots/ (+ extra viewport screenshots)
   ▼
 downloadArchiveResources
   ├─ external CSS fetched first (failure/empty response recorded; never write 0-byte file)
   ├─ dedupe queue + worker concurrency 5 + retry once + safe writes writeAssetSafely
   ├─ CSS @import/url() and JS import() recursively enqueued (scripts skipped when keepScripts=false)
-  └─ over assetLimit marked skipped; localRelFor mirrors origin paths and dedupes collisions
+  └─ over assetLimit marked skipped; round-124 maxTotalBytes caps written CSS+resources (reserve-before-write, rollback on write failure); localRelFor mirrors origin paths (_ext/<host>/ for cross-origin) and dedupes collisions
   ▼
 rewrite: rewriteHtmlRefs (src/href/srcset/style etc.) → rewriteAnchorHrefs (archived pages relative; unarchived same-origin back to origin)
          → rewriteCssText (CSS url() relative)
@@ -94,11 +95,13 @@ Contract ownership: `archive.meta.json` (writer `archive.ts` → `artifacts/stor
 HTTP request
   ▼ server.ts createWebServer → handleRequest(req, res, HTTP_ROUTE_DEPS)
 http-routes.ts
-  ├─ POST /api/jobs → validate/checkCaptureUrl → create Job in memory → emit(S0) → startPipeline(job) async
-  ├─ GET /api/jobs[/:id] → snapshot (strips events/running/jobDir/recovered)
+  ├─ POST /api/jobs → validate/checkCaptureUrl → create Job in memory → emit(S0) → enqueue via JobQueue (startPipeline)
+  ├─ GET /api/jobs[/:id] → snapshot (strips events/running/jobDir/recovered); list includes queue stats
+  ├─ POST /api/jobs/:id/cancel → queued: immediate FAILED/CANCELLED; running: cancelRequested + abort; terminal: 409
   ├─ GET /api/jobs/:id/events → SSE headers + Last-Event-ID replay (no duplicate latest) → subscribers; close 1s after terminal
   ├─ GET /files/:id/* → resolveJobDir → decodePathComponent → safeResolve → serveFile
   ├─ GET /api/jobs/:id/download → archive: zipDir(site/, entryHtml) / rebuild: zipDir(out/)
+  ├─ GET /api/compare?a=&b=[&ignore=...] → validate ids/params → core diffArchives({ignoreAssetPatterns}) → report (400/404/409/422)
   └─ GET static → public/; SPA fallback only for non-asset, non-API paths
   ▼
 job-runner.ts runPipeline(job, RUNNER_CONFIG, emit)
@@ -144,12 +147,13 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 2. **Archive change monitoring follow-ups**: rounds 122/123/125/126/127 `kage compare` cover page/text/asset/main+extra viewport visual diff, HTML first-change preview, `--ignore-asset` ignore patterns, Web `GET /api/compare` with optional `ignore` params and the home-screen compare panel; still missing: full HTML line/node diff, server-persisted ignore config, and splitting `app.js` by screen.
 3. **Cancellation refinement**: cooperative cancellation checks `signal` at preflight/archive/verify checkpoints; a single in-flight `page.goto`/screenshot/rebuild capture call is not interrupted instantly, and rebuild capture has no signal yet.
 4. **Unify archive screenshot and mirror verification settle parameters**: archive entry/subpage vs. mirror verification still differ (`settleMs` vs. 400/12000 ms); decide after real multi-page measurements rather than guessing.
-5. **Centralize config (optional)**: `server.ts` still reads a few env vars directly (port/root/archive limits); could extract `web-config.ts`, but current usage is entry-only with limited payoff.
-6. **Web frontend is still vanilla JS in one file**: `public/app.js` can be split by screen/SSE client later, but keep zero-build direct static hosting until a build chain is justified.
-7. **Historical planning docs drift**: `docs/01–06` are early vision/selection docs (e.g., Fastify+React was never implemented; actual stack is bare `node:http` + vanilla JS); treat this overview and `docs/22` as current truth.
+5. **Configuration beyond environment variables (optional)**: round 127 centralized env parsing into `web/config.ts`; still no `.env` / config file / CLI overrides — changing settings requires restarting the server.
+6. **Web frontend split is partial**: round 128 moved the compare panel into `public/compare.js` (`window.KageCompare={render,init}`, loaded before `app.js`); `public/app.js` (788 lines) still hosts the five-screen state machine, SSE client, review/score/download logic and can be split further by screen while keeping zero-build static hosting.
+7. **Historical planning docs drift**: `docs/01–06` are early vision/selection docs (e.g., Fastify+React was never implemented; actual stack is bare `node:http` + vanilla JS); treat this overview, `docs/22` and the maintained `docs/en/` set as current truth.
 
 ## 8. Recommended reading order
 
-- New user: [usage.md](usage.md) → [limitations.md](limitations.md) → [docs/114 real-site test (Chinese)](../114-第116轮真实站点落地实测与百度修复.md) → [docs/120 archive diff & query multi-page (Chinese)](../120-第122轮两次归档差异对比与查询参数多页.md)
-- Maintainer: this document → Chinese architecture rounds `docs/107–113` → relevant module tests and `docs/22`
-- History: [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–126`
+- New user: [quickstart.md](quickstart.md) → [usage.md](usage.md) → [limitations.md](limitations.md) → [troubleshooting.md](troubleshooting.md) → [docs/114 real-site test (Chinese)](../114-第116轮真实站点落地实测与百度修复.md)
+- Operator: [cli-reference.md](cli-reference.md) → [verification.md](verification.md) → [artifacts.md](artifacts.md) → [web-workbench.md](web-workbench.md)
+- Maintainer: this document → [development.md](development.md) → Chinese architecture rounds `docs/107–113` → relevant module tests and `docs/22`
+- History: [release-history.md](release-history.md) · [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–127`
