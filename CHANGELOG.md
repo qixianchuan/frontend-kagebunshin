@@ -5,6 +5,15 @@
 
 ---
 
+## 第 124 轮：归档资源总字节预算（--max-bytes / maxTotalBytes / KAGE_ARCHIVE_MAX_BYTES）
+
+- 背景：此前只有资源数量上限（`assetLimit`），没有总字节预算；大站/CDN 高清图/字体可能让单次归档写掉数百 MB。用户说「继续」后补齐写盘总字节硬边界。
+- 资源图：`ArchiveResourceInput.maxTotalBytes?: number`（不传=不限）；`ArchiveResourceOutput.totalBytes: number`；external CSS 文本按 UTF-8 字节计入预算，超限记 `skipped`/`超过总字节预算` + warning `CSS 跳过（超出总字节预算 N B）：<url>`，不写盘/不进 `cssLocalMap`/不解析内部引用；队列任务预算耗尽时直接 `skipped`，下载完成后再次校验 `totalBytes + len > maxTotalBytes` 则 `skipped`，通过后在 `await writeAssetSafely` 前同步预占 `totalBytes`（防并发 worker 合计超额），写盘失败回滚并记 `fail`；与 `assetLimit` 独立，错误文案分别为 `超过资源上限` / `超过总字节预算`，`skipped` 触发既有资源门禁失败。
+- 编排/管线/CLI：`ArchiveOptions.maxTotalBytes` → `archive-resources`；`ArchiveRequest.maxTotalBytes` 透传；CLI 新增 `--max-bytes <size>`（`B/KB/MB/GB`、1024 进制、小数向下取整、纯数字字节数；非法/零值/缺值报中文错误）；`args.ts` `VALUE_FLAGS`/`KNOWN_FLAGS` 增 `max-bytes`。
+- Web：`server.ts` 新增 `KAGE_ARCHIVE_MAX_BYTES`（字节数，默认 0=不限）；`JobRunnerConfig.archiveMaxTotalBytes?: number` 可选；`job-runner.ts` 透传 `maxTotalBytes`。
+- 测试：`archive-resources.test.ts` 5→7 条（`maxTotalBytes=4` 两个 4B 图片只写一个、另一个 `skipped` 且不落地，`totalBytes=4`；`maxTotalBytes=1` 下 CSS 与图片均 `skipped`/`超过总字节预算`、`cssDownloaded=0`、无文件落地、warning 含 `CSS 跳过（超出总字节预算`）；定向 29 条通过；全量 **1104 条 / 101 文件** 全部通过；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/122-第124轮归档资源总字节预算-max-bytes.md`（编号文档 121→122 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 123 轮：归档对比增强——逐页截图视觉对比与资源忽略规则（--ignore-asset）
 
 - 背景：第 122 轮 `kage compare` 上线后，真实百度两次归档对比暴露两处不足：只比入口截图（子页画面变化可能漏报）；`hm.gif?rnd=`、`passport.baidu.com/v2/api/?tt=`、`base.css?cdnversion=`、`mkd.css?_=` 等动态埋点/版本参数 URL 制造资源增删噪声，`summary.changed` 长期为 true。用户说「继续」后本轮针对这两点增强。
@@ -570,6 +579,7 @@
 | 122 | `feat(第121轮): 多页发现增强+Web队列取消+挑战页识别` | 代码+文档 | `119` | sitemap/include-exclude/depth、Web JobQueue 并发上限+取消 API/AbortSignal、preflight challenge 识别；1094 条/99 文件；文档 119 篇 |
 | 123 | `feat(第122轮): 两次归档差异对比+查询参数多页(--keep-query)` | 代码+文档 | `120` | `kage compare` 两次归档差异对比（页面/文字/资源/入口画面，`--json`）、`--keep-query` 按 query 精确多页与导航本地化；1100 条/101 文件；文档 120 篇 |
 | 124 | `feat(第123轮): 归档对比增强（逐页截图视觉+资源忽略规则--ignore-asset）` | 代码+文档 | `121` | `kage compare` 逐页主视口截图视觉 `visual`/`pagesVisualChanged`、`--ignore-asset`/`ignoreAssetPatterns` 过滤埋点噪声与 `assetsIgnored`；1102 条/101 文件；文档 121 篇 |
+| 125 | `feat(第124轮): 归档资源总字节预算（--max-bytes/maxTotalBytes/KAGE_ARCHIVE_MAX_BYTES）` | 代码+文档 | `122` | CSS+资源写盘总字节硬预算、超出 `skipped`/`超过总字节预算`、并发预占+失败回滚、`totalBytes` 输出；1104 条/101 文件；文档 122 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -581,6 +591,14 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 124 轮（归档资源总字节预算）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1102 条 / 101 文件 | **1104 条 / 101 文件** | `archive-resources.test.ts` 新增总字节预算 2 条；本轮 test 实测 |
+| 编号文档篇数 | 121 篇（01~121） | **122 篇（01~122）** | 新增 `docs/122-第124轮归档资源总字节预算-max-bytes.md`；README/docs/README 篇数声明同步 |
+| 归档资源预算 | 只有 `assetLimit` 数量上限，无总字节边界 | **`--max-bytes <size>` / `ArchiveOptions.maxTotalBytes` / `ArchiveRequest.maxTotalBytes` / Web `KAGE_ARCHIVE_MAX_BYTES`；CSS+资源写盘字节合计受限，超出 `skipped`/`超过总字节预算`；`ArchiveResourceOutput.totalBytes`** | `archive-resources.ts` / `archive.ts` / `pipeline` / `cli.ts` / `server.ts` / `job-runner.ts`；`archive-resources.test.ts` 7 条 |
 
 ### 2026-12-17 · 第 123 轮（归档对比增强）
 
@@ -1085,4 +1103,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 123 轮（归档对比逐页截图视觉对比与 `--ignore-asset` 资源忽略规则）
+> 最后更新：2026-12-17 · 第 124 轮（归档资源总字节预算 `--max-bytes` / `maxTotalBytes` / `KAGE_ARCHIVE_MAX_BYTES`）

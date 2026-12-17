@@ -1,7 +1,7 @@
 # Architecture Overview: Module Map, Data Flow and Extension Rules
 
 > **English** | [简体中文](../116-第117轮架构总览与模块地图.md)
-> Applies to round 123 (after commit `c0bce9b`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–121`.
+> Applies to round 124 (after commit `e48aae5`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–122`.
 
 ## 1. Two routes in one line
 
@@ -19,8 +19,8 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 | Module | File (approx. lines) | Responsibility |
 |---|---|---|
 | Public API | `index.ts` | Stable exports only: pipelines `runCapture/runBuild/runArchive`, `archive`, `verifyMirror`, `diffArchives`, `verifyJob`, `summarizeArchive`, artifacts store/types, `preflight`, URL/path/mime utilities |
-| Archive orchestration | `capture/archive.ts` (1021) | Browser lifecycle, per-page `capturePage` (wait/scroll/settle, Shadow-DOM-aware serialization, reference/content collection, main + extra viewport screenshots), same-origin multi-page BFS (round 121 include/exclude/maxDepth/sitemap; round 122 `keepQuery` exact query dedupe/aliases), chunk warm-up, resource download/rewrite trigger, write `site/`/`content/`/`archive.meta.json` |
-| Resource graph | `capture/archive-resources.ts` (400) | External CSS fetch, `@import`/JS `import()` closure, concurrent queue, SSRF checks, transient retry, script freeze/asset limit, write-failure tolerance, empty-beacon detection |
+| Archive orchestration | `capture/archive.ts` (1024) | Browser lifecycle, per-page `capturePage` (wait/scroll/settle, Shadow-DOM-aware serialization, reference/content collection, main + extra viewport screenshots), same-origin multi-page BFS (round 121 include/exclude/maxDepth/sitemap; round 122 `keepQuery` exact query dedupe/aliases), chunk warm-up, resource download/rewrite trigger (round 124 forwards `maxTotalBytes`), write `site/`/`content/`/`archive.meta.json` |
+| Resource graph | `capture/archive-resources.ts` (451) | External CSS fetch, `@import`/JS `import()` closure, concurrent queue, SSRF checks, transient retry, script freeze/asset limit/round-124 total byte budget (`maxTotalBytes`, reserve-before-write + rollback, `totalBytes` output), write-failure tolerance, empty-beacon detection |
 | Page snapshot primitives | `capture/page-snapshot.ts` (65) | `injectFreezeStyle` / `waitForImagesDecoded` / `waitForPaintFrames` / `freezePageForScreenshot`, shared by archive screenshot, mirror verification and rebuild verification |
 | Content snapshot | `capture/page-content.ts` (70) | Round 120: visible text (including open Shadow DOM) + DOM stats extraction, shared by archive (`content/page-N.json`) and mirror verification |
 | Shadow DOM serialization | `capture/shadow-dom.ts` (92) | Round 120: clones DOM and emits `<template shadowrootmode="open">` for open `shadowRoot`, injects `adoptedStyleSheets` CSS into template `<style>` / cloned `<head>` |
@@ -110,10 +110,10 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 
 ## 5. Test and guard map
 
-- **Unit tests**: `npm test` (1102 tests / 101 files). Structure guards include:
+- **Unit tests**: `npm test` (1104 tests / 101 files). Structure guards include:
   - `core-public-api.test.ts`: `@kage/core` exports same references; Web forbids deep core imports; core never references Web;
   - `mirror-summary.test.ts` / `archive-artifact-contract.test.ts`: gate/recovery contracts and Web no longer hand-writes parsing;
-  - `archive-resources.test.ts` / `page-snapshot.test.ts`: resource graph boundaries, freeze order/frame count and structure guards;
+  - `archive-resources.test.ts` / `page-snapshot.test.ts`: resource graph boundaries, round-124 `maxTotalBytes` budget (CSS/queue/unwritten-file checks), freeze order/frame count and structure guards;
   - `content-similarity.test.ts` / `mirror-r120.test.ts`: Round 120 content similarity pure functions and integration guards for content gate, multi-viewport, offline dependencies and Shadow DOM;
   - `keep-query-r122.test.ts` / `archive-diff-r122.test.ts`: Round 122 `--keep-query` multi-page policy (default dedupe vs exact query) and `diffArchives` archive comparison (self/redesign/cross-site/error) guards; round 123 extends the diff suite to per-page visual change and asset ignore patterns/invalid regex (6 tests);
   - `http-routes.test.ts` / `http-io.test.ts` / `job-runner.test.ts`: route validation, path boundary, runner state transitions.
@@ -124,7 +124,7 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 
 | What you want to change | Where to change | What not to do |
 |---|---|---|
-| Change archive resource policy (lazy attrs, CSS/JS dependency parsing, retry, limit, empty responses) | `capture/archive-resources.ts` + unit tests | Do not inline queues back into `archive.ts` |
+| Change archive resource policy (lazy attrs, CSS/JS dependency parsing, retry, limit, empty responses, byte budget) | `capture/archive-resources.ts` + unit tests | Do not inline queues back into `archive.ts`; reserve byte budget synchronously before `await writeAssetSafely` and roll back on write failure |
 | Change multi-page discovery/filtering/depth/query | `capture/sitemap.ts` + `archive.ts` BFS `considerUrl`/`registerPageAliases` + `rewrite.ts` `rewriteAnchorHrefs` + `ArchiveCrawlSummary` | Do not move filtering into CLI/Web; include/exclude match pathname only; in `keepQuery` mode never fall back to no-query aliases (unarchived query pages would mislink) |
 | Change archive comparison/monitoring | `verify/archive-diff.ts` + CLI `compare` (`--json`/`--ignore-asset`) + `core/src/index.ts` export | Do not launch a browser or network in comparison; keep `null` when old archives lack content snapshots (never fake 100%); per-page visual only when both sides have `shot`; ignore patterns apply to asset URL comparison only |
 | Pre-screenshot freeze/wait sequence | `capture/page-snapshot.ts` (three callers: archive / mirror-verify / verify) | Do not write per-file addStyleTag/decode/rAF copies |
@@ -137,7 +137,7 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 
 ## 7. Known architecture follow-ups (not done, by payoff order)
 
-1. **Sitemap depth / query strategy**: round 121 supports same-origin robots/sitemap one index level + include/exclude/maxDepth; round 122 adds `--keep-query` exact query page distinction; still missing: query allow/deny lists and parameter normalization, sitemap candidate dedupe under `keepQuery`, total byte budget.
+1. **Sitemap depth / query strategy / byte budget**: round 121 supports same-origin robots/sitemap one index level + include/exclude/maxDepth; round 122 adds `--keep-query` exact query page distinction; round 124 adds archive resource total byte budget `--max-bytes` (sitemap has per-fetch 2MB/5s limits but no whole-site byte budget); still missing: query allow/deny lists and parameter normalization, sitemap candidate dedupe under `keepQuery`, whole-site (HTML + screenshots included) byte budget, per-type quotas and streaming abort.
 2. **Archive change monitoring follow-ups**: rounds 122/123 `kage compare` cover page/text/asset/main-viewport per-page visual diff and `--ignore-asset` ignore patterns; still missing: `extraShots` viewport visual diff, HTML diff summary, Web UI entry, ignore-rule config file.
 3. **Cancellation refinement**: cooperative cancellation checks `signal` at preflight/archive/verify checkpoints; a single in-flight `page.goto`/screenshot/rebuild capture call is not interrupted instantly, and rebuild capture has no signal yet.
 4. **Unify archive screenshot and mirror verification settle parameters**: archive entry/subpage vs. mirror verification still differ (`settleMs` vs. 400/12000 ms); decide after real multi-page measurements rather than guessing.
@@ -149,4 +149,4 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 
 - New user: [usage.md](usage.md) → [limitations.md](limitations.md) → [docs/114 real-site test (Chinese)](../114-第116轮真实站点落地实测与百度修复.md) → [docs/120 archive diff & query multi-page (Chinese)](../120-第122轮两次归档差异对比与查询参数多页.md)
 - Maintainer: this document → Chinese architecture rounds `docs/107–113` → relevant module tests and `docs/22`
-- History: [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–121`
+- History: [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–122`

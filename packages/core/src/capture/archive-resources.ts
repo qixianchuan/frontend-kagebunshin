@@ -50,6 +50,8 @@ export interface ArchiveResourceInput {
   allowLoopback: boolean;
   /** 资源下载总数上限（超出记 skipped） */
   assetLimit: number;
+  /** 第 124 轮：CSS + 资源写盘总字节预算（不传 = 不限；超出记 skipped = 超过总字节预算） */
+  maxTotalBytes?: number;
   /** 是否保留/下载原站脚本（默认冻结脚本，脚本资源直接跳过） */
   keepScripts: boolean;
   /** external CSS 绝对 URL（已去重） */
@@ -73,6 +75,8 @@ export interface ArchiveResourceOutput {
   cssLocalMap: Record<string, string>;
   /** 成功抓取并写盘的 external CSS 数量 */
   cssDownloaded: number;
+  /** 第 124 轮：本次实际写盘的 CSS + 资源总字节数（受 maxTotalBytes 约束） */
+  totalBytes: number;
 }
 
 /**
@@ -228,6 +232,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     userAgent: ua,
     allowLoopback,
     assetLimit,
+    maxTotalBytes,
     keepScripts,
     cssLinks,
     inlineStyles,
@@ -242,6 +247,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   // ---- external CSS 原文 + 其内部资源引用 ----
   const assets: ResourceAssetEntry[] = [];
   let cssDownloaded = 0;
+  let totalBytes = 0;
   const cssExtraRefs: string[] = [];
   const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
   for (const href of cssLinks) {
@@ -273,13 +279,20 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
         assets.push({ url: href, kind: "style", status: "fail", error: "空响应" });
         continue;
       }
+      const cssBytes = Buffer.byteLength(text, "utf8");
+      if (maxTotalBytes !== undefined && totalBytes + cssBytes > maxTotalBytes) {
+        warnings.push(`CSS 跳过（超出总字节预算 ${maxTotalBytes} B）：${href}`);
+        assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
+        continue;
+      }
       cssDownloaded++;
       cssExtraRefs.push(...cssResourceRefs(text, href));
       const rel = localRelFor(href);
       cssLocalMap[href] = rel;
       await mkdir(path.dirname(path.join(siteDir, rel)), { recursive: true });
       await writeFile(path.join(siteDir, rel), text, "utf8");
-      assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: Buffer.byteLength(text, "utf8") });
+      totalBytes += cssBytes;
+      assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: cssBytes });
     } catch (e) {
       clearTimeout(timer);
       if (signal?.aborted || isAbortError(e)) throw abortError();
@@ -334,12 +347,23 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
         assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过资源上限" });
         continue;
       }
+      if (maxTotalBytes !== undefined && totalBytes >= maxTotalBytes) {
+        assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过总字节预算" });
+        continue;
+      }
       processed++;
       const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal);
       if (r.ok && r.buf && r.buf.length > 0) {
+        if (maxTotalBytes !== undefined && totalBytes + r.buf.length > maxTotalBytes) {
+          assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过总字节预算" });
+          continue;
+        }
         const rel = localRelFor(t.url);
+        // 第 124 轮：在 await 写盘前同步预占字节预算，避免并发 worker 同时通过检查后写超额
+        totalBytes += r.buf.length;
         const w = await writeAssetSafely(siteDir, rel, r.buf);
         if (!w.ok) {
+          totalBytes -= r.buf.length;
           // 单个素材写盘失败（路径过长/权限/盘满）不能中断整次归档
           assets.push({ url: t.url, kind: t.kind, status: "fail", error: w.error });
           log(`  ⚠ 素材写盘失败（已跳过，不影响其它素材）：${rel} —— ${w.error}`);
@@ -389,7 +413,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   }
   throwIfAborted(signal);
 
-  return { assets, cssLocalMap, cssDownloaded };
+  return { assets, cssLocalMap, cssDownloaded, totalBytes };
 }
 
 /**

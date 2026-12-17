@@ -51,6 +51,8 @@ function envInt(name: string, fallback: number, min: number, max: number): numbe
 }
 const ARCHIVE_MAX_PAGES = envInt("KAGE_ARCHIVE_MAX_PAGES", 6, 1, 50);
 const ARCHIVE_ASSET_LIMIT = envInt("KAGE_ARCHIVE_ASSET_LIMIT", 800, 1, 5000);
+/** 第 124 轮：Web 镜像资源总字节预算（0 = 不限，默认不限；写入 KAGE_ARCHIVE_MAX_BYTES 字节数） */
+const ARCHIVE_MAX_BYTES = envInt("KAGE_ARCHIVE_MAX_BYTES", 0, 0, Number.MAX_SAFE_INTEGER);
 /** 第 121 轮：Web 任务并发上限（默认 1 = 串行队列，避免连点多个任务各起一个 Chromium） */
 const MAX_CONCURRENCY = envInt("KAGE_WEB_MAX_CONCURRENCY", 1, 1, 8);
 
@@ -61,6 +63,7 @@ const RUNNER_CONFIG: JobRunnerConfig = {
   allowLoopback: ALLOW_LOOPBACK,
   archiveMaxPages: ARCHIVE_MAX_PAGES,
   archiveAssetLimit: ARCHIVE_ASSET_LIMIT,
+  ...(ARCHIVE_MAX_BYTES > 0 ? { archiveMaxTotalBytes: ARCHIVE_MAX_BYTES } : {}),
 };
 
 // ---------------- 内存任务表 ----------------

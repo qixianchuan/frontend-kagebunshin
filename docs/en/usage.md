@@ -60,6 +60,7 @@ npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected
 | `--verify-viewports <list\|off>` | Round 120: extra verification viewport widths, comma-separated (default `375`); `off`/`none` disables; `--no-verify` also skips extra viewports |
 | `--content-threshold <0-100>` | Round 120: mirror text content similarity threshold, default 95 |
 | `--no-verify` | Skip original screenshot + local mirror visual verification |
+| `--max-bytes <size>` | Round 124: archive total written-bytes budget for CSS + resources (`10MB`/`512KB`/plain bytes, 1024-based); overflow is marked `skipped`/`超过总字节预算` and fails the resource gate; Web env `KAGE_ARCHIVE_MAX_BYTES` (bytes, 0 = unlimited) |
 | `--ignore-asset <regex>` | Round 123: for `kage compare` only; ignore asset URLs matching this case-insensitive regex for added/removed/changed/status comparison (`a\|b` combines patterns), counted in `summary.assetsIgnored` (e.g. `"hm\\.gif\|cdnversion="` suppresses dynamic beacon/version params) |
 | `--settle <ms>` | Stable-wait floor in ms, default 700 |
 
@@ -128,6 +129,7 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 | Only want a section / want to skip admin pages? | Use `--include "^/docs/"`, `--exclude "secret|admin"` (case-insensitive regex on pathname) and `--depth 1`; `archive.meta.json` records `crawl` counts; same-origin sitemap candidates are appended automatically (`--no-sitemap` disables) |
 | Multiple Web jobs stuck / want to abort? | Round 121 Web defaults to a serial queue (`KAGE_WEB_MAX_CONCURRENCY` 1–8); queued jobs show `排队中：前面还有 N 个任务`; click **Cancel task** or call `POST /api/jobs/:id/cancel` (queued cancels immediately; running cancels cooperatively at the next critical checkpoint and ends with `failure.code="CANCELLED"`) |
 | Need to edit text/styles for further development | Mirror artifacts are static compressed copies with low editability; use the rebuild route `kage build` for clean editable structure (with some fidelity loss) |
+| Too many resources / worried about disk usage? | Round 124 adds `--max-bytes 20MB` (CLI) / `ArchiveOptions.maxTotalBytes` / Web env `KAGE_ARCHIVE_MAX_BYTES=<bytes>` to cap total written CSS + resource bytes; overflow is recorded as `assets[].status="skipped"` / `error="超过总字节预算"` and fails the mirror integrity gate honestly. Under a tight budget concurrent workers race for the quota (kept set may vary between runs); over-budget CSS is not added to `cssLocalMap`; the response body is still read before deciding whether to write |
 
 ## 7. Choosing a route
 
@@ -141,6 +143,6 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 ## 8. Authoritative references
 
 - Patterns / limits master list (Chinese): [docs/22](../22-已知限制清单.md) · English summary: [limitations.md](limitations.md)
-- Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md)
+- Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) · [docs/122](../122-第124轮归档资源总字节预算-max-bytes.md)
 - Real-site test (Chinese): [docs/114](../114-第116轮真实站点落地实测与百度修复.md)
 - Architecture overview: [architecture.md](architecture.md)

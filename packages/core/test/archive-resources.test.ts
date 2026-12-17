@@ -169,6 +169,78 @@ describe("archive-resources：资源图下载模块（第 110 轮）", () => {
     expect(isIgnorableEmptyResponse(500, { "content-length": "0" })).toBe(false);
   });
 
+  it("第 124 轮：maxTotalBytes 总字节预算——两个 4B 图片只写一个，另一个 skipped=超过总字节预算，totalBytes 不超预算", async () => {
+    const fx = await makeFixture();
+    try {
+      const siteDir = path.join(fx.dir, "site");
+      await mkdir(siteDir, { recursive: true });
+      const out = await downloadArchiveResources({
+        siteDir,
+        finalUrl: fx.base,
+        userAgent: "kage-test",
+        allowLoopback: true,
+        assetLimit: 50,
+        maxTotalBytes: 4,
+        keepScripts: false,
+        cssLinks: [],
+        inlineStyles: [],
+        tasks: [
+          { url: `${fx.base}/img/task.png`, kind: "image" },
+          { url: `${fx.base}/img/bg.png`, kind: "image" },
+        ],
+        localRelFor: relFor,
+        warnings: [],
+      });
+      expect(out.totalBytes).toBe(4);
+      const imgs = out.assets.filter((a) => a.kind === "image");
+      expect(imgs.map((a) => a.status).sort()).toEqual(["ok", "skipped"]);
+      const ok = imgs.find((a) => a.status === "ok")!;
+      const skipped = imgs.find((a) => a.status === "skipped")!;
+      expect(skipped.error).toBe("超过总字节预算");
+      expect(skipped.localPath).toBeUndefined();
+      expect((await stat(path.join(siteDir, ok.localPath!))).size).toBe(4);
+      await expect(stat(path.join(siteDir, relFor(skipped.url)))).rejects.toThrow();
+    } finally {
+      await fx.close();
+      await rm(fx.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("第 124 轮：maxTotalBytes 覆盖 external CSS——超预算 CSS 记 skipped+warning，不再进入资源队列预算", async () => {
+    const fx = await makeFixture();
+    try {
+      const siteDir = path.join(fx.dir, "site");
+      await mkdir(siteDir, { recursive: true });
+      const warnings: string[] = [];
+      const out = await downloadArchiveResources({
+        siteDir,
+        finalUrl: fx.base,
+        userAgent: "kage-test",
+        allowLoopback: true,
+        assetLimit: 50,
+        maxTotalBytes: 1,
+        keepScripts: false,
+        cssLinks: [`${fx.base}/main.css`],
+        inlineStyles: [],
+        tasks: [{ url: `${fx.base}/img/task.png`, kind: "image" }],
+        localRelFor: relFor,
+        warnings,
+      });
+      const css = out.assets.find((a) => a.url.endsWith("/main.css"));
+      expect(css).toMatchObject({ status: "skipped", error: "超过总字节预算" });
+      expect(out.cssDownloaded).toBe(0);
+      expect(out.totalBytes).toBe(0);
+      expect(warnings.some((w) => w.includes("CSS 跳过（超出总字节预算"))).toBe(true);
+      const img = out.assets.find((a) => a.url.endsWith("/task.png"));
+      expect(img).toMatchObject({ status: "skipped", error: "超过总字节预算" });
+      await expect(stat(path.join(siteDir, "main.css"))).rejects.toThrow();
+      await expect(stat(path.join(siteDir, "img", "task.png"))).rejects.toThrow();
+    } finally {
+      await fx.close();
+      await rm(fx.dir, { recursive: true, force: true });
+    }
+  });
+
   it("架构守卫：archive.ts 引用 archive-resources 并保留旧导出，不再内联资源队列实现", () => {
     const archiveSrc = readFileSync(path.resolve(__dirname, "../src/capture/archive.ts"), "utf8");
     const resSrc = readFileSync(path.resolve(__dirname, "../src/capture/archive-resources.ts"), "utf8");

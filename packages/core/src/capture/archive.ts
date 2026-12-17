@@ -65,6 +65,8 @@ export interface ArchiveOptions {
   settleMs?: number;
   /** 资源下载上限（防大站把磁盘塞满） */
   assetLimit?: number;
+  /** 第 124 轮：CSS + 资源写盘总字节预算（不传 = 不限；超出记 skipped = 超过总字节预算） */
+  maxTotalBytes?: number;
   /**
    * 同域多页抓取上限（第 103 轮）。默认 1 = 只抓入口页（保持旧行为）；
    * >1 时按页面里的同源 <a href> 做广度优先，最多抓 maxPages 个 HTML 页面，
@@ -845,6 +847,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       userAgent: ua,
       allowLoopback,
       assetLimit,
+      ...(options.maxTotalBytes === undefined ? {} : { maxTotalBytes: options.maxTotalBytes }),
       keepScripts: options.keepScripts === true,
       cssLinks,
       inlineStyles,

@@ -192,6 +192,22 @@ function parsePathPattern(value: string | undefined, flag: string): string[] | u
   return [value];
 }
 
+/** 第 124 轮：解析 --max-bytes（字节预算，支持 B/KB/MB/GB 后缀，按 1024 进制） */
+function parseMaxBytes(value: string): number {
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--max-bytes 需要字节大小，例如 10MB / 512KB / 1048576");
+  }
+  const m = /^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i.exec(value.trim());
+  if (!m?.[1]) throw new Error(`--max-bytes 格式错误：${value}（示例：10MB / 512KB / 1048576）`);
+  const unit = (m[2] ?? "B").toUpperCase();
+  const mult = unit === "GB" ? 1024 ** 3 : unit === "MB" ? 1024 ** 2 : unit === "KB" ? 1024 : 1;
+  const bytes = Math.floor(Number(m[1]) * mult);
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+    throw new Error(`--max-bytes 必须为正整数且不超过安全整数：${value}`);
+  }
+  return bytes;
+}
+
 /** 第 123 轮：解析 --ignore-asset（compare 忽略匹配的资源 URL 正则） */
 function parseIgnoreAsset(value: string | undefined): string[] | undefined {
   if (value === undefined) return undefined;
@@ -338,6 +354,7 @@ kage — 前端影分身之术 CLI
   --depth <n>        archive 最大链接深度（0 = 只抓入口页；默认不限）
   --no-sitemap       archive 多页时不尝试同源 robots.txt / sitemap.xml 候选
   --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query）
+  --max-bytes <size> archive 资源总字节预算（CSS+资源写盘总大小，如 10MB / 512KB；超出记 skipped=超过总字节预算）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --json             compare 以 JSON 输出完整对比报告（含逐页/逐资源增删改）
   --ignore-asset <regex> compare 忽略匹配的资源 URL（不区分大小写；滤掉 hm.gif?rnd= 等埋点噪声，可多选写 a|b）
@@ -526,6 +543,7 @@ async function main(): Promise<void> {
       ...(flags.depth === undefined ? {} : { maxDepth: parseDepth(flags.depth) }),
       ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
       ...(flags["keep-query"] ? { keepQuery: true } : {}),
+      ...(flags["max-bytes"] === undefined ? {} : { maxTotalBytes: parseMaxBytes(flags["max-bytes"]) }),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       ...(flags["no-verify"]
         ? { verifyViewports: [] }

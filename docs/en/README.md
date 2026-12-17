@@ -2,7 +2,7 @@
 
 > **English** | [简体中文](../README.md) · Project entry: [README.en.md](../../README.en.md) · [README.md (Chinese)](../../README.md)
 
-This directory contains the maintained English documentation for the current codebase. The complete Chinese documentation set lives in `docs/` (numbered `01–121`); historical engineering records are intentionally kept in Chinese and are not translated round by round.
+This directory contains the maintained English documentation for the current codebase. The complete Chinese documentation set lives in `docs/` (numbered `01–122`); historical engineering records are intentionally kept in Chinese and are not translated round by round.
 
 ## Start here
 
@@ -49,4 +49,4 @@ Real-world verification (Baidu home page, Chrome 1440×900): **142 resources suc
 2. Keep language switchers at the top of `README.md`, `README.en.md`, `docs/README.md` and `docs/en/README.md`.
 3. Run `npm run check-docs` (18/18, including English link/switch/orphan checks) plus `npm run typecheck:all` / targeted tests for code changes.
 
-> Translation status: maintained alongside code as of round 123 (commit `c0bce9b`). Historical Chinese records `docs/01–121` remain available as originally written; see the Chinese [docs/README.md](../README.md) for the full numbered index.
+> Translation status: maintained alongside code as of round 124 (commit `e48aae5`). Historical Chinese records `docs/01–122` remain available as originally written; see the Chinese [docs/README.md](../README.md) for the full numbered index.
