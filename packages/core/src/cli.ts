@@ -545,6 +545,23 @@ async function main(): Promise<void> {
     // 扒源码：把渲染后的 outerHTML + 全部资源原样存下来，引用路径重写为本地。
     // 与 capture（几何反推重建）是两条互补路线，见 docs/26。
     const url = requireUrl(rest[0], "kage archive <url>");
+    // 第 131 轮代码评审：先完成全部本地参数解析/校验，再发起网络预检（避免参数写错却先发请求/留空目录）
+    const viewportArg = flags.viewport === undefined ? undefined : parseViewport(flags.viewport, { width: 1440, height: 900 });
+    const maxPagesArg = parsePages(flags.pages);
+    const includeArg = flags.include === undefined ? undefined : parsePathPattern(flags.include, "--include");
+    const excludeArg = flags.exclude === undefined ? undefined : parsePathPattern(flags.exclude, "--exclude");
+    const depthArg = flags.depth === undefined ? undefined : parseDepth(flags.depth);
+    const ignoreQueryParamsArg =
+      flags["ignore-query-params"] === undefined ? undefined : parseIgnoreQueryParams(flags["ignore-query-params"]);
+    if (ignoreQueryParamsArg !== undefined && !flags["keep-query"]) {
+      throw new Error("--ignore-query-params 需要与 --keep-query 一起使用");
+    }
+    const maxBytesArg = flags["max-bytes"] === undefined ? undefined : parseMaxBytes(flags["max-bytes"]);
+    const verifyViewportsArg = flags["no-verify"]
+      ? []
+      : flags["verify-viewports"] === undefined
+        ? undefined
+        : parseVerifyViewports(flags["verify-viewports"]);
     // 第 121 轮：CLI archive 也先识别反爬/挑战页（只拦 challenge，其它错误页仍按原逻辑归档+告警）
     const pre = await preflight(url, 15_000);
     if (!pre.ok && pre.blockedBy === "challenge") {
@@ -554,23 +571,17 @@ async function main(): Promise<void> {
       url,
       ...(flags.out === undefined ? {} : { outRoot: flags.out }),
       ...(flags.channel === undefined ? {} : { channel: flags.channel }),
-      ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
-      maxPages: parsePages(flags.pages),
-      ...(flags.include === undefined ? {} : { includePaths: parsePathPattern(flags.include, "--include") }),
-      ...(flags.exclude === undefined ? {} : { excludePaths: parsePathPattern(flags.exclude, "--exclude") }),
-      ...(flags.depth === undefined ? {} : { maxDepth: parseDepth(flags.depth) }),
+      ...(viewportArg === undefined ? {} : { viewport: viewportArg }),
+      maxPages: maxPagesArg,
+      ...(includeArg === undefined ? {} : { includePaths: includeArg }),
+      ...(excludeArg === undefined ? {} : { excludePaths: excludeArg }),
+      ...(depthArg === undefined ? {} : { maxDepth: depthArg }),
       ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
       ...(flags["keep-query"] ? { keepQuery: true } : {}),
-      ...(flags["ignore-query-params"] === undefined
-        ? {}
-        : { ignoreQueryParams: parseIgnoreQueryParams(flags["ignore-query-params"]) }),
-      ...(flags["max-bytes"] === undefined ? {} : { maxTotalBytes: parseMaxBytes(flags["max-bytes"]) }),
+      ...(ignoreQueryParamsArg === undefined ? {} : { ignoreQueryParams: ignoreQueryParamsArg }),
+      ...(maxBytesArg === undefined ? {} : { maxTotalBytes: maxBytesArg }),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
-      ...(flags["no-verify"]
-        ? { verifyViewports: [] }
-        : flags["verify-viewports"] === undefined
-          ? {}
-          : { verifyViewports: parseVerifyViewports(flags["verify-viewports"]) }),
+      ...(verifyViewportsArg === undefined ? {} : { verifyViewports: verifyViewportsArg }),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     // 错误页要在标题行就点破，而不是埋在 warning 列表里（R58）。

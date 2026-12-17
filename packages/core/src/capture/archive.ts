@@ -511,10 +511,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const dir = path.join(options.outRoot ?? "jobs", jobId);
   // 产物根下的 site/ 镜像原站路径（见 rewrite.ts 顶部说明：ES Module 相对 import 必须靠真实目录结构）
   const siteDir = path.join(dir, "site");
-  await mkdir(siteDir, { recursive: true });
   const shotsDir = path.join(dir, "shots");
-  await mkdir(shotsDir, { recursive: true });
-  await mkdir(path.join(shotsDir, "pages"), { recursive: true });
   const entryShotFile = `${options.viewport?.width ?? 1440}.png`;
   const entryShotRel = `shots/${entryShotFile}`;
   let entryShotSaved = false;
@@ -543,6 +540,10 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const useSitemap = options.useSitemap !== false;
   const keepQuery = options.keepQuery === true;
   const ignoreQueryParams = normalizeQueryParamPatterns(options.ignoreQueryParams);
+  // 第 131 轮代码评审：忽略规则只在 keepQuery 下参与身份判定，未开 keepQuery 时静默无效容易误用，直接报错
+  if (!keepQuery && ignoreQueryParams.length > 0) {
+    throw new Error("ignoreQueryParams 需要 keepQuery=true 才生效（未启用 keepQuery 时所有 query 均被忽略）");
+  }
   const signal = options.signal;
   throwIfAborted(signal);
   // 第 120 轮：主视口 + 额外校验视口（默认增加移动 375）；范围校验防止传入异常尺寸
@@ -553,6 +554,11 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         .filter((w) => Number.isFinite(w) && w >= 240 && w <= 3840 && w !== viewport.width),
     ),
   ].sort((a, b) => a - b);
+
+  // 第 131 轮代码评审：所有参数校验通过后才创建产物目录，避免非法参数留下空任务目录
+  await mkdir(siteDir, { recursive: true });
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.join(shotsDir, "pages"), { recursive: true });
 
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;

@@ -7,11 +7,6 @@
  * - 抓取仍使用首次遇到的原 URL，规范化只影响去重 key 与页面别名查找。
  */
 
-export interface NormalizeQueryOptions {
-  /** 忽略的参数名：精确匹配或末尾 `*` 前缀通配（如 `utm_*`）；不传 = 不忽略 */
-  ignoreParams?: readonly string[];
-}
-
 /** 校验并标准化忽略参数模式列表（去空白/去重/上限 50 条，每条 ≤100 字符；仅允许末尾 `*` 通配） */
 export function normalizeQueryParamPatterns(input: readonly string[] | undefined): string[] {
   if (!input) return [];

@@ -2,7 +2,7 @@
 
 > **English** | [简体中文](../README.md) · Project entry: [README.en.md](../../README.en.md) · [README.md (Chinese)](../../README.md)
 
-This directory is the maintained English documentation hub for the current codebase (round 130, after code commit `2a3d774`). The complete Chinese documentation set lives in `docs/` (numbered `01–128`, including immutable historical engineering records); this English set covers the current user-facing and maintainer-facing surface: **13 English guides + this hub**.
+This directory is the maintained English documentation hub for the current codebase (round 131, after code commit `71eb1b1`). The complete Chinese documentation set lives in `docs/` (numbered `01–129`, including immutable historical engineering records); this English set covers the current user-facing and maintainer-facing surface: **13 English guides + this hub**.
 
 ## Start here by goal
 
@@ -58,7 +58,7 @@ Measured Baidu home page result (Chrome 1440×900 + mobile 375×812): **142 reso
 | [development.md](development.md) | Repository layout, scripts, test map/structure guards, documentation governance, conventions |
 | [architecture.md](architecture.md) | Module map, mirror pipeline data flow, Web request flow, test map, extension rules, follow-ups |
 | [real-site-test.md](real-site-test.md) | Measured Baidu verification, root causes/fixes (bare domain, empty beacons), evidence |
-| [release-history.md](release-history.md) | Current baseline and highlights of rounds 103–129 with recent commit hashes |
+| [release-history.md](release-history.md) | Current baseline and highlights of rounds 103–131 with recent commit hashes |
 
 ## Bilingual documentation policy (common GitHub practice)
 
@@ -83,14 +83,14 @@ Measured Baidu home page result (Chrome 1440×900 + mobile 375×812): **142 reso
 | Compare & query multi-page | [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) · [docs/123](../123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) | [artifacts.md](artifacts.md) · [cli-reference.md](cli-reference.md) |
 | Resource byte budget | [docs/122](../122-第124轮归档资源总字节预算-max-bytes.md) | [verification.md](verification.md) · [web-workbench.md](web-workbench.md) |
 | Web compare / config / frontend split | [docs/124](../124-第126轮Web任务对比-API与工作台对比面板.md) · [docs/125](../125-第127轮Web配置集中化与对比忽略规则.md) · [docs/126](../126-第128轮前端拆分-对比面板独立compare.js.md) | [web-workbench.md](web-workbench.md) · [architecture.md](architecture.md) |
-| Query params normalization / ignore rules | [docs/128](../128-第130轮查询参数规范化与忽略规则.md) | [usage.md](usage.md) · [cli-reference.md](cli-reference.md) · [artifacts.md](artifacts.md) |
+| Query params normalization / ignore rules & round 131 review fixes | [docs/128](../128-第130轮查询参数规范化与忽略规则.md) · [docs/129](../129-第131轮代码评审修复.md) | [usage.md](usage.md) · [cli-reference.md](cli-reference.md) · [artifacts.md](artifacts.md) · [troubleshooting.md](troubleshooting.md) |
 | Changelog / decision history | [CHANGELOG.md](../../CHANGELOG.md) | [release-history.md](release-history.md) |
 
 ## Verification & maintenance checklist
 
 - **Documentation gate:** `npm run check-docs` runs 18 checks including English doc link validity, Chinese/English switcher pairs, and no orphan English docs (every file in `docs/en/` is registered in this hub). Current status: 18/18.
-- **Code gates:** `npm run typecheck:all`; `npm test` (1119 tests / 104 files).
+- **Code gates:** `npm run typecheck:all`; `npm test` (1121 tests / 105 files).
 - **When changing behavior:** update the Chinese current doc (`docs/22`, `docs/115`, `docs/116`, …) **and** the matching English page in the same change; keep commands, flags, JSON keys and filenames identical; add every new `docs/en/*.md` to this index.
 - **New numbered round record:** see [development.md](development.md) §4.
 
-> Round 130 (after code commit `2a3d774`). Historical Chinese records `docs/01–128` remain available as originally written; see the Chinese [docs/README.md](../README.md) for the full numbered index.
+> Round 131 (after code commit `71eb1b1`). Historical Chinese records `docs/01–129` remain available as originally written; see the Chinese [docs/README.md](../README.md) for the full numbered index.

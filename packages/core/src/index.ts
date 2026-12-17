@@ -55,7 +55,6 @@ export {
   canonicalUrlWithNormalizedQuery,
   normalizeQueryParamPatterns,
   isIgnoredQueryParam,
-  type NormalizeQueryOptions,
 } from "./util/query";
 export { summarizeArchive } from "./artifacts/summary";
 export {

@@ -5,6 +5,13 @@
 
 ---
 
+## 第 131 轮：代码评审修复（参数边界 + 校验先于副作用）
+
+- 背景：用户问「还需要做 code review 么」后，本轮对第 130 轮新增/改动的参数边界与副作用顺序做聚焦评审：第 130 轮核心逻辑无误，但发现 4 个问题——`NormalizeQueryOptions` 是死类型导出、`archive()` 在参数校验前就创建任务目录、`ignoreQueryParams` 未开 `keepQuery` 时静默无效、CLI archive 参数写错却先发 `preflight` 网络请求。
+- 源码：`util/query.ts` 删除 `NormalizeQueryOptions`（77→72 行），`index.ts` 同步删除类型导出（79→78 行）；`capture/archive.ts`（1048→1054 行）把 `mkdir(site/shots/shots/pages)` 移到全部参数校验之后、启动浏览器之前，并新增守卫 `!keepQuery && ignoreQueryParams.length > 0` 直接报错「ignoreQueryParams 需要 keepQuery=true 才生效（未启用 keepQuery 时所有 query 均被忽略）」；`cli.ts`（1010→1021 行）把 archive 全部本地参数解析/校验（viewport/pages/include/exclude/depth/ignore-query-params/max-bytes/verify-viewports）提前到 `preflight(url, 15_000)` 之前，且 `--ignore-query-params` 未配 `--keep-query` 时直接报「--ignore-query-params 需要与 --keep-query 一起使用」。
+- 测试：新增 `packages/core/test/review-r131.test.ts` 2 条——`archive()` 无 `keepQuery` 传 `ignoreQueryParams` 立即报错且不留下空任务目录；CLI 子进程对不可达地址 `http://127.0.0.1:9/` 验证缺 `keepQuery`/非法通配 `*`/缺值三种参数错误都在预检前快速报错（退出码 1、中文提示）。全量 **1121 条 / 105 文件**；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/129-第131轮代码评审修复.md`（编号文档 128→129 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 对应页（README/usage/cli-reference/limitations/architecture/development/real-site-test/release-history/troubleshooting）；校正第 130 轮历史记录中已删除的 `NormalizeQueryOptions` 口径。
+
 ## 第 130 轮：查询参数规范化与忽略规则（keepQuery + `--ignore-query-params` + HTML `&amp;` 修复）
 
 - 背景：第 122 轮 `--keep-query` 按 `origin+pathname+search` 精确区分 query，导致同参数不同顺序（`?a=1&b=2` vs `?b=2&a=1`）或带 `utm_*`/`spm` 跟踪参数的链接被当作不同页面重复归档、导航无法本地化；同时发现 DOM 序列化把属性里的 `&` 写成 `&amp;`，`rewriteAnchorHrefs`/`rewriteHtmlRefs` 未解码就解析 URL，多参数链接与资源匹配不到资源表/页面表。
@@ -639,6 +646,7 @@
 | 129 | `feat(第128轮): 前端拆分（对比面板独立compare.js，window.KageCompare，无构建）` | 代码+文档 | `126` | 对比面板从 app.js 拆到 `public/compare.js`（198行，`{render,init}`），app.js 945→788 行，index 先 compare.js 后 app.js；结构守卫 + VM 假 DOM 测试；1114 条/103 文件；文档 126 篇 |
 | 130 | `docs(第129轮): 英文文档体系提升（docs/en 5→14 篇，按当前代码校正）` | 文档 | `127` | 新增 quickstart/cli-reference/web-workbench/artifacts/verification/security/development/troubleshooting/release-history；重写 docs/en/README 中心；校正 usage/architecture/limitations/real-site-test 过期内容；1114 条/103 文件；文档 127 篇；英文 14 篇 |
 | 131 | `feat(第130轮): 查询参数规范化+忽略规则(--ignore-query-params)+HTML属性&amp;修复` | 代码+文档 | `128` | `util/query.ts` 参数按名排序规范化与精确/末尾 `*` 通配忽略模式；`keepQuery` 去重键/别名/导航本地化联动；`crawl.ignoredQueryParams`；修复 DOM 序列化 `&amp;` 导致多参数链接/资源匹配失败；1119 条/104 文件；文档 128 篇 |
+| 132 | `fix(第131轮): code review 修复（删除死类型+参数校验先于mkdir/preflight+ignoreQueryParams必须keepQuery）` | 代码+文档 | `129` | 删除未使用 `NormalizeQueryOptions`；`archive()` 参数校验先于建任务目录；`ignoreQueryParams`/`--ignore-query-params` 必须配 `keepQuery`/`--keep-query` 否则报错；CLI archive 本地参数校验提前到网络预检前；1121 条/105 文件；文档 129 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -650,6 +658,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 131 轮（代码评审修复）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1119 条 / 104 文件 | **1121 条 / 105 文件** | 新增 `review-r131.test.ts` 2 条；新增测试文件 1 个；本轮定向与 test 实测 |
+| 编号文档篇数 | 128 篇（01~128） | **129 篇（01~129）** | 新增 `docs/129-第131轮代码评审修复.md`；README/docs/README 篇数声明同步 |
+| `ignoreQueryParams` 组合约束 | 未开 `keepQuery` 传 `ignoreQueryParams` 静默无效；CLI 只有 `--ignore-query-params` 不报错 | **必须配合 `keepQuery`/`--keep-query`，否则库层与 CLI 直接报错**（`ignoreQueryParams 需要 keepQuery=true 才生效…` / `--ignore-query-params 需要与 --keep-query 一起使用`） | `archive.ts`、`cli.ts`、`review-r131.test.ts` 第 1/2 条 |
+| 参数校验与副作用顺序 | `archive()` 先 `mkdir` 再校验参数；CLI archive 先 `preflight` 网络请求再在构造参数时校验 | **`archive()` 全部参数校验通过后才创建任务目录；CLI archive 全部本地参数校验先于 `preflight`，参数错立即退出不触网** | `archive.ts`、`cli.ts`、`review-r131.test.ts` 第 1/2 条 |
+| 公共入口死类型 | 第130轮导出 `NormalizeQueryOptions`（无任何函数使用） | **删除该类型导出，仅保留 4 个 query 纯函数** | `util/query.ts`、`index.ts` |
+| 架构总览架构基线 | 第130轮 / 代码基线 `2a3d774` / `docs/01–128`；archive.ts 1048 行、cli.ts 1010 行、query.ts 77 行、index.ts 79 行 | **第131轮 / 代码基线 `71eb1b1` / `docs/01–129`；archive.ts 1054 行、cli.ts 1021 行、query.ts 72 行、index.ts 78 行** | 代码实测行数 + `git log` |
 
 ### 2026-12-17 · 第 130 轮（查询参数规范化与忽略规则）
 
