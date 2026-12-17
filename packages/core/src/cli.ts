@@ -418,8 +418,10 @@ async function main(): Promise<void> {
       const mv = await verifyMirror(out.dir, {
         ...(flags.channel === undefined ? {} : { channel: flags.channel }),
       });
+      const mvPages = mv.pages ?? [];
+      const mvPageNote = mvPages.length > 1 ? `  页面 ${mvPages.filter((p) => p.pass).length}/${mvPages.length}` : "";
       console.log(
-        `  镜像校验 ${mv.pass ? "✔ 通过" : "✖ 未通过"}  画面相似度 ${mv.pixelSimilarity}%  破图 ${mv.brokenImages}/${mv.images}  字体失败 ${mv.fontErrors}  本地请求失败 ${mv.localFailedRequests}`,
+        `  镜像校验 ${mv.pass ? "✔ 通过" : "✖ 未通过"}  画面相似度 ${mv.pixelSimilarity}%  破图 ${mv.brokenImages}/${mv.images}  字体失败 ${mv.fontErrors}  本地请求失败 ${mv.localFailedRequests}${mvPageNote}`,
       );
       if (!mv.pass) {
         for (const f of mv.failures.slice(0, 5)) console.log(`    · ${f}`);

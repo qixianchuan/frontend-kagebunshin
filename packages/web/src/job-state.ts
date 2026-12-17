@@ -55,6 +55,9 @@ export interface ArchiveSummary {
     failures: string[];
     mirrorShotRel: string | null;
     diffRel: string | null;
+    /** 第 108 轮：逐页画面校验通过数 / 校验页数（旧任务或单页旧报告可能没有） */
+    pagesChecked?: number;
+    pagesPassed?: number;
   };
   warnings: string[];
 }

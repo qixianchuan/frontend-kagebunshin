@@ -5,6 +5,15 @@
 
 ---
 
+## 第 108 轮：镜像多页逐页画面校验
+
+- 背景：第 107 轮 verifyMirror 只比对入口页，子页仅资源门禁兜底；同域多页已支持（第 103 轮），需要逐页证明「每页打开后样式/内容都和原站一致」。
+- 抓取（`archive.ts`）：`capturePage()` 新增 `pageNo`，入口页存 `shots/<width>.png`、子页存 `shots/pages/page-N.png`；`PageCapture.shotRel` / `ArchiveResult.pages[].shot` / `archive.meta.json` 的 `pages[].shot` 记录截图路径；截图失败只告警不阻塞归档；meta note 增加「每页原站截图」。
+- 校验（`mirror-verify.ts`）：新增 `MirrorPageReport` 与 `MirrorVerifyReport.pages[]`（version 仍为 1，顶层字段保持入口页兼容）；从 meta.pages[].shot 收集所有带截图的归档页（旧任务无 shot 自动跳过），每页独立 Page 与本地请求监听，逐页输出 render/diff（入口 `mirror/render.png`、`mirror/diff.png`；子页 `mirror/pages/page-N/render.png`、`diff.png`）；子页失败原因加 `子页 <htmlRel>：` 前缀；所有页 pass && verified 才 pass。
+- 接入：CLI 多页时输出 `页面 x/y`；Web `summarizeArchive` 计算 `pagesChecked/pagesPassed`，`ArchiveSummary.mirror` 增加可选字段，恢复任务时从 mirror-report.json 恢复 pages；前端镜像摘要新增「画面校验页」卡片。
+- 实测（element-plus，2026-12-16）：`.test-tmp/r108-ep/20261216162443-930a63df` 归档 2 页（zh-CN/en-US），资源 49/0、CSS 21、引用 98/0；截图 `shots/1440.png` + `shots/pages/page-2.png`；逐页校验通过，入口 99.4%、子页 99.1%（均 1440×2168），CLI 输出 `画面相似度 99.4% ... 页面 2/2`。
+- 测试：新增 `packages/core/test/mirror-multipage-r108.test.ts` 2 条（两页截图+逐页通过/子页改动判失败）；`mirror-summary.test.ts` 扩展 pages 断言；全量 **1037 条 / 87 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/106-第108轮镜像多页逐页画面校验.md`。
+
 ## 第 107 轮：镜像资源补全与画面校验
 
 - 背景：用户只关心样式和内容；镜像路线此前只有「资源下载统计 + 引用重写」门禁，缺懒加载/内联 style/SVG image/嵌套 @import 资源，也缺「原站 vs 本地镜像」的直接画面校验；用户确认「按你的思路继续推进」（① 资源补全 + ② 画面/内容校验）。
@@ -399,6 +408,7 @@
 | 106 | `fix(第105轮): 子目录入口引用校验与旧产物误归因更正` | 修复 | `103` | 重跑当前代码更正旧 out 误归因（四站门禁通过）；checkRefs 传入口相对路径；1023 单测 |
 | 107 | `feat(第106轮): SVG 图形原语与定义元素还原` | 功能 | `104` | 采集并直译 rect/circle/polygon/use/defs/clipPath/渐变/stop；白名单属性校验与剪枝保留；修子目录路由 .prev 备份；1028 单测 |
 | 108 | `feat(第107轮): 镜像资源补全与画面校验` | 功能 | `105` | 懒加载/内联 style/SVG image/Performance/递归 @import 补全；verifyMirror 接入 CLI/Web 门禁；默认冻结脚本修复二次注入；1035 单测 |
+| 109 | `feat(第108轮): 镜像多页逐页画面校验` | 功能 | `106` | 每页原站截图；verifyMirror 逐页比对、pages[] 明细与子页 render/diff；CLI/Web 显示画面校验页；1037 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -410,6 +420,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 108 轮（镜像多页逐页画面校验）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 镜像画面校验范围 | 只比对入口页（子页只查本地请求失败） | 逐页比对所有带原站截图的归档页（`pages[]`、子页 `mirror/pages/page-N/render.png`/`diff.png`）；旧任务无 `pages[].shot` 仍只校验入口 | `archive.ts` 每页截图 + `mirror-verify.ts` 逐页循环；element-plus 2 页实测 99.4% / 99.1% |
+| 归档截图产物 | 只有入口 `shots/1440.png` | 入口 `shots/1440.png` + 子页 `shots/pages/page-N.png`，meta.pages[].shot 记录 | `.test-tmp/r108-ep/20261216162443-930a63df` |
+| 单测 / 文件数 | 1035 条 / 86 文件 | **1037 条 / 87 文件** | 新增 `mirror-multipage-r108.test.ts` 2 条 |
+| 文档篇数 | 105 篇（01~105） | **106 篇（01~106）** | 新增 `docs/106-第108轮镜像多页逐页画面校验.md` |
+| 镜像摘要字段 | `mirror` 只有像素/破图/字体/请求指标 | 新增 `pagesChecked` / `pagesPassed`（前端「画面校验页」卡片），恢复任务读回 `pages` | `server.ts` + `job-state.ts` + `app.js` |
 
 ### 2026-12-16 · 第 107 轮（镜像资源补全与画面校验）
 
@@ -740,7 +760,7 @@
 | 极小行内混排（`Status` 圆点压字）| `<a>Status<span/></a>` 的 `textLen`=6 低于 flow 门槛 8，文字居中 + 圆点绝对定位 | 未修：降门槛会伤 inline-block 按钮组（vuejs 首页 −0.5），需分级闸门 |
 | 节点级归因 `style`/`structure` | `packages/core/src/verify/verify.ts:527-528` 仍是 `style: null, structure: null`，注释写明「属下一轮」 | 未排期（`report.json` 里明确 null，不编造）|
 | 镜像模式整站爬取 | 第 103 轮已支持同域多页 BFS（Web 默认 6 页 / 800 资源；CLI `--pages N` 默认 1 页）；仍只跟随 `<a href>`，按 `origin+pathname` 去重忽略 query，无 sitemap/查询参数变体/无限爬取 | 轻量整站镜像定位；sitemap 与查询参数页面未做 |
-| 镜像资源补全与画面校验 | 第 107 轮已补懒加载 data-*、style 属性 url()、data-bg、SVG image、performance 兜底、递归 @import 并重写；`verifyMirror` 对入口页做原站截图 vs 本地 HTTP 镜像像素比对（90 阈值）+ 破图/字体/本地请求失败硬门；xhr/fetch/beacon 不纳入门禁 | 已接入 CLI/Web 与任务恢复；子页逐页像素比对未做 |
+| 镜像资源补全与画面校验 | 第 107 轮已补懒加载 data-*、style 属性 url()、data-bg、SVG image、performance 兜底、递归 @import 并重写；`verifyMirror` 原站截图 vs 本地 HTTP 镜像像素比对（90 阈值）+ 破图/字体/本地请求失败硬门；xhr/fetch/beacon 不纳入门禁；第 108 轮扩展为所有带原站截图的归档页逐页校验（pages[]/子页 render+diff） | 已接入 CLI/Web 与任务恢复；Canvas/WebGL 专项诊断未做 |
 | 镜像脚本二次注入 | 第 107 轮默认冻结可执行脚本与内联事件、跳过脚本下载（`stripExecutableScripts`），`--keep-scripts` 可保留交互；example.com 镜像 100% 通过、element-plus 99.4% 通过 | 已支持；仅适合有权使用的公开页面 |
 | 镜像依赖远程接口/登录 | archive 只存浏览器当时请求到的资源；Algolia 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
 | 重建路线 SVG 复杂图形 | 第 106 轮已支持 `rect/circle/ellipse/line/polyline/polygon/use/defs/clipPath/mask/linearGradient/radialGradient/stop` 真标签与几何/transform/clip-path 属性（element-plus 新采集 99.5/89、rect 20/circle 8 门禁通过）；仍不支持 SVG `<text>/<tspan>`、滤镜原语（feGaussianBlur 等）、pattern/foreignObject 与 CSS transform | 未做（需采集滤镜节点并处理 CSS transform 矩阵）|
@@ -762,4 +782,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-16 · 第 107 轮（镜像资源补全与画面校验）
+> 最后更新：2026-12-17 · 第 108 轮（镜像多页逐页画面校验）

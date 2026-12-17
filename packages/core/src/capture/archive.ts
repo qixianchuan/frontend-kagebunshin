@@ -112,8 +112,8 @@ export interface ArchiveResult {
   siteDir: string;
   /** HTML 在 siteDir 下的相对路径（入口页 = 第一页） */
   htmlRel: string;
-  /** 本次实际抓到的页面清单（至少 1 个；第 103 轮起可多页） */
-  pages: Array<{ url: string; finalUrl: string; htmlRel: string; title: string; httpStatus?: number }>;
+  /** 本次实际抓到的页面清单（至少 1 个；第 103 轮起可多页；第 108 轮子页带 shot） */
+  pages: Array<{ url: string; finalUrl: string; htmlRel: string; title: string; httpStatus?: number; shot?: string }>;
   /** 入口页原站截图（相对 jobDir，存在时才填；第 107 轮镜像校验用） */
   entryShot?: string;
   warnings: string[];
@@ -426,6 +426,8 @@ interface PageCapture {
   inlineStyles: Array<{ text: string; baseUrl: string }>;
   /** 该页 DOM 里的同源链接（规范化去掉 hash） */
   links: string[];
+  /** 该页原站截图（相对 jobDir，存在时才填；第 108 轮子页也截图） */
+  shotRel?: string;
 }
 
 /** 页面 URL 在产物 site/ 下的 HTML 相对路径（保目录结构；无扩展名补 .html） */
@@ -507,6 +509,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   await mkdir(siteDir, { recursive: true });
   const shotsDir = path.join(dir, "shots");
   await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.join(shotsDir, "pages"), { recursive: true });
   const entryShotFile = `${options.viewport?.width ?? 1440}.png`;
   const entryShotRel = `shots/${entryShotFile}`;
   let entryShotSaved = false;
@@ -564,6 +567,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const capturePage = async (
       targetUrl: string,
       isEntry: boolean,
+      pageNo: number,
     ): Promise<PageCapture | null> => {
       log(isEntry ? `打开 ${targetUrl} …` : `抓取站内页面 ${targetUrl} …`);
       const resp = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
@@ -630,22 +634,25 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         /* performance 不可用时忽略 */
       }
       const links = await collectSameOriginLinks(page);
-      // 第 107 轮：入口页原站截图（在 outer/引用收集之后冻结动画再截，避免注入的
-      // NO_ANIM_CSS <style> 污染 outerHTML）；镜像校验拿它和本地副本做像素比对。
-      if (isEntry) {
-        try {
-          await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
-          await page
-            .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
-            .catch(() => {});
-          await page
-            .evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))))
-            .catch(() => {});
-          await page.screenshot({ path: path.join(shotsDir, entryShotFile), fullPage: true, timeout: 60_000 });
-          entryShotSaved = true;
-        } catch (e) {
-          warnings.push(`入口页截图失败（镜像校验将缺少原站对照）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
-        }
+      // 第 107 轮：入口页原站截图；第 108 轮起每个归档页都截图（在 outer/引用收集之后
+      // 冻结动画再截，避免注入的 NO_ANIM_CSS <style> 污染 outerHTML）；镜像校验逐页比对。
+      const shotRel = pageNo === 1 ? entryShotRel : `shots/pages/page-${pageNo}.png`;
+      const shotAbs = pageNo === 1 ? path.join(shotsDir, entryShotFile) : path.join(shotsDir, "pages", `page-${pageNo}.png`);
+      let shotSaved = false;
+      try {
+        await page.addStyleTag({ content: NO_ANIM_CSS }).catch(() => {});
+        await page
+          .evaluate(() => Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => {}))))
+          .catch(() => {});
+        await page
+          .evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))))
+          .catch(() => {});
+        await page.screenshot({ path: shotAbs, fullPage: true, timeout: 60_000 });
+        shotSaved = true;
+        if (pageNo === 1) entryShotSaved = true;
+      } catch (e) {
+        const who = pageNo === 1 ? "入口页" : `子页 ${targetUrl} `;
+        warnings.push(`${who}截图失败（镜像校验将缺少该页原站对照）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
       }
       return {
         requestedUrl: targetUrl,
@@ -657,10 +664,11 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         cssLinks: res0.cssLinks,
         inlineStyles: res0.inlineStyles.map((text) => ({ text, baseUrl: finalUrl })),
         links,
+        ...(shotSaved ? { shotRel } : {}),
       };
     };
 
-    const firstPage = await capturePage(checked.href, true);
+    const firstPage = await capturePage(checked.href, true, 1);
     if (!firstPage) throw new Error("入口页抓取失败");
     const pages: PageCapture[] = [firstPage];
     const finalUrl = firstPage.finalUrl;
@@ -714,7 +722,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       while (pages.length < maxPages && queue.length > 0) {
         const next = queue.shift()!;
         try {
-          const snap = await capturePage(next, false);
+          const snap = await capturePage(next, false, pages.length + 1);
           if (snap) {
             pages.push(snap);
             enqueueLinks(snap.links);
@@ -965,6 +973,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       htmlRel: pageRelMap.get(p)!,
       title: p.title,
       httpStatus: p.httpStatus,
+      ...(p.shotRel ? { shot: p.shotRel } : {}),
     }));
     const rewriteSummary = {
       htmlRewritten: agg.rewritten,
@@ -999,7 +1008,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           warnings,
           rewrite: rewriteSummary,
           note:
-            "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 资源按原站目录结构镜像到 site/ + 引用相对化" +
+            "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图 + 资源按原站目录结构镜像到 site/ + 引用相对化" +
             (options.keepScripts ? " + 保留原站脚本" : " + 冻结可执行脚本（避免二次注入）"),
         },
         null,

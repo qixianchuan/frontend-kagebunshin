@@ -32,6 +32,10 @@ const mirrorBase = {
   failures: [] as string[],
   mirrorShotRel: "mirror/render.png",
   diffRel: "mirror/diff.png",
+  pages: [
+    { htmlRel: "index.html", pass: true, verified: true },
+    { htmlRel: "b.html", pass: true, verified: true },
+  ] as never,
 };
 
 describe("summarizeArchive · 第 107 轮镜像画面校验并入门禁", () => {
@@ -39,6 +43,8 @@ describe("summarizeArchive · 第 107 轮镜像画面校验并入门禁", () => 
     const r = summarizeArchive(baseArchive, mirrorBase);
     expect(r.gate.pass).toBe(true);
     expect(r.archive.mirror).toMatchObject({ verified: true, pass: true, pixelSimilarity: 100, brokenImages: 0 });
+    expect(r.archive.mirror?.pagesChecked).toBe(2);
+    expect(r.archive.mirror?.pagesPassed).toBe(2);
   });
 
   it("资源完整但镜像校验失败 → 门禁未通过，失败原因写明画面校验", () => {

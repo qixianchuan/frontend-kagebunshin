@@ -267,6 +267,7 @@
       ["引用下载失败", a.failedDownload],
       ["锚点本地化", a.anchorsLocalized + " / " + a.anchors],
       ["画面相似度", m && m.verified ? m.pixelSimilarity + "%" : "—"],
+      ["画面校验页", m && m.pagesChecked != null ? m.pagesPassed + " / " + m.pagesChecked : "—"],
       ["破图 / 图片", m ? m.brokenImages + " / " + m.images : "—"],
       ["字体失败", m ? m.fontErrors : "—"],
       ["本地请求失败", m ? m.localFailedRequests : "—"],

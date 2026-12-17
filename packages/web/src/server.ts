@@ -9,7 +9,7 @@ import { runCapture, runBuild, runArchive } from "../../core/src/pipeline";
 import type { ArchiveResult } from "../../core/src/capture/archive";
 import { preflight } from "../../core/src/capture/preflight";
 import { verifyJob } from "../../core/src/verify/verify";
-import { verifyMirror, type MirrorVerifyReport } from "../../core/src/verify/mirror-verify";
+import { verifyMirror, type MirrorVerifyReport, type MirrorPageReport } from "../../core/src/verify/mirror-verify";
 import type { VerifyReport } from "../../core/src/verify/report";
 import { gradeOf } from "../../core/src/verify/score";
 import {
@@ -108,7 +108,7 @@ const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
  */
 export function summarizeArchive(
   res: Pick<ArchiveResult, "htmlRel" | "assets" | "rewrite" | "warnings"> & { pages?: readonly unknown[]; pageCount?: number },
-  mirror?: Pick<MirrorVerifyReport, "verified" | "pass" | "pixelSimilarity" | "images" | "brokenImages" | "fontErrors" | "localFailedRequests" | "localFailedUrls" | "failures" | "mirrorShotRel" | "diffRel"> | null,
+  mirror?: Pick<MirrorVerifyReport, "verified" | "pass" | "pixelSimilarity" | "images" | "brokenImages" | "fontErrors" | "localFailedRequests" | "localFailedUrls" | "failures" | "mirrorShotRel" | "diffRel" | "pages"> | null,
 ): { gate: { pass: boolean; failures: string[] }; archive: ArchiveSummary } {
   const assetsOk = res.assets.filter((a) => a.status === "ok").length;
   const assetsFail = res.assets.filter((a) => a.status === "fail").length;
@@ -122,6 +122,7 @@ export function summarizeArchive(
     for (const f of mirror.failures.slice(0, 5)) failures.push(`画面校验未通过：${f}`);
     if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");
   }
+  const mirrorPages = Array.isArray(mirror?.pages) ? mirror.pages : [];
   return {
     gate: { pass: failures.length === 0, failures },
     archive: {
@@ -149,6 +150,12 @@ export function summarizeArchive(
               failures: mirror.failures.slice(0, 5),
               mirrorShotRel: mirror.mirrorShotRel,
               diffRel: mirror.diffRel,
+              ...(mirrorPages.length > 0
+                ? {
+                    pagesChecked: mirrorPages.length,
+                    pagesPassed: mirrorPages.filter((p) => p.pass && p.verified).length,
+                  }
+                : {}),
             },
           }
         : {}),
@@ -190,6 +197,31 @@ async function restoreArchiveJob(root: string, id: string, jobDir: string): Prom
     try {
       const rawMirror = JSON.parse(await readFile(path.join(jobDir, "mirror", "mirror-report.json"), "utf8")) as Partial<MirrorVerifyReport>;
       if (rawMirror && rawMirror.version === 1 && typeof rawMirror.pass === "boolean") {
+        const restoredPages: MirrorPageReport[] | undefined = Array.isArray(rawMirror.pages)
+          ? rawMirror.pages
+              .filter((p): p is MirrorPageReport => !!p && typeof p === "object")
+              .map((p) => ({
+                htmlRel: typeof p.htmlRel === "string" ? p.htmlRel : htmlRel,
+                ...(typeof p.sourceUrl === "string" ? { sourceUrl: p.sourceUrl } : {}),
+                pass: p.pass === true,
+                verified: p.verified === true,
+                original: p.original ?? { width: 0, height: 0 },
+                mirror: p.mirror ?? { width: 0, height: 0 },
+                diffPixels: num(p.diffPixels),
+                totalPixels: num(p.totalPixels),
+                pixelSimilarity: typeof p.pixelSimilarity === "number" ? p.pixelSimilarity : 0,
+                images: num(p.images),
+                brokenImages: num(p.brokenImages),
+                fontErrors: num(p.fontErrors),
+                localFailedRequests: num(p.localFailedRequests),
+                localFailedUrls: Array.isArray(p.localFailedUrls)
+                  ? p.localFailedUrls.filter((u): u is string => typeof u === "string")
+                  : [],
+                failures: Array.isArray(p.failures) ? p.failures.filter((f): f is string => typeof f === "string") : [],
+                mirrorShotRel: typeof p.mirrorShotRel === "string" ? p.mirrorShotRel : null,
+                diffRel: typeof p.diffRel === "string" ? p.diffRel : null,
+              }))
+          : undefined;
         restoredMirror = {
           version: 1,
           verified: rawMirror.verified === true,
@@ -213,6 +245,7 @@ async function restoreArchiveJob(root: string, id: string, jobDir: string): Prom
           failures: Array.isArray(rawMirror.failures) ? rawMirror.failures.filter((f): f is string => typeof f === "string") : [],
           mirrorShotRel: typeof rawMirror.mirrorShotRel === "string" ? rawMirror.mirrorShotRel : null,
           diffRel: typeof rawMirror.diffRel === "string" ? rawMirror.diffRel : null,
+          ...(restoredPages ? { pages: restoredPages } : {}),
         };
       }
     } catch {
