@@ -62,7 +62,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（116 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（117 篇怎么读）| v1 |
 | [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（usage / architecture / limitations；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
@@ -181,6 +181,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/114-第116轮真实站点落地实测与百度修复.md](docs/114-第116轮真实站点落地实测与百度修复.md) | 第116轮真实落地：裸域名 `www.baidu.com` 自动补 `https://` 可直接归档；跳过 2xx 空响应统计像素（Content-Length:0/204）防资源门禁假红；百度实测 142 资源 0 失败、564 引用全本地化、镜像画面 100% | v1 |
 | [docs/115-第117轮使用指南-从URL到落地镜像.md](docs/115-第117轮使用指南-从URL到落地镜像.md) | 第117轮文档提升：使用指南（30 秒上手、CLI/Web、参数、产物目录、门禁读法、FAQ、边界） | v1 |
 | [docs/116-第117轮架构总览与模块地图.md](docs/116-第117轮架构总览与模块地图.md) | 第117轮文档提升：架构总览（模块地图、镜像数据流、Web 请求流、契约归属、测试地图、扩展规则、架构后续） | v1 |
+| [docs/117-第119轮文档提升二-双语文档门禁与英文补全.md](docs/117-第119轮文档提升二-双语文档门禁与英文补全.md) | 第119轮文档提升二：check-docs 15→18 项（英文内链、语言切换互链、docs/en 无孤儿）；补 docs/en/real-site-test.md 与 docs/114 英文切换 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始

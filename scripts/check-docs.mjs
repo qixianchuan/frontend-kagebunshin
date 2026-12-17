@@ -11,7 +11,7 @@
  * 所以把「会被信以为真」的断言固化成可执行检查，每次改完代码/文档跑一遍，
  * 比靠人记可靠。
  *
- * ## 校验十五项（对齐项目当前口径 + 本仓库踩过的坑）
+ * ## 校验十八项（对齐项目当前口径 + 本仓库踩过的坑）
  *
  * 1. 文档里反引号/链接中的 docs 路径引用存在
  * 2. docs/README.md 索引与 docs 目录一一对应
@@ -36,6 +36,9 @@
  * 15. 变更史章节与轮次表逐轮对应：每个轮次章节必须在提交标题/阶段列有且只有一行同轮标记
  *    （第 101 轮加：第 92 轮起表序号 ≠ 轮次号，表 95=第 92 轮……表 101=第 100 轮，
  *      旧第 13 项拿章节号比表序号，数字巧合让缺行/错位也能 PASS）
+ * 16. 英文文档内链有效（README.en.md + docs/en/*.md；第 119 轮加）
+ * 17. 中英文关键文档语言切换互链完整（第 119 轮加）
+ * 18. docs/en 英文文档均被英文文档中心登记、无孤儿（第 119 轮加）
  *
  * 用法：node scripts/check-docs.mjs
  * 输出 [PASS]/[FAIL] + 汇总，失败时 exit 1
@@ -548,6 +551,70 @@ check("README 目录章节覆盖全部源文件", () => {
   if (problems.length) throw new Error(problems.join("\n  "));
   return `${actual.length} 个源文件各登记 1 次`;
 });
+// ---- 16) 英文文档内链有效（第 119 轮：双语文档纳入门禁）----
+check("英文文档内链有效", () => {
+  const enDir = path.join(DOCS, "en");
+  if (!existsSync(enDir)) throw new Error("docs/en 不存在");
+  const files = [
+    path.join(ROOT, "README.en.md"),
+    ...readdirSync(enDir).filter((f) => f.endsWith(".md")).map((f) => path.join(enDir, f)),
+  ];
+  const bad = [];
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    const txt = readDoc(f);
+    for (const m of txt.matchAll(/\]\((\.{0,2}\/?[^)#]*\.md)(#[^)]*)?\)/g)) {
+      const t = m[1];
+      if (t.startsWith("http")) continue;
+      const p = path.normalize(path.join(path.dirname(f), t));
+      if (!existsSync(p)) bad.push(`${path.relative(ROOT, f)} → ${t}`);
+    }
+  }
+  if (bad.length) throw new Error(`英文文档链接失效:\n    ${bad.join("\n    ")}`);
+  return `${files.length} 个英文文档链接全部有效`;
+});
+
+// ---- 17) 中英文关键文档语言切换互链完整（第 119 轮）----
+check("中英文文档语言切换互链完整", () => {
+  const pairs = [
+    ["README.md", "README.en.md"],
+    ["README.en.md", "README.md"],
+    ["docs/README.md", "en/README.md"],
+    ["docs/en/README.md", "../README.md"],
+    ["docs/22-已知限制清单.md", "en/limitations.md"],
+    ["docs/en/limitations.md", "../22-已知限制清单.md"],
+    ["docs/114-第116轮真实站点落地实测与百度修复.md", "en/real-site-test.md"],
+    ["docs/en/real-site-test.md", "../114-第116轮真实站点落地实测与百度修复.md"],
+    ["docs/115-第117轮使用指南-从URL到落地镜像.md", "en/usage.md"],
+    ["docs/en/usage.md", "../115-第117轮使用指南-从URL到落地镜像.md"],
+    ["docs/116-第117轮架构总览与模块地图.md", "en/architecture.md"],
+    ["docs/en/architecture.md", "../116-第117轮架构总览与模块地图.md"],
+  ];
+  const bad = [];
+  for (const [file, target] of pairs) {
+    const p = path.join(ROOT, file);
+    if (!existsSync(p)) {
+      bad.push(`缺少文件 ${file}`);
+      continue;
+    }
+    if (!readDoc(p).includes(`](${target})`)) bad.push(`${file} 缺少指向 ${target} 的语言切换链接`);
+  }
+  if (bad.length) throw new Error(`语言切换互链缺失:\n    ${bad.join("\n    ")}`);
+  return `${pairs.length} 对中英文入口互链完整`;
+});
+
+// ---- 18) docs/en 英文文档均被英文文档中心登记（第 119 轮：无孤儿英文文档）----
+check("docs/en 英文文档无孤儿", () => {
+  const enDir = path.join(DOCS, "en");
+  const indexFile = path.join(enDir, "README.md");
+  if (!existsSync(indexFile)) throw new Error("docs/en/README.md 不存在");
+  const index = readDoc(indexFile);
+  const files = readdirSync(enDir).filter((f) => f.endsWith(".md") && f !== "README.md");
+  const missing = files.filter((f) => !index.includes(`(${f})`));
+  if (missing.length) throw new Error(`英文文档未登记到 docs/en/README.md:\n    ${missing.join("\n    ")}`);
+  return `${files.length} 篇英文文档均已登记`;
+});
+
 // ---- 输出 ----
 const logDir = path.join(DOCS, "verify");
 mkdirSync(logDir, { recursive: true });

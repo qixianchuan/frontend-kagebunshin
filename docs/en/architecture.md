@@ -110,7 +110,7 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
   - `archive-resources.test.ts` / `page-snapshot.test.ts`: resource graph boundaries, freeze order/frame count and structure guards;
   - `http-routes.test.ts` / `http-io.test.ts` / `job-runner.test.ts`: route validation, path boundary, runner state transitions.
 - **Browser integration**: `mirror-r107.test.ts` (resource completion + original/local visual check), `archive-multipage.test.ts` (multi-page BFS), `pipeline-e2e.test.ts` (Web main chain); `npm run e2e` runs six-site regression.
-- **Documentation gates**: `npm run check-docs` has 15 checks (docs index 1:1, stale-value patterns, README directory source coverage, unit counts, CHANGELOG continuity, latest doc registration, document count declarations, handover reading path numbering, no duplicate paragraphs/bloat).
+- **Documentation gates**: `npm run check-docs` has 18 checks (docs index 1:1, stale-value patterns, README directory source coverage, unit counts, CHANGELOG continuity, latest doc registration, document count declarations, handover reading path numbering, no duplicate paragraphs/bloat, plus round-119 English link validity, Chinese/English language switcher links, and no orphan `docs/en` files).
 
 ## 6. Extension rules
 

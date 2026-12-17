@@ -20,7 +20,7 @@ npm run kage -- serve <job-id> --port 8123      # open http://127.0.0.1:8123/
 - Detailed usage, options, output layout, gate semantics and FAQ: **[docs/en/usage.md](docs/en/usage.md)** (English) · [docs/115 (Chinese)](docs/115-第117轮使用指南-从URL到落地镜像.md)
 - Current module map, data flow and extension rules: **[docs/en/architecture.md](docs/en/architecture.md)** (English) · [docs/116 (Chinese)](docs/116-第117轮架构总览与模块地图.md)
 
-Real test on Baidu's home page (Chrome 1440×900): **142 resources succeeded / 0 failed, 564 references localized, local mirror vs. original pixel similarity 100%** (see [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)).
+Real test on Baidu's home page (Chrome 1440×900): **142 resources succeeded / 0 failed, 564 references localized, local mirror vs. original pixel similarity 100%** (English: [docs/en/real-site-test.md](docs/en/real-site-test.md) · Chinese: [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)).
 
 ## Current scope (read this first)
 
@@ -111,7 +111,7 @@ npm run typecheck:all       # strict TypeScript for core + web
 npm test                    # 1067 unit tests / 94 files
 npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
 npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
-npm run check-docs          # 15 documentation consistency checks
+npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)
 npm run check               # typecheck + unit tests + docs checks
 ```
 

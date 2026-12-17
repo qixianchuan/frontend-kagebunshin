@@ -1,0 +1,48 @@
+# Real-site Verification: Baidu Home Page & Fixes (Round 116)
+
+> **English** | [简体中文](../114-第116轮真实站点落地实测与百度修复.md)
+> Question answered: can we pass a real URL such as `www.baidu.com` and peel off the site's public visual shell? **Yes** — after two fixes made during this real test: bare-domain normalization and ignoring empty tracking-beacon responses.
+
+## 1. Measured result
+
+Command:
+
+```powershell
+npm run kage -- archive www.baidu.com --out .test-tmp/r116-baidu2 --channel chrome --pages 1
+```
+
+Job: `.test-tmp/r116-baidu2/20261217021314-4b826844`
+
+- Input `www.baidu.com` normalized to `https://www.baidu.com/`;
+- Title “百度一下，你就知道”, HTTP 200, HTML 15 KB;
+- Resources: **142 ok / 0 failed / 0 skipped**; `site/` has **143 files, 1.19 MB**;
+- Reference rewrite: **564 references, all localized** (82 recursively rewritten CSS files);
+- Navigation links: 17 total → 1 openable locally / 4 same-origin unarchived pages linked back to origin (single-page archive by design);
+- Local HTTP mirror vs. original pixel check: **100% similarity**, 0 diff pixels, 0/1 broken images, 0 font errors, 0 local failed requests;
+- `shots/1440.png` 25,335 B, `mirror/render.png` 25,335 B, `mirror/diff.png` 30,390 B;
+- Serve with `npm run kage -- serve 20261217021314-4b826844 --port 8123`.
+
+## 2. Two real issues found and fixed
+
+### 2.1 Bare-domain input (`www.baidu.com`) was rejected
+
+`checkCaptureUrl` previously required a scheme. Fix (`packages/core/src/util/url.ts`): `looksLikeBareHost` adds `https://` only when input has no whitespace, no `scheme://`, not a known no-slash scheme (`javascript:/data:/file:/mailto:/tel:/blob:/about:/chrome:/ftp:/ws:/wss:`), and the host part looks like a domain / `localhost` / IPv4 (port/path allowed). Security allowlist unchanged; `not-a-url` is still rejected.
+
+### 2.2 Tracking pixels failed the resource gate (15 failures)
+
+First run: 142 ok / **15 failed** while visual similarity was already 100%. All failures were script-created beacons such as `https://nsclick.baidu.com/v.gif?...` returning HTTP 200, `image/gif`, `Content-Length: 0`. Fix (`capture/archive-resources.ts` + `capture/archive.ts`): `isIgnorableEmptyResponse(status, headers)` treats `204` or 2xx with `Content-Length: 0` as ignorable; the network listener skips them before adding to the resource list. 404/5xx and explicit HTML-referenced resources remain visible as failures.
+
+After fixes: **142 ok / 0 failed / 0 skipped**, visual gate 100%.
+
+## 3. What is and is not landed
+
+- **Landed**: public rendered DOM/CSS/images/fonts/text shell, localized references, local HTTP serving, per-page visual proof.
+- **Not promised**: login, CAPTCHA, payment, search suggestions, remote APIs, anti-bot pages; default frozen scripts means dynamic interactions are not replayed (`--keep-scripts` can keep scripts, with double-injection risk and still no remote service replacement).
+- Multi-page crawling is opt-in (`--pages N`; Web default 6 pages); dedupe ignores query/hash variants.
+
+## 4. Tests & evidence
+
+- Tests added in existing files: `cssurl-url.test.ts` (bare-domain normalization) and `archive-resources.test.ts` (empty-response predicate).
+- Full suite: **1067 tests / 94 files**; `check-docs` 18/18; `typecheck:all` green.
+- Chinese full record with all numbers and fixes: [docs/114](../114-第116轮真实站点落地实测与百度修复.md).
+- Usage guide: [usage.md](usage.md) · Boundaries: [limitations.md](limitations.md).
