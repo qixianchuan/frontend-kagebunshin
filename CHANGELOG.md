@@ -5,6 +5,14 @@
 
 ---
 
+## 第 127 轮：Web 配置集中化（config.ts）与对比忽略规则（`ignore` 参数 + 面板输入）
+
+- 背景：`server.ts` 顶部散落 10 个环境变量读取/校验（端口非法会 NaN、空白 host 变空串、无独立单测）；Web 对比 API/面板仍不支持 `--ignore-asset` 等价能力。用户说「继续」后本轮收口。
+- Web 配置集中化：新增 `packages/web/src/config.ts`（79 行）——`WebConfig`、`WEB_CONFIG_DEFAULTS`、`envInt(env,name,fallback,min,max)`（空白/非整数/小数/越界回落）、`parseWebConfig(env=process.env)`（端口 0~65535、host 去空白回落 127.0.0.1、jobsRoot `path.resolve`、allowLoopback 仅 `"1"`、页数 1~50 默认 6、资源数 1~5000 默认 800、字节预算 0~MAX_SAFE_INTEGER 默认 0、并发 1~8 默认 1）、`runnerConfigFor(cfg)`（`archiveMaxBytes>0` 才下发 `archiveMaxTotalBytes`）；`server.ts` 460→446 行改由 `CONFIG`/`runnerConfigFor(CONFIG)` 派生常量；新增 `packages/web/test/config.test.ts` 3 条（默认值/合法覆盖/非法回落与 envInt 拒绝小数）。
+- Web 对比忽略规则：`GET /api/compare?a=&b=[&ignore=<regex>...]` 支持可重复 `ignore` 参数（trim/去空；>20 条 400 `ignore 规则最多 20 条`；单条 >500 字符 400 `单条 ignore 规则不能超过 500 字符`；`new RegExp(p,"i")` 失败 400 `ignore 正则非法：…`），透传 `diffArchives(dirA,dirB,{ignoreAssetPatterns})`，`summary.assetsIgnored` 如实计数；`http-routes.ts` 245→259 行。工作台 `#compare` 面板新增 `#compare-ignore` 文本框（占位 `如 hm\.gif|cdnversion=`），`runCompare` 非空时带 `&ignore=` 并把输入写入 `localStorage["kage.compare.ignore"]`（加载时恢复，隐私模式 try/catch）；`index.html` 314→316、`app.js` 935→945、`style.css` 1435→1448。
+- 测试：`config.test.ts` +3、`http-routes.test.ts` 6→7（忽略规则用例：原始 changed=true 资源+1/-1 → `ignore=hm\.gif` 后 assetsIgnored=2/资源增删为空/changed=false；非法正则与 501 字符规则 400）；定向 11 条通过；`node --check app.js` 通过；全量 **1112 条 / 102 文件**（新增 config.test.ts 测试文件）全部通过；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/125-第127轮Web配置集中化与对比忽略规则.md`（编号文档 124→125 篇）；同步 README（目录新增 `src/config.ts`）/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 126 轮：Web 任务对比——`GET /api/compare` 与工作台「对比两次镜像」面板
 
 - 背景：第 122/123/125 轮 `kage compare` 已覆盖页面/正文/资源/主视口与额外视口视觉/HTML 首个差异片段，但只能在命令行 + 手抄任务目录使用；本轮把两次归档对比接到 Web API 与工作台首屏。
@@ -599,6 +607,7 @@
 | 125 | `feat(第124轮): 归档资源总字节预算（--max-bytes/maxTotalBytes/KAGE_ARCHIVE_MAX_BYTES）` | 代码+文档 | `122` | CSS+资源写盘总字节硬预算、超出 `skipped`/`超过总字节预算`、并发预占+失败回滚、`totalBytes` 输出；1104 条/101 文件；文档 122 篇 |
 | 126 | `feat(第125轮): 归档对比增强二（额外视口视觉对比+HTML变化摘要）` | 代码+文档 | `123` | `kage compare` `extraShots` 逐视口 `extraVisuals`、`htmlChange` 首个差异片段与 `htmlChangePreview`；1106 条/101 文件；文档 123 篇 |
 | 127 | `feat(第126轮): Web任务对比（GET /api/compare + 工作台对比两次镜像面板）` | 代码+文档 | `124` | Web 对比 API（400/404/409/422/200）、首屏 `#compare` 面板（S4 镜像任务、摘要/页面/额外视口/HTML 片段/资源列表）；1108 条/101 文件；文档 124 篇 |
+| 128 | `feat(第127轮): Web配置集中化（config.ts）+对比忽略规则（ignore参数与面板输入）` | 代码+文档 | `125` | `parseWebConfig/envInt/runnerConfigFor` 纯函数配置解析（非法回落）、`GET /api/compare` 可重复 `ignore`（≤20条/≤500字符/非法400）与面板忽略输入 localStorage 记忆；1112 条/102 文件；文档 125 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -610,6 +619,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 127 轮（Web 配置集中化 + 对比忽略规则）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1108 条 / 101 文件 | **1112 条 / 102 文件** | 新增 `config.test.ts` 3 条 + `http-routes.test.ts` ignore 1 条；新增测试文件 1 个；本轮 test 实测 |
+| 编号文档篇数 | 124 篇（01~124） | **125 篇（01~125）** | 新增 `docs/125-第127轮Web配置集中化与对比忽略规则.md`；README/docs/README 篇数声明同步 |
+| Web 配置解析 | `server.ts` 内本地 `envInt`/常量块（端口非法可 NaN、空白 host 为空） | **`web/config.ts`：`parseWebConfig`/`envInt`/`runnerConfigFor` 纯函数，非法/空白/越界回落默认；server 460→446 行** | `config.ts` + `config.test.ts`；`server.ts` |
+| Web 对比忽略规则 | `/api/compare` 无忽略规则、面板无输入 | **API 可重复 `ignore`（≤20 条/单条 ≤500 字符/非法 400）透传 `ignoreAssetPatterns`；面板 `#compare-ignore` 单输入（多条用 `|`）+ localStorage 记忆** | `http-routes.ts` 245→259；`http-routes.test.ts` 7 条；`index.html` 316/app.js 945/style.css 1448 |
 
 ### 2026-12-17 · 第 126 轮（Web 任务对比）
 
@@ -1140,4 +1158,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 126 轮（Web 任务对比 API `GET /api/compare` 与工作台「对比两次镜像」面板）
+> 最后更新：2026-12-17 · 第 127 轮（Web 配置集中化 `config.ts` 与 `/api/compare` + 面板 `ignore` 资源忽略规则）

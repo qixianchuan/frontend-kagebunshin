@@ -37,13 +37,13 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | **可编辑重建**（几何反推）| `kage build` / `mode=rebuild` | 干净可读的 `index.html` + `css/` | 约 **97%**（flow 默认开）| **高**（可直接改）|
 
 **当前实际能做的**：给一个公开网页 URL →
-- 镜像路线（Web 默认）：保存渲染后的入口页 + 同域多页（Web 默认最多 6 页，CLI `--pages N`，1~50；第 121 轮支持 `--include/--exclude/--depth` 过滤与深度控制，并从同源 `robots.txt`/`sitemap.xml` 补充候选页，`--no-sitemap` 可关闭；`archive.meta.json` 记 `crawl` 摘要），样式/图片/字体/内容资源本地化（第 107 轮补全懒加载 data-src、内联 style url()、SVG image、Performance 资源兜底，递归下载并重写省略的 `@import` CSS 链；第 120 轮采集 open Shadow DOM 与 adoptedStyleSheets 的声明式模板）；**默认冻结可执行脚本与内联事件处理器**（快照已执行过，避免本地二次注入导致内容重复），需要原站交互时 CLI `--keep-scripts` / `ArchiveOptions.keepScripts: true` 显式开启；`kage serve` 或 Web 预览本地 HTTP 托管，已抓页面互链本地化、能点静态导航；**硬门 = 资源完整落盘 + `verifyMirror` 逐页逐视口校验**：原站 vs 本地镜像像素相似度（默认 90）、破图/字体/本地请求失败、**文字内容相似度（默认 95）**、**未本地化远程依赖审计（remoteDeps 必须为 0）**；默认校验 1440 主视口 + 375 移动视口（CLI `--verify-viewports` 可调/关闭，`--content-threshold` 调内容阈值）；超页数/资源上限的链接指回原站并如实提示；第 122 轮新增 `kage compare <jobA> <jobB> [--json]`，只读本地归档对比两次归档的页面增删/正文相似度/资源变化/画面相似度，做改版监控（不改动产物）；第 123 轮补逐页截图视觉对比与 `--ignore-asset <regex>` 资源忽略规则（抑制埋点/版本参数噪声）；第 124 轮新增资源总字节预算 `--max-bytes <size>` / `ArchiveOptions.maxTotalBytes` / Web `KAGE_ARCHIVE_MAX_BYTES`（CSS+资源写盘总大小，超出记 `skipped`/`超过总字节预算`）；第 125 轮 `compare` 补共同页 `extraShots` 额外视口逐个视觉对比与 `htmlChange` 首个差异片段摘要；第 126 轮新增 Web API `GET /api/compare?a=&b=` 与工作台首屏「对比两次镜像」面板（选择两个已完成镜像任务查看摘要/页面/资源/HTML 片段）
+- 镜像路线（Web 默认）：保存渲染后的入口页 + 同域多页（Web 默认最多 6 页，CLI `--pages N`，1~50；第 121 轮支持 `--include/--exclude/--depth` 过滤与深度控制，并从同源 `robots.txt`/`sitemap.xml` 补充候选页，`--no-sitemap` 可关闭；`archive.meta.json` 记 `crawl` 摘要），样式/图片/字体/内容资源本地化（第 107 轮补全懒加载 data-src、内联 style url()、SVG image、Performance 资源兜底，递归下载并重写省略的 `@import` CSS 链；第 120 轮采集 open Shadow DOM 与 adoptedStyleSheets 的声明式模板）；**默认冻结可执行脚本与内联事件处理器**（快照已执行过，避免本地二次注入导致内容重复），需要原站交互时 CLI `--keep-scripts` / `ArchiveOptions.keepScripts: true` 显式开启；`kage serve` 或 Web 预览本地 HTTP 托管，已抓页面互链本地化、能点静态导航；**硬门 = 资源完整落盘 + `verifyMirror` 逐页逐视口校验**：原站 vs 本地镜像像素相似度（默认 90）、破图/字体/本地请求失败、**文字内容相似度（默认 95）**、**未本地化远程依赖审计（remoteDeps 必须为 0）**；默认校验 1440 主视口 + 375 移动视口（CLI `--verify-viewports` 可调/关闭，`--content-threshold` 调内容阈值）；超页数/资源上限的链接指回原站并如实提示；第 122 轮新增 `kage compare <jobA> <jobB> [--json]`，只读本地归档对比两次归档的页面增删/正文相似度/资源变化/画面相似度，做改版监控（不改动产物）；第 123 轮补逐页截图视觉对比与 `--ignore-asset <regex>` 资源忽略规则（抑制埋点/版本参数噪声）；第 124 轮新增资源总字节预算 `--max-bytes <size>` / `ArchiveOptions.maxTotalBytes` / Web `KAGE_ARCHIVE_MAX_BYTES`（CSS+资源写盘总大小，超出记 `skipped`/`超过总字节预算`）；第 125 轮 `compare` 补共同页 `extraShots` 额外视口逐个视觉对比与 `htmlChange` 首个差异片段摘要；第 126 轮新增 Web API `GET /api/compare?a=&b=` 与工作台首屏「对比两次镜像」面板（选择两个已完成镜像任务查看摘要/页面/资源/HTML 片段）；第 127 轮 Web 环境变量解析集中到 `web/config.ts`，并给 `/api/compare`（可重复 `ignore` 参数，≤20 条、单条 ≤500 字符、非法 400）与工作台对比面板（可选忽略资源正则输入，localStorage 记忆）补上资源忽略规则
 - 重建路线：采成静态 HTML 克隆（结构保真、类名可读、链接可点、文字可改）+ 还原度评分 + **内容完整性硬门**（缺字/缺图/缺 SVG/缺伪元素图标/缺引用 → 判未通过，像素分不能单独作为可交付依据）
 
 **当前主要边界**（不再有「最大缺口」，见 [已知限制清单](docs/22-已知限制清单.md)）：
 - 混排文字已用 **flow（流式容器）** 解决：vuejs 内页文字保留率 **60% → 97%**，全站平均内容保真 **96.8%**
 - 重建路线边界：图片内文字抓不到（位图，apple 保真 90%）、仅显式 `aria-controls` 折叠面板可切换、动态表单不保留；**第 105 轮用当前代码重新直译后，apple（99.7/95.2）、element-plus（99.4/86.1）、vuejs（99.1/98.0）、runoob（99.0/96.7）内容完整性门禁（version 2）全部通过；第 104 轮曾误用早于嵌套修复的旧 `out/` 产物得出 apple 页脚缺失/element-plus 空壳的结论，已更正（见 docs/103）**；第 106 轮补齐 SVG 图形原语（rect/circle/polygon/use/defs/clipPath/渐变/stop，见 docs/104），仍不支持 SVG 文本、滤镜原语与 CSS transform
-- 镜像路线边界：同域多页按页面 `<a href>` 做 BFS（Web 默认 6 页 / 800 资源，可用 `KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT` 调整；CLI 默认 1 页，`--pages N` 开启），第 121 轮加 `--include/--exclude`（匹配 pathname）、`--depth`（入口链接 depth=1）与同源 sitemap 候选（`--no-sitemap` 关闭；最多 5 个 sitemap/一层 index），默认仍按 `origin+pathname` 去重忽略 query，可用 `--keep-query` 按 `origin+pathname+search` 精确区分 query 变体（不做参数排序规范化），不做无限全站爬取；第 122/123 轮 `kage compare` 只读已完成归档，旧归档缺内容快照时文字相似度显示“不可比”，资源按完整 URL 比对（随机埋点 query URL 默认表现为增删噪声，可用 `--ignore-asset <regex>` 过滤并计入 `assetsIgnored`）；共同页两侧都有主视口截图时做逐页视觉对比（`pages[].visual`/`pagesVisualChanged`），两侧同一 width 都有 `extraShots` 时逐个额外视口视觉对比（`pages[].extraVisuals`，任一视口不达标即 `visualChanged`）；HTML 哈希变化时给首个差异片段摘要 `pages[].htmlChange`（非完整 diff，仅首个窗口/长度，≤260 字符/侧并 `…` 折叠）；第 126 轮 Web 工作台在最近任务下方提供「对比两次镜像」面板（仅列已完成 S4 镜像任务，至少 2 个时显示；API `GET /api/compare?a=&b=` 缺参 400/未知 404/缺归档 409/对比错误 422）——面板暂不支持自定义忽略规则与完整 HTML diff；第 124 轮资源总字节预算 `--max-bytes`（也支持 `ArchiveOptions.maxTotalBytes` / Web `KAGE_ARCHIVE_MAX_BYTES`）统计 CSS+资源实际写盘字节，超出记 `skipped`/`超过总字节预算` 并按资源门禁判不完整（预算紧张时并发 worker 谁先完成谁占额度，保留集合可能非确定；当前仍先读完响应再决定是否写盘）；Web 任务默认串行排队（`KAGE_WEB_MAX_CONCURRENCY` 1~8 可调），支持 `POST /api/jobs/:id/cancel` 取消排队/运行中任务（协作取消，最迟在当前步骤结束后的检查点停止）；反爬/挑战页（Cloudflare/百度安全验证/Akamai/PerimeterX/DataDome 等）在预检阶段识别并明确报 `challenge`，不绕过；依赖原站远程接口/登录的功能本地不可用；**默认冻结脚本**（不执行脚本、不下载脚本资源，需要交互用 `--keep-scripts`，可能重复注入）；仍建议通过 HTTP 访问（相对路径/字体 CORS 在 `file://` 下不稳定）；第 108 轮起镜像画面校验逐页比对所有带原站截图的归档页（`pages[]`、子页 render/diff；旧任务无子页截图仍只校验入口页），第 120 轮起额外默认校验 375 移动视口、文字内容相似度（原站 content/page-N.json 快照 vs 镜像，默认阈值 95）与离线远程依赖（`remoteDeps` 必须 0）；只采集 **open** Shadow DOM（closed shadowRoot 浏览器不暴露，无法采集）；像素阈值默认 90（动态时间/轮播可能小幅抖动），埋点/xhr/fetch 不纳入资源门禁
+- 镜像路线边界：同域多页按页面 `<a href>` 做 BFS（Web 默认 6 页 / 800 资源，可用 `KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT` 调整；CLI 默认 1 页，`--pages N` 开启），第 121 轮加 `--include/--exclude`（匹配 pathname）、`--depth`（入口链接 depth=1）与同源 sitemap 候选（`--no-sitemap` 关闭；最多 5 个 sitemap/一层 index），默认仍按 `origin+pathname` 去重忽略 query，可用 `--keep-query` 按 `origin+pathname+search` 精确区分 query 变体（不做参数排序规范化），不做无限全站爬取；第 122/123 轮 `kage compare` 只读已完成归档，旧归档缺内容快照时文字相似度显示“不可比”，资源按完整 URL 比对（随机埋点 query URL 默认表现为增删噪声，可用 `--ignore-asset <regex>` 过滤并计入 `assetsIgnored`）；共同页两侧都有主视口截图时做逐页视觉对比（`pages[].visual`/`pagesVisualChanged`），两侧同一 width 都有 `extraShots` 时逐个额外视口视觉对比（`pages[].extraVisuals`，任一视口不达标即 `visualChanged`）；HTML 哈希变化时给首个差异片段摘要 `pages[].htmlChange`（非完整 diff，仅首个窗口/长度，≤260 字符/侧并 `…` 折叠）；第 126/127 轮 Web 工作台在最近任务下方提供「对比两次镜像」面板（仅列已完成 S4 镜像任务，至少 2 个时显示；API `GET /api/compare?a=&b=` 缺参 400/未知 404/缺归档 409/对比错误 422；可选 `ignore` 参数最多 20 条、单条 ≤500 字符、非法正则 400，面板用单个输入框发一条正则，需多条时用 `|` 组合并记忆在 localStorage）——面板暂不支持完整 HTML diff；第 124 轮资源总字节预算 `--max-bytes`（也支持 `ArchiveOptions.maxTotalBytes` / Web `KAGE_ARCHIVE_MAX_BYTES`）统计 CSS+资源实际写盘字节，超出记 `skipped`/`超过总字节预算` 并按资源门禁判不完整（预算紧张时并发 worker 谁先完成谁占额度，保留集合可能非确定；当前仍先读完响应再决定是否写盘）；Web 任务默认串行排队（`KAGE_WEB_MAX_CONCURRENCY` 1~8 可调），支持 `POST /api/jobs/:id/cancel` 取消排队/运行中任务（协作取消，最迟在当前步骤结束后的检查点停止）；反爬/挑战页（Cloudflare/百度安全验证/Akamai/PerimeterX/DataDome 等）在预检阶段识别并明确报 `challenge`，不绕过；依赖原站远程接口/登录的功能本地不可用；**默认冻结脚本**（不执行脚本、不下载脚本资源，需要交互用 `--keep-scripts`，可能重复注入）；仍建议通过 HTTP 访问（相对路径/字体 CORS 在 `file://` 下不稳定）；第 108 轮起镜像画面校验逐页比对所有带原站截图的归档页（`pages[]`、子页 render/diff；旧任务无子页截图仍只校验入口页），第 120 轮起额外默认校验 375 移动视口、文字内容相似度（原站 content/page-N.json 快照 vs 镜像，默认阈值 95）与离线远程依赖（`remoteDeps` 必须 0）；只采集 **open** Shadow DOM（closed shadowRoot 浏览器不暴露，无法采集）；像素阈值默认 90（动态时间/轮播可能小幅抖动），埋点/xhr/fetch 不纳入资源门禁
 
 > **完整限制清单见 [docs/22-已知限制清单.md](docs/22-已知限制清单.md)** ——
 > 遇到问题先查它，那里按「用户最容易踩坑的顺序」排好了。
@@ -62,7 +62,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（124 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（125 篇怎么读）| v1 |
 | [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（usage / architecture / limitations；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
@@ -75,7 +75,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1108**）+ 6 站 E2E + 移动端 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1112**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
@@ -189,6 +189,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/122-第124轮归档资源总字节预算-max-bytes.md](docs/122-第124轮归档资源总字节预算-max-bytes.md) | 第124轮：`--max-bytes` / `maxTotalBytes` / `KAGE_ARCHIVE_MAX_BYTES` 资源总字节预算（CSS+资源写盘上限，超出 `skipped`/`超过总字节预算`，`totalBytes` 汇报） | v1 |
 | [docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md](docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) | 第125轮：`kage compare` 共同页 `extraShots` 额外视口逐个视觉对比（`extraVisuals`）与 `htmlChange` 首个差异片段摘要（`htmlChangePreview`） | v1 |
 | [docs/124-第126轮Web任务对比-API与工作台对比面板.md](docs/124-第126轮Web任务对比-API与工作台对比面板.md) | 第126轮：Web API `GET /api/compare?a=&b=` 与工作台首屏「对比两次镜像」面板（仅已完成 S4 镜像任务，摘要/页面/额外视口/HTML 片段/资源变化） | v1 |
+| [docs/125-第127轮Web配置集中化与对比忽略规则.md](docs/125-第127轮Web配置集中化与对比忽略规则.md) | 第127轮：Web 环境变量解析集中 `web/config.ts`（parseWebConfig/envInt/runnerConfigFor，默认口径与非法回落）与 `/api/compare` + 面板的 `ignore` 资源忽略规则（≤20 条/单条 ≤500 字符/非法 400/localStorage 记忆） | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -265,7 +266,7 @@ mirror/mirror-report.json    画面校验报告（入口页 + pages[] 逐页明�
 ## 测试
 
 ```bash
-npm test                    # 1108 个单测（101 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询多页/归档差异对比/Web 任务对比 API/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
+npm test                    # 1112 个单测（102 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询多页/归档差异对比/Web 任务对比 API/Web 配置集中解析/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按 regression.json 匹配布局）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（默认拒绝环回/私网目标）http://127.0.0.1:5173
@@ -391,8 +392,9 @@ packages/
     src/index.ts              公共库入口（供 Web/脚本通过 `@kage/core` 直接 import：管线/归档/镜像校验/产物契约/预检/安全工具）
     src/cli.ts              命令行入口（capture/archive/compare/serve/diff/health/build/build-mobile/tokens/plan/all 共 11 条）
   web/                      D10~D12 Web 工作台（无构建步骤，裸 http）
-    src/server.ts           启动/恢复/内存任务表/SSE 订阅与依赖注入（第114轮起 406 行；路由处理在 http-routes.ts）
-    src/http-routes.ts      6 条路由处理：/api/jobs 新建/列表/详情/SSE 事件流/files 产物/download zip/静态前端（第114轮抽出）
+    src/server.ts           启动/恢复/内存任务表/SSE 订阅与依赖注入（第127轮起 446 行；配置解析在 config.ts，路由处理在 http-routes.ts）
+    src/config.ts           Web 配置集中解析（第127轮）：parseWebConfig/envInt/runnerConfigFor（端口/主机/任务根/试用开关/镜像上限/字节预算/并发，非法回落默认）
+    src/http-routes.ts      8 条路由处理：/api/jobs 新建/列表/详情/SSE 事件流/files 产物/download zip/compare 对比/静态前端（第114轮抽出，第126/127轮加 compare + ignore）
     src/http-io.ts          HTTP I/O 原语：sendJson/readBody（1MB 上限）/safeResolve/decodePathComponent/serveFile（第113轮抽出）
     src/job-runner.ts       任务运行器：runPipeline（采集/镜像抓取→直译/资源校验→比对→S4/FAILED，第121轮支持 AbortSignal 协作取消）+ artifactRel + Job 形状（第112轮抽出）
     src/job-queue.ts        任务队列：并发上限/FIFO 等待/位置回调/取消排队任务（第121轮）
@@ -458,7 +460,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 
 ### 质量保障
 
-- **1108 个单测**（101 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询多页/归档差异对比/Web 任务对比 API/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
+- **1112 个单测**（102 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询多页/归档差异对比/Web 任务对比 API/Web 配置集中解析/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
@@ -484,6 +486,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 - **归档资源总字节预算**（第124轮）——新增 `--max-bytes <size>`（如 `10MB`/`512KB`）、`ArchiveOptions.maxTotalBytes`、`ArchiveRequest.maxTotalBytes` 与 Web 环境变量 `KAGE_ARCHIVE_MAX_BYTES`；CSS 与资源写盘均计入预算，超出记 `skipped`/`超过总字节预算` 并如实触发资源门禁失败；`downloadArchiveResources` 输出 `totalBytes`（见 [docs/122](docs/122-第124轮归档资源总字节预算-max-bytes.md)）
 - **归档对比增强（二）**（第125轮）——`kage compare` 共同页 `extraShots` 额外视口逐个视觉对比（`pages[].extraVisuals`，任一视口 <99.9 即 `visualChanged`/`changed`）；HTML 哈希变化时输出 `pages[].htmlChange` 首个差异片段摘要（`offset`/`removedLength`/`addedLength`/`before`/`after`，每侧 ≤260 字符并 `…` 折叠），并导出纯函数 `htmlChangePreview`（见 [docs/123](docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md)）
 - **Web 任务对比**（第126轮）——新增 `GET /api/compare?a=<jobA>&b=<jobB>`（缺参 400 / 任务不存在 404 / 缺镜像归档 409 / 对比错误 422，正常返回 `diffArchives` 报告）与首屏「对比两次镜像」面板：仅列出已完成（S4）镜像任务，至少两个时显示，默认旧→新，展示摘要条、入口文字/画面相似度、页面状态与额外视口、`htmlChange` 折叠片段、资源变化列表（见 [docs/124](docs/124-第126轮Web任务对比-API与工作台对比面板.md)）
+- **Web 配置集中化与对比忽略规则**（第127轮）——新增 `packages/web/src/config.ts`：`parseWebConfig(env)`/`envInt`/`runnerConfigFor` 统一解析端口/主机/任务根/试用开关/镜像页数/资源数/总字节预算/并发上限，非法值安全回落默认（端口不再可能 NaN），`server.ts` 460→446 行；`GET /api/compare` 支持可重复 `ignore=<regex>`（≤20 条、单条 ≤500 字符、非法 400）透传 `ignoreAssetPatterns`，工作台面板新增可选忽略资源正则输入并记忆在 localStorage（见 [docs/125](docs/125-第127轮Web配置集中化与对比忽略规则.md)）
 - ~~**混排文字不修**~~ —— **已被 R19~R23 推翻**：改用「流式容器（flow）」，容器绝对定位、内部交还浏览器排版，文字从 60%→97%。见 [docs/25](docs/25-R20-flow渲染与GB闸门.md)
 
 ## 下一步
@@ -494,7 +497,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 | 2 | ~~**混排文字**~~ | ✅ **已完成**（R19~R23，文字 60%→97%，flow 默认开）|
 | 3 | **图片内文字识别** | apple 类站点保真 **90%**（R27 时 84%）的剩余缺口是位图文字，需 OCR，非克隆范畴 |
 | 4 | **重建路线 SPA 采集提速 / 深色** | M2 范围（镜像路线第 120 轮已支持 1440/375 双视口校验） |
-| 5 | **镜像路线后续** | sitemap 总字节预算、重建路线深色/OCR、Web 配置集中化（第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
+| 5 | **镜像路线后续** | sitemap 总字节预算、重建路线深色/OCR、前端拆分（第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
 
 完整的分期整改记录见 [docs/16](docs/16-CodeReview与分期整改.md)。
 

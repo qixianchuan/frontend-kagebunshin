@@ -88,11 +88,25 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     });
   }
 
-  // ---- GET /api/compare?a=<jobA>&b=<jobB> 两次镜像归档对比（第 126 轮） ----
+  // ---- GET /api/compare?a=<jobA>&b=<jobB>[&ignore=<regex>...] 两次镜像归档对比（第 126/127 轮） ----
   if (req.method === "GET" && p === "/api/compare") {
     const a = (urlObj.searchParams.get("a") ?? "").trim();
     const b = (urlObj.searchParams.get("b") ?? "").trim();
     if (!a || !b) return sendJson(res, 400, { error: "缺少 a/b 任务 id" });
+    // 第 127 轮：可重复 ignore 参数传资源忽略正则（每条独立正则，不区分大小写；也可在单条内用 | 组合）
+    const ignores = urlObj.searchParams
+      .getAll("ignore")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (ignores.length > 20) return sendJson(res, 400, { error: "ignore 规则最多 20 条" });
+    if (ignores.some((s) => s.length > 500)) return sendJson(res, 400, { error: "单条 ignore 规则不能超过 500 字符" });
+    for (const pattern of ignores) {
+      try {
+        new RegExp(pattern, "i");
+      } catch (err) {
+        return sendJson(res, 400, { error: `ignore 正则非法：${err instanceof Error ? err.message : "未知错误"}` });
+      }
+    }
     const dirA = resolveJobDir(a);
     const dirB = resolveJobDir(b);
     if (!dirA || !dirB) return sendJson(res, 404, { error: "任务不存在" });
@@ -100,7 +114,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       return sendJson(res, 409, { error: "任务缺少镜像归档，无法对比" });
     }
     try {
-      const report = await diffArchives(dirA, dirB);
+      const report = await diffArchives(dirA, dirB, ignores.length > 0 ? { ignoreAssetPatterns: ignores } : {});
       return sendJson(res, 200, report);
     } catch (err) {
       return sendJson(res, 422, { error: err instanceof Error ? err.message : "归档对比失败" });

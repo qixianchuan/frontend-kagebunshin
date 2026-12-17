@@ -15,6 +15,7 @@ import {
 export { summarizeArchive };
 import { runPipeline, type Job, type JobRunnerConfig } from "./job-runner.js";
 export { artifactRel } from "./job-runner.js";
+import { parseWebConfig, runnerConfigFor } from "./config.js";
 import { sendJson, HttpError } from "./http-io.js";
 export { safeResolve, decodePathComponent } from "./http-io.js";
 import { handleRequest, type HttpRouteDeps } from "./http-routes.js";
@@ -35,36 +36,21 @@ import { STATUS_LABEL, isTerminal, transition, failureFor, type JobState } from 
  * 静态文件服务也就 40 行，没必要为此拉一个框架。
  */
 
-const PORT = Number(process.env.KAGE_WEB_PORT ?? 5173);
-const HOST = process.env.KAGE_WEB_HOST ?? "127.0.0.1";
+/** 第 127 轮：全部环境变量解析集中到 config.ts（纯函数 + 单测），server 只读取一次结果 */
+const CONFIG = parseWebConfig();
+const PORT = CONFIG.port;
+const HOST = CONFIG.host;
 /** 产物根目录。默认 ./jobs，与 CLI 一致 */
-const JOBS_ROOT = path.resolve(process.env.KAGE_JOBS_ROOT ?? "jobs");
+const JOBS_ROOT = CONFIG.jobsRoot;
 /** 每个 job 的产物根（jobs/<id>/out） */
-const OUT_DIR_NAME = "out";
+const OUT_DIR_NAME = CONFIG.outDirName;
 /** 显式试用模式只放行环回地址；默认路径继续执行完整 SSRF 拦截 */
-const ALLOW_LOOPBACK = process.env.KAGE_TRIAL_ALLOW_LOOPBACK === "1";
-
-/** 第 103 轮：Web 镜像模式默认最多抓 6 个同域页面、最多 800 个资源（可用环境变量覆盖，1~50 / 1~5000） */
-function envInt(name: string, fallback: number, min: number, max: number): number {
-  const n = Number(process.env[name]);
-  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
-}
-const ARCHIVE_MAX_PAGES = envInt("KAGE_ARCHIVE_MAX_PAGES", 6, 1, 50);
-const ARCHIVE_ASSET_LIMIT = envInt("KAGE_ARCHIVE_ASSET_LIMIT", 800, 1, 5000);
-/** 第 124 轮：Web 镜像资源总字节预算（0 = 不限，默认不限；写入 KAGE_ARCHIVE_MAX_BYTES 字节数） */
-const ARCHIVE_MAX_BYTES = envInt("KAGE_ARCHIVE_MAX_BYTES", 0, 0, Number.MAX_SAFE_INTEGER);
+const ALLOW_LOOPBACK = CONFIG.allowLoopback;
 /** 第 121 轮：Web 任务并发上限（默认 1 = 串行队列，避免连点多个任务各起一个 Chromium） */
-const MAX_CONCURRENCY = envInt("KAGE_WEB_MAX_CONCURRENCY", 1, 1, 8);
+const MAX_CONCURRENCY = CONFIG.maxConcurrency;
 
 /** 第 112 轮：任务运行器配置（环境变量在 server 入口统一读取，运行器本身不读全局） */
-const RUNNER_CONFIG: JobRunnerConfig = {
-  jobsRoot: JOBS_ROOT,
-  outDirName: OUT_DIR_NAME,
-  allowLoopback: ALLOW_LOOPBACK,
-  archiveMaxPages: ARCHIVE_MAX_PAGES,
-  archiveAssetLimit: ARCHIVE_ASSET_LIMIT,
-  ...(ARCHIVE_MAX_BYTES > 0 ? { archiveMaxTotalBytes: ARCHIVE_MAX_BYTES } : {}),
-};
+const RUNNER_CONFIG: JobRunnerConfig = runnerConfigFor(CONFIG);
 
 // ---------------- 内存任务表 ----------------
 

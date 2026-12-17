@@ -207,6 +207,87 @@ describe("http-routes：Web 路由处理模块（第 114 轮）", () => {
     }
   });
 
+  it("GET /api/compare（第 127 轮）：ignore 参数透传忽略规则（assetsIgnored/消除埋点噪声），非法/超限正则 400", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-web-compare-ignore-"));
+    const writeJob = async (name: string, rnd: string): Promise<string> => {
+      const dir = path.join(root, name);
+      await mkdir(path.join(dir, "site"), { recursive: true });
+      await mkdir(path.join(dir, "content"), { recursive: true });
+      await writeFile(path.join(dir, "site", "index.html"), "<!DOCTYPE html><html><body>同样内容</body></html>");
+      await writeFile(
+        path.join(dir, "content", "page-1.json"),
+        JSON.stringify({
+          version: 1,
+          text: "同样内容",
+          original: { text: "同样内容", stats: { elements: 1, images: 0, links: 0, shadowRoots: 0 } },
+          extractedAt: "2026-12-17T00:00:00.000Z",
+        }),
+      );
+      await writeFile(
+        path.join(dir, "archive.meta.json"),
+        JSON.stringify({
+          sourceUrl: "https://site.test/",
+          finalUrl: "https://site.test/",
+          title: "站点",
+          capturedAt: "2026-12-17T00:00:00.000Z",
+          htmlRel: "index.html",
+          pageCount: 1,
+          pages: [
+            {
+              requestedUrl: "https://site.test/",
+              finalUrl: "https://site.test/",
+              htmlRel: "index.html",
+              title: "首页",
+              httpStatus: 200,
+              content: "content/page-1.json",
+            },
+          ],
+          assets: [
+            { url: `https://site.test/hm.gif?rnd=${rnd}`, status: "ok" },
+            { url: "https://site.test/app.css", status: "ok" },
+          ],
+        }),
+      );
+      return dir;
+    };
+    try {
+      const dirA = await writeJob("job-a", "1");
+      const dirB = await writeJob("job-b", "2");
+      const { deps } = makeDeps({ resolveJobDir: (id) => (id === "job-a" ? dirA : id === "job-b" ? dirB : null) });
+      const raw = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=job-a&b=job-b"), raw.res, deps);
+      expect(raw.read().status).toBe(200);
+      const rawReport = JSON.parse(raw.read().body) as {
+        summary: { changed: boolean; assetsAdded: string[]; assetsRemoved: string[]; assetsIgnored: number };
+      };
+      expect(rawReport.summary.changed).toBe(true);
+      expect(rawReport.summary.assetsAdded).toHaveLength(1);
+      expect(rawReport.summary.assetsRemoved).toHaveLength(1);
+      expect(rawReport.summary.assetsIgnored).toBe(0);
+
+      const ignored = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=job-a&b=job-b&ignore=hm%5C.gif"), ignored.res, deps);
+      expect(ignored.read().status).toBe(200);
+      const ignoredReport = JSON.parse(ignored.read().body) as typeof rawReport;
+      expect(ignoredReport.summary.changed).toBe(false);
+      expect(ignoredReport.summary.assetsAdded).toEqual([]);
+      expect(ignoredReport.summary.assetsRemoved).toEqual([]);
+      expect(ignoredReport.summary.assetsIgnored).toBe(2);
+
+      const bad = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=job-a&b=job-b&ignore=%28"), bad.res, deps);
+      expect(bad.read().status).toBe(400);
+      expect(JSON.parse(bad.read().body).error).toContain("ignore 正则非法");
+
+      const tooLong = fakeRes();
+      await handleRequest(fakeReq("GET", `/api/compare?a=job-a&b=job-b&ignore=${"a".repeat(501)}`), tooLong.res, deps);
+      expect(tooLong.read().status).toBe(400);
+      expect(JSON.parse(tooLong.read().body).error).toContain("500");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("结构守卫：路由逻辑在 http-routes，server 只注入依赖并保留 createWebServer/兼容导出", () => {
     const read = (rel: string): string => readFileSync(path.resolve(__dirname, "../src", rel), "utf8");
     const server = read("server.ts");

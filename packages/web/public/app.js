@@ -676,7 +676,11 @@
     err.hidden = true;
     btn.disabled = true;
     btn.textContent = "对比中…";
-    fetch("/api/compare?a=" + encodeURIComponent(a) + "&b=" + encodeURIComponent(b))
+    var ignoreEl = $("compare-ignore");
+    var ignore = ignoreEl ? ignoreEl.value.trim() : "";
+    try { localStorage.setItem("kage.compare.ignore", ignore); } catch (e) { /* 隐私模式忽略 */ }
+    fetch("/api/compare?a=" + encodeURIComponent(a) + "&b=" + encodeURIComponent(b) +
+      (ignore ? "&ignore=" + encodeURIComponent(ignore) : ""))
       .then(function (r) {
         return r.json().then(function (d) { return { ok: r.ok, data: d }; });
       })
@@ -764,6 +768,12 @@
     submitJob($("url-input").value.trim());
   });
   if ($("compare-run")) $("compare-run").addEventListener("click", runCompare);
+  if ($("compare-ignore")) {
+    try {
+      var savedIgnore = localStorage.getItem("kage.compare.ignore");
+      if (savedIgnore) $("compare-ignore").value = savedIgnore;
+    } catch (e) { /* 隐私模式忽略 */ }
+  }
 
   $("to-generate").addEventListener("click", function () { showScreen(2); });
   $("to-download").addEventListener("click", function () {
