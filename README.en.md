@@ -43,7 +43,7 @@ This project is deliberately small in surface area: it is a static style/content
 
 ### What the current code can do
 
-- **Mirror route (default)**: given a public URL, save the rendered entry page + same-origin pages (Web default up to 6 pages; CLI `--pages N`, 1–50); since round 121 multi-page discovery supports `--include/--exclude` pathname regexes, `--depth` and same-origin `robots.txt` / `sitemap.xml` candidates (`--no-sitemap` to disable; crawl summary recorded in `archive.meta.json`); localize CSS/JS/images/fonts/text resources (lazy-load attributes `data-src/srcset`, inline `style url()`, SVG `<image>`, Performance resource fallback, recursive `@import` chains; since round 120 also open Shadow DOM and `adoptedStyleSheets` via declarative templates); **freeze executable scripts and inline event handlers by default** to avoid double injection into an already-rendered DOM; pass `--keep-scripts` / `ArchiveOptions.keepScripts: true` if original interaction is needed; serve locally over HTTP (`kage serve` or Web preview); links between archived pages are localized; **hard gates = resource completeness + per-page/per-viewport `verifyMirror`**: pixel similarity (default 90), broken images (including shadow roots), font errors, local request failures, **text content similarity (default 95)**, and **unlocalized remote dependency audit (`remoteDeps` must be 0)**; default verification covers 1440 desktop + 375 mobile (`--verify-viewports`, `--content-threshold`); pages over limits are linked back to the origin with explicit warnings. Since round 122, `kage compare <jobA> <jobB> [--json]` compares two completed archives locally (pages, text, assets, screenshots) for change monitoring, and `--keep-query` keys multi-page crawling/navigation by `origin+pathname+search` (default still dedupes by pathname, ignoring query); round 123 adds per-page main-viewport screenshot visual comparison (`pages[].visual`/`pagesVisualChanged`) and `--ignore-asset <regex>` to suppress dynamic beacon/version asset noise (`summary.assetsIgnored`); round 124 adds a total written-bytes budget `--max-bytes <size>` / `ArchiveOptions.maxTotalBytes` / Web env `KAGE_ARCHIVE_MAX_BYTES` (CSS + resources; overflow marked `skipped`/`超过总字节预算` and fails the resource gate); round 125 adds per-`width` `extraShots` viewport visual comparison (`pages[].extraVisuals`) and an HTML first-change preview (`pages[].htmlChange` / exported `htmlChangePreview`).
+- **Mirror route (default)**: given a public URL, save the rendered entry page + same-origin pages (Web default up to 6 pages; CLI `--pages N`, 1–50); since round 121 multi-page discovery supports `--include/--exclude` pathname regexes, `--depth` and same-origin `robots.txt` / `sitemap.xml` candidates (`--no-sitemap` to disable; crawl summary recorded in `archive.meta.json`); localize CSS/JS/images/fonts/text resources (lazy-load attributes `data-src/srcset`, inline `style url()`, SVG `<image>`, Performance resource fallback, recursive `@import` chains; since round 120 also open Shadow DOM and `adoptedStyleSheets` via declarative templates); **freeze executable scripts and inline event handlers by default** to avoid double injection into an already-rendered DOM; pass `--keep-scripts` / `ArchiveOptions.keepScripts: true` if original interaction is needed; serve locally over HTTP (`kage serve` or Web preview); links between archived pages are localized; **hard gates = resource completeness + per-page/per-viewport `verifyMirror`**: pixel similarity (default 90), broken images (including shadow roots), font errors, local request failures, **text content similarity (default 95)**, and **unlocalized remote dependency audit (`remoteDeps` must be 0)**; default verification covers 1440 desktop + 375 mobile (`--verify-viewports`, `--content-threshold`); pages over limits are linked back to the origin with explicit warnings. Since round 122, `kage compare <jobA> <jobB> [--json]` compares two completed archives locally (pages, text, assets, screenshots) for change monitoring, and `--keep-query` keys multi-page crawling/navigation by `origin+pathname+search` (default still dedupes by pathname, ignoring query); round 123 adds per-page main-viewport screenshot visual comparison (`pages[].visual`/`pagesVisualChanged`) and `--ignore-asset <regex>` to suppress dynamic beacon/version asset noise (`summary.assetsIgnored`); round 124 adds a total written-bytes budget `--max-bytes <size>` / `ArchiveOptions.maxTotalBytes` / Web env `KAGE_ARCHIVE_MAX_BYTES` (CSS + resources; overflow marked `skipped`/`超过总字节预算` and fails the resource gate); round 125 adds per-`width` `extraShots` viewport visual comparison (`pages[].extraVisuals`) and an HTML first-change preview (`pages[].htmlChange` / exported `htmlChangePreview`); round 126 adds Web API `GET /api/compare?a=<jobA>&b=<jobB>` and a "Compare two mirrors" panel on the Web home screen (lists completed S4 archive jobs only when at least two exist, renders summary/pages/extra viewports/HTML preview/assets; custom ignore patterns not yet exposed in the Web panel).
 - **Rebuild route**: capture geometry/computedStyle, transpile to static HTML/CSS, score pixel + structure fidelity, and enforce a **content integrity gate** (missing text/images/SVG/pseudo-element icons/references fail even if pixel score is high).
 - **Architecture highlights**: mirror artifacts (`archive.meta.json`, `mirror/mirror-report.json`) have a single contract in `packages/core/src/artifacts/`; Web consumes core only through `@kage/core`; archive resource downloading, content snapshots, Shadow DOM serialization, sitemap discovery, archive diff (`verify/archive-diff.ts`) and page-freeze preparation are extracted into focused testable modules; Web jobs run through a FIFO queue with a concurrency cap (`KAGE_WEB_MAX_CONCURRENCY`, default 1) and cooperative cancellation (`POST /api/jobs/:id/cancel` + `AbortSignal`, failure code `CANCELLED`).
 
@@ -116,7 +116,7 @@ Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`,
 
 ```bash
 npm run typecheck:all       # strict TypeScript for core + web
-npm test                    # 1106 unit tests / 101 files
+npm test                    # 1108 unit tests / 101 files
 npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
 npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
 npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)
@@ -140,12 +140,12 @@ packages/core/src/
   index.ts                    public API (`@kage/core`)
 packages/web/src/
   server.ts                   startup, in-memory job table, SSE subscriptions, restore, dependency wiring
-  http-routes.ts              six HTTP routes (jobs/SSE/files/download/static)
+  http-routes.ts              eight HTTP routes (jobs/SSE/files/download/compare/static)
   http-io.ts                  sendJson/readBody(1 MB)/safeResolve/decodePathComponent/serveFile
   job-runner.ts               runPipeline + artifactRel + Job/RunnableJob shapes
   job-state.ts                S0–S4/FAILED state machine
   public/                     vanilla JS workbench UI
-docs/                         numbered Chinese engineering records (01–123) + index
+docs/                         numbered Chinese engineering records (01–124) + index
 docs/en/                      maintained English current docs (hub, usage, architecture, limitations)
 ```
 
@@ -159,7 +159,7 @@ Following common GitHub practice for bilingual projects:
   - [docs/en/usage.md](docs/en/usage.md) — usage guide (translation of docs/115)
   - [docs/en/architecture.md](docs/en/architecture.md) — architecture overview (translation of docs/116)
   - [docs/en/limitations.md](docs/en/limitations.md) — boundaries & FAQ summary (English companion to docs/22)
-- Historical engineering logs (`docs/01–123`) remain in Chinese as immutable decision records; translations are not duplicated for every historical round to keep maintenance cost sane.
+- Historical engineering logs (`docs/01–124`) remain in Chinese as immutable decision records; translations are not duplicated for every historical round to keep maintenance cost sane.
 - Commands, paths, identifiers and code blocks stay identical across languages.
 
 ## Boundaries

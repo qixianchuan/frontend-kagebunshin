@@ -5,6 +5,14 @@
 
 ---
 
+## 第 126 轮：Web 任务对比——`GET /api/compare` 与工作台「对比两次镜像」面板
+
+- 背景：第 122/123/125 轮 `kage compare` 已覆盖页面/正文/资源/主视口与额外视口视觉/HTML 首个差异片段，但只能在命令行 + 手抄任务目录使用；本轮把两次归档对比接到 Web API 与工作台首屏。
+- Web API：`packages/web/src/http-routes.ts` 路由匹配前保留 `URL` 对象以读查询参数；新增 `GET /api/compare?a=<jobA>&b=<jobB>`：缺参 400 `缺少 a/b 任务 id`；`resolveJobDir` 为空 404 `任务不存在`（复用内存表 + `JOB_ID_RE`/目录检查的防穿越解析）；任一侧缺 `archive.meta.json` 409 `任务缺少镜像归档，无法对比`；正常调用 `@kage/core` `diffArchives(dirA, dirB)` 返回完整报告（默认不传忽略规则）；对比抛错 422 中文 error。`http-routes.ts` 224→245。
+- 工作台前端：`public/index.html`（297→314）在「最近任务」与 flow-strip 之间新增 `#compare` 区块（A/B 下拉 + 开始对比 + 错误框 + 结果区）；`public/app.js`（788→935）新增 `renderCompare`/`renderCompareResult`/`runCompare`——从 `GET /api/jobs` 取 `status==="S4" && (mode||"archive")==="archive"` 任务，按 `updatedAt` 降序，少于 2 个隐藏面板；默认 A=较旧一条、B=最新一条并保留用户选择，焦点在下拉内不重建 option，A===B 前端拦截提示；结果用 `textContent` 构建：摘要条（检测到/未检测到变化 + 页面增删改/视觉变化数）、入口文字/画面相似度、资源增删改/状态变化数与已忽略数、页面列表（状态标签、URL、标题变化、文字相似度、主画面、额外视口逐 width 相似度、`htmlChange` 折叠改前/改后片段）、资源变化折叠列表（前 30 项）、缺失示例；`public/style.css`（1345→1435）追加 `.compare*` 样式，保持原生 JS 无构建。
+- 测试：`packages/web/test/http-routes.test.ts` 4→6 条（新增 `GET /api/compare` 缺参 400/未知 404/缺归档 409 与两个最小镜像归档 200 返回 `summary.changed=true`/`pagesChanged`/`htmlChange` 长度断言）；`node --check packages/web/public/app.js` 通过；`typecheck:all` 绿；全量 **1108 条 / 101 文件** 全部通过；`check-docs` 18/18。
+- 文档：新增 `docs/124-第126轮Web任务对比-API与工作台对比面板.md`（编号文档 123→124 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 125 轮：归档对比增强（二）——额外视口逐一视觉对比与 HTML 变化摘要
 
 - 背景：第 123 轮已对共同页主视口做视觉对比，但（1）归档已有的 `pages[].extraShots`（如 375 移动端）未纳入 `compare`，移动端样式变化可能漏报；（2）`htmlChanged=true` 时只给哈希结论不给“哪里变了”的线索。用户说「继续」后本轮补齐。
@@ -590,6 +598,7 @@
 | 124 | `feat(第123轮): 归档对比增强（逐页截图视觉+资源忽略规则--ignore-asset）` | 代码+文档 | `121` | `kage compare` 逐页主视口截图视觉 `visual`/`pagesVisualChanged`、`--ignore-asset`/`ignoreAssetPatterns` 过滤埋点噪声与 `assetsIgnored`；1102 条/101 文件；文档 121 篇 |
 | 125 | `feat(第124轮): 归档资源总字节预算（--max-bytes/maxTotalBytes/KAGE_ARCHIVE_MAX_BYTES）` | 代码+文档 | `122` | CSS+资源写盘总字节硬预算、超出 `skipped`/`超过总字节预算`、并发预占+失败回滚、`totalBytes` 输出；1104 条/101 文件；文档 122 篇 |
 | 126 | `feat(第125轮): 归档对比增强二（额外视口视觉对比+HTML变化摘要）` | 代码+文档 | `123` | `kage compare` `extraShots` 逐视口 `extraVisuals`、`htmlChange` 首个差异片段与 `htmlChangePreview`；1106 条/101 文件；文档 123 篇 |
+| 127 | `feat(第126轮): Web任务对比（GET /api/compare + 工作台对比两次镜像面板）` | 代码+文档 | `124` | Web 对比 API（400/404/409/422/200）、首屏 `#compare` 面板（S4 镜像任务、摘要/页面/额外视口/HTML 片段/资源列表）；1108 条/101 文件；文档 124 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -601,6 +610,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 126 轮（Web 任务对比）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1106 条 / 101 文件 | **1108 条 / 101 文件** | `http-routes.test.ts` 新增 `GET /api/compare` 2 条；本轮 test 实测 |
+| 编号文档篇数 | 123 篇（01~123） | **124 篇（01~124）** | 新增 `docs/124-第126轮Web任务对比-API与工作台对比面板.md`；README/docs/README 篇数声明同步 |
+| Web 路由数 | 7 条（http-routes 224 行） | **8 条（+`GET /api/compare`，245 行）** | `http-routes.ts`；四类错误码 400/404/409/422 + 200 报告 |
+| 工作台对比 | 无 Web UI 对比入口 | **首屏 `#compare`「对比两次镜像」面板（S4 镜像任务≥2 时显示；app.js 788→935，style.css 1345→1435，index.html 297→314）** | `public/{index.html,app.js,style.css}`；`renderCompare/renderCompareResult/runCompare` |
 
 ### 2026-12-17 · 第 125 轮（归档对比增强二）
 
@@ -1122,4 +1140,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 125 轮（`kage compare` 额外视口视觉对比与 HTML 首个差异片段摘要）
+> 最后更新：2026-12-17 · 第 126 轮（Web 任务对比 API `GET /api/compare` 与工作台「对比两次镜像」面板）

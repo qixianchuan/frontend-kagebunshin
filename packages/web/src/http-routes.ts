@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { strictRelPath, checkCaptureUrl, ARCHIVE_META_FILE } from "@kage/core";
+import { strictRelPath, checkCaptureUrl, ARCHIVE_META_FILE, diffArchives } from "@kage/core";
 import { createJob, isTerminal, type JobMode, type JobState } from "./job-state.js";
 import type { Job } from "./job-runner.js";
 import { decodePathComponent, readBody, safeResolve, sendJson, serveFile } from "./http-io.js";
@@ -12,7 +12,7 @@ import { decodePathComponent, readBody, safeResolve, sendJson, serveFile } from 
  *
  * ## 边界
  *
- * 只做「请求 → 响应」的路由匹配与分发：新建/列表/详情/SSE 事件流/产物文件/zip 下载/静态前端。
+ * 只做「请求 → 响应」的路由匹配与分发：新建/列表/详情/SSE 事件流/产物文件/zip 下载/第126轮任务对比/静态前端。
  * 任务表、恢复、事件缓冲写入（emit/snapshot/writeSse）、任务 id 生成、运行器启动都由
  * `HttpRouteDeps` 注入（server 持有唯一的内存表与订阅者集合），避免路由模块自己持有全局状态。
  *
@@ -41,8 +41,10 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
   const { jobs, subscribers, jobsRoot, outDirName, emit, snapshot, makeJobId, resolveJobDir, evictOldJobs, startPipeline, writeSse } = deps;
 
   let p: string;
+  let urlObj: URL;
   try {
-    p = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`).pathname;
+    urlObj = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    p = urlObj.pathname;
   } catch {
     return sendJson(res, 400, { error: "请求行不合法" });
   }
@@ -84,6 +86,25 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       jobs: [...jobs.values()].map(snapshot),
       ...(deps.queueStats ? { queue: deps.queueStats() } : {}),
     });
+  }
+
+  // ---- GET /api/compare?a=<jobA>&b=<jobB> 两次镜像归档对比（第 126 轮） ----
+  if (req.method === "GET" && p === "/api/compare") {
+    const a = (urlObj.searchParams.get("a") ?? "").trim();
+    const b = (urlObj.searchParams.get("b") ?? "").trim();
+    if (!a || !b) return sendJson(res, 400, { error: "缺少 a/b 任务 id" });
+    const dirA = resolveJobDir(a);
+    const dirB = resolveJobDir(b);
+    if (!dirA || !dirB) return sendJson(res, 404, { error: "任务不存在" });
+    if (!existsSync(path.join(dirA, ARCHIVE_META_FILE)) || !existsSync(path.join(dirB, ARCHIVE_META_FILE))) {
+      return sendJson(res, 409, { error: "任务缺少镜像归档，无法对比" });
+    }
+    try {
+      const report = await diffArchives(dirA, dirB);
+      return sendJson(res, 200, report);
+    } catch (err) {
+      return sendJson(res, 422, { error: err instanceof Error ? err.message : "归档对比失败" });
+    }
   }
 
   // ---- GET /api/jobs/:id ----

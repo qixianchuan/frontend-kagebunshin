@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -113,6 +115,96 @@ describe("http-routes：Web 路由处理模块（第 114 轮）", () => {
     const r409 = fakeRes();
     await handleRequest(fakeReq("POST", `/api/jobs/${id}/cancel`), r409.res, deps);
     expect(r409.read().status).toBe(409);
+  });
+
+  it("GET /api/compare（第 126 轮）：缺参 400、未知任务 404、缺镜像归档 409", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-web-compare-"));
+    try {
+      const emptyDir = path.join(root, "empty-job");
+      await mkdir(emptyDir, { recursive: true });
+      const { deps } = makeDeps({
+        resolveJobDir: (id) => (id === "empty-job" ? emptyDir : null),
+      });
+      const r400 = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=empty-job"), r400.res, deps);
+      expect(r400.read().status).toBe(400);
+      expect(JSON.parse(r400.read().body).error).toContain("缺少 a/b");
+
+      const r404 = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=missing-job&b=empty-job"), r404.res, deps);
+      expect(r404.read().status).toBe(404);
+
+      const r409 = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=empty-job&b=empty-job"), r409.res, deps);
+      expect(r409.read().status).toBe(409);
+      expect(JSON.parse(r409.read().body).error).toContain("缺少镜像归档");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("GET /api/compare（第 126 轮）：两个已完成镜像任务返回 diffArchives 报告（页面/文字/HTML 摘要）", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kage-web-compare-ok-"));
+    const writeJob = async (name: string, text: string): Promise<string> => {
+      const dir = path.join(root, name);
+      await mkdir(path.join(dir, "site"), { recursive: true });
+      await mkdir(path.join(dir, "content"), { recursive: true });
+      await writeFile(path.join(dir, "site", "index.html"), `<!DOCTYPE html><html><body>${text}</body></html>`);
+      await writeFile(
+        path.join(dir, "content", "page-1.json"),
+        JSON.stringify({
+          version: 1,
+          text,
+          original: { text, stats: { elements: 1, images: 0, links: 0, shadowRoots: 0 } },
+          extractedAt: "2026-12-17T00:00:00.000Z",
+        }),
+      );
+      await writeFile(
+        path.join(dir, "archive.meta.json"),
+        JSON.stringify({
+          sourceUrl: "https://site.test/",
+          finalUrl: "https://site.test/",
+          title: "站点",
+          capturedAt: "2026-12-17T00:00:00.000Z",
+          htmlRel: "index.html",
+          pageCount: 1,
+          pages: [
+            {
+              requestedUrl: "https://site.test/",
+              finalUrl: "https://site.test/",
+              htmlRel: "index.html",
+              title: "首页",
+              httpStatus: 200,
+              content: "content/page-1.json",
+            },
+          ],
+          assets: [],
+        }),
+      );
+      return dir;
+    };
+    try {
+      const dirA = await writeJob("job-a", "旧版公告内容 首页");
+      const dirB = await writeJob("job-b", "新版公告内容 首页");
+      const { deps } = makeDeps({
+        resolveJobDir: (id) => (id === "job-a" ? dirA : id === "job-b" ? dirB : id === "job-empty" ? path.join(root, "none") : null),
+      });
+      const ok = fakeRes();
+      await handleRequest(fakeReq("GET", "/api/compare?a=job-a&b=job-b"), ok.res, deps);
+      expect(ok.read().status).toBe(200);
+      const report = JSON.parse(ok.read().body) as {
+        summary: { changed: boolean; pagesChanged: string[]; pagesVisualChanged: string[] };
+        pages: { status: string; htmlChanged: boolean; htmlChange?: { removedLength: number; addedLength: number } }[];
+      };
+      expect(report.summary.changed).toBe(true);
+      expect(report.summary.pagesChanged).toEqual(["https://site.test/"]);
+      expect(report.summary.pagesVisualChanged).toEqual([]);
+      expect(report.pages[0]).toMatchObject({ status: "changed", htmlChanged: true });
+      expect(report.pages[0]!.htmlChange?.removedLength).toBeGreaterThan(0);
+      expect(report.pages[0]!.htmlChange?.addedLength).toBeGreaterThan(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("结构守卫：路由逻辑在 http-routes，server 只注入依赖并保留 createWebServer/兼容导出", () => {

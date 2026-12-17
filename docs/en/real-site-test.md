@@ -43,6 +43,6 @@ After fixes: **142 ok / 0 failed / 0 skipped**, visual gate 100%.
 ## 4. Tests & evidence
 
 - Tests added in existing files: `cssurl-url.test.ts` (bare-domain normalization) and `archive-resources.test.ts` (empty-response predicate).
-- Full suite: **1106 tests / 101 files**; `check-docs` 18/18; `typecheck:all` green.
+- Full suite: **1108 tests / 101 files**; `check-docs` 18/18; `typecheck:all` green.
 - Chinese full record with all numbers and fixes: [docs/114](../114-第116轮真实站点落地实测与百度修复.md).
 - Usage guide: [usage.md](usage.md) · Boundaries: [limitations.md](limitations.md).

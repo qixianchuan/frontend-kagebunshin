@@ -1343,3 +1343,93 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   .mode-pick { grid-template-columns: 1fr; }
   .archive-summary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* 第 126 轮：任务对比面板（#compare） */
+.compare { margin-top: 36px; }
+.compare .section-hint { flex: 1; text-align: right; }
+.compare-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 16px;
+}
+.compare-pick label { font-size: 13px; color: var(--text-2); flex: none; }
+.compare-pick select {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .03);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+.compare-pick select:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+.compare-result { margin-top: 18px; }
+.compare-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .02);
+}
+.compare-summary strong { font-size: 16px; }
+.compare-summary.changed strong { color: var(--coral); }
+.compare-summary.same strong { color: var(--jade); }
+.compare-summary span { color: var(--text-2); font-size: 13px; }
+.compare-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 12px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.compare-pages { list-style: none; margin: 16px 0 0; padding: 0; }
+.compare-page {
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+.compare-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+}
+.compare-tag.changed { color: var(--coral); border-color: rgba(242, 114, 111, .4); }
+.compare-tag.added { color: var(--jade); border-color: rgba(70, 217, 162, .4); }
+.compare-tag.removed { color: var(--coral); opacity: .8; }
+.compare-url {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+  font-size: 13px;
+}
+.compare-bits { flex: 1 1 100%; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.compare-html, .compare-assets { flex: 1 1 100%; margin-top: 6px; font-size: 12px; color: var(--text-2); }
+.compare-html summary, .compare-assets summary { cursor: pointer; color: var(--text-2); }
+.compare-diff-before, .compare-diff-after {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .03);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.compare-diff-before { border-left: 3px solid var(--coral); }
+.compare-diff-after { border-left: 3px solid var(--jade); }
+.compare-assets ul { margin: 8px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.compare-missing { margin: 12px 0 0; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }

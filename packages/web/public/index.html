@@ -115,6 +115,23 @@
       <ul id="recent-list"></ul>
     </section>
 
+    <!-- 第 126 轮：任务对比（选择两个已完成的镜像归档，查看页面/文字/资源/画面变化） -->
+    <section class="compare" id="compare" aria-labelledby="compare-title" hidden>
+      <div class="section-head">
+        <h2 id="compare-title">对比两次镜像</h2>
+        <span class="section-hint">选择旧任务与新任务，查看页面、文字、资源与画面变化</span>
+      </div>
+      <div class="compare-pick">
+        <label for="compare-a">旧任务 A</label>
+        <select id="compare-a"></select>
+        <label for="compare-b">新任务 B</label>
+        <select id="compare-b"></select>
+        <button id="compare-run" class="secondary" type="button">开始对比</button>
+      </div>
+      <p id="compare-error" class="error-box" role="alert" hidden></p>
+      <div id="compare-result" class="compare-result" role="region" aria-live="polite" hidden></div>
+    </section>
+
     <div class="flow-strip" aria-label="生成后可以做什么">
       <div>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 2v20M6 10h3m-3 4h3m6-4h3m-3 4h2"/></svg>
