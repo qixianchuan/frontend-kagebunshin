@@ -87,6 +87,34 @@ describe("http-routes：Web 路由处理模块（第 114 轮）", () => {
     expect(started).toEqual([job]);
   });
 
+  it("POST /api/jobs/:id/cancel：未知任务 404、非终态调用 cancelJob 返回 200、终态 409", async () => {
+    const cancelled: string[] = [];
+    const { deps } = makeDeps({
+      cancelJob: (job) => {
+        cancelled.push(job.id);
+        job.message = "正在取消…";
+        return { ok: true };
+      },
+    });
+    const r404 = fakeRes();
+    await handleRequest(fakeReq("POST", "/api/jobs/nope/cancel"), r404.res, deps);
+    expect(r404.read().status).toBe(404);
+
+    const createdAt = fakeRes();
+    await handleRequest(fakeReq("POST", "/api/jobs", JSON.stringify({ url: "https://example.com/page" })), createdAt.res, deps);
+    const id = "20261217000000-abcdef12";
+    const r200 = fakeRes();
+    await handleRequest(fakeReq("POST", `/api/jobs/${id}/cancel`), r200.res, deps);
+    expect(r200.read().status).toBe(200);
+    expect(JSON.parse(r200.read().body)).toMatchObject({ id, message: "正在取消…" });
+    expect(cancelled).toEqual([id]);
+
+    deps.jobs.get(id)!.status = "S4";
+    const r409 = fakeRes();
+    await handleRequest(fakeReq("POST", `/api/jobs/${id}/cancel`), r409.res, deps);
+    expect(r409.read().status).toBe(409);
+  });
+
   it("结构守卫：路由逻辑在 http-routes，server 只注入依赖并保留 createWebServer/兼容导出", () => {
     const read = (rel: string): string => readFileSync(path.resolve(__dirname, "../src", rel), "utf8");
     const server = read("server.ts");

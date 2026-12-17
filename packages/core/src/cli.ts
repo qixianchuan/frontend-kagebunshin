@@ -164,6 +164,33 @@ function parseVerifyViewports(value: string | undefined): number[] | undefined {
   return out;
 }
 
+/** 第 121 轮：解析 --depth（最大链接深度，0~50） */
+function parseDepth(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--depth 需要 0~50 的整数，例如 --depth 1");
+  }
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 50) {
+    throw new Error(`--depth 需要 0~50 的整数，收到：${value}`);
+  }
+  return n;
+}
+
+/** 第 121 轮：解析单条路径正则旗标（--include/--exclude） */
+function parsePathPattern(value: string | undefined, flag: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error(`${flag} 需要一个路径正则，例如 ${flag} "^/docs/"`);
+  }
+  try {
+    new RegExp(value, "i");
+  } catch (e) {
+    throw new Error(`${flag} 正则非法：${e instanceof Error ? e.message : "未知错误"}`);
+  }
+  return [value];
+}
+
 /** 第 120 轮：解析 --content-threshold（0~100） */
 function parseContentThreshold(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
@@ -290,6 +317,10 @@ kage — 前端影分身之术 CLI
   --mobile <WxH>     移动端视口（默认 375x812）
   --settle <ms>      稳定等待（默认 700）
   --pages <n>        archive 同域多页抓取上限（1~50 的整数，默认 1 = 只抓入口页）
+  --include <regex>  archive 只抓路径匹配的同源链接（对 pathname 匹配；默认不限）
+  --exclude <regex>  archive 跳过路径匹配的同源链接（优先于 --include）
+  --depth <n>        archive 最大链接深度（0 = 只抓入口页；默认不限）
+  --no-sitemap       archive 多页时不尝试同源 robots.txt / sitemap.xml 候选
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --verify-viewports <list> archive 额外校验视口宽度（逗号分隔，默认 375；off/none 关闭多视口）
   --content-threshold <n>   archive 镜像文字内容相似度阈值（0~100，默认 95）
@@ -416,12 +447,21 @@ async function main(): Promise<void> {
     // 扒源码：把渲染后的 outerHTML + 全部资源原样存下来，引用路径重写为本地。
     // 与 capture（几何反推重建）是两条互补路线，见 docs/26。
     const url = requireUrl(rest[0], "kage archive <url>");
+    // 第 121 轮：CLI archive 也先识别反爬/挑战页（只拦 challenge，其它错误页仍按原逻辑归档+告警）
+    const pre = await preflight(url, 15_000);
+    if (!pre.ok && pre.blockedBy === "challenge") {
+      throw new Error(`${pre.reason}。${pre.advice}`);
+    }
     const out = await archive({
       url,
       ...(flags.out === undefined ? {} : { outRoot: flags.out }),
       ...(flags.channel === undefined ? {} : { channel: flags.channel }),
       ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
       maxPages: parsePages(flags.pages),
+      ...(flags.include === undefined ? {} : { includePaths: parsePathPattern(flags.include, "--include") }),
+      ...(flags.exclude === undefined ? {} : { excludePaths: parsePathPattern(flags.exclude, "--exclude") }),
+      ...(flags.depth === undefined ? {} : { maxDepth: parseDepth(flags.depth) }),
+      ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       ...(flags["no-verify"]
         ? { verifyViewports: [] }

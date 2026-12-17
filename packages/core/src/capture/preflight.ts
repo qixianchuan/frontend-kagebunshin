@@ -41,8 +41,8 @@ import { checkAssetUrl } from "../util/urlguard";
  * 不能说「可以采」—— 后者需要 `assessFeasibility`。
  */
 
-/** 明确不可做的原因类别（对应方法论判级树的 X/D 分项） */
-export type PreflightBlock = "http-error" | "cross-domain" | "empty-shell" | "canvas-only";
+/** 明确不可做的原因类别（对应方法论判级树的 X/D 分项；第 121 轮增加 challenge） */
+export type PreflightBlock = "http-error" | "cross-domain" | "empty-shell" | "canvas-only" | "challenge";
 
 export interface PreflightResult {
   /** 是否放行（false 表示不该继续采集） */
@@ -66,6 +66,8 @@ export interface PreflightResult {
     tagCount: number;
     /** 框架/空壳标记命中的名字 */
     shellMarkers: string[];
+    /** 第 121 轮：反爬/挑战页特征命中的名字 */
+    challengeMarkers: string[];
   };
 }
 
@@ -80,6 +82,36 @@ const SHELL_MARKERS: Array<{ name: string; re: RegExp }> = [
   { name: "ng-app", re: /ng-version=/ },
   { name: "svelte-kit", re: /sveltekit|__sveltekit/ },
 ];
+
+/** 第 121 轮：反爬/人机验证/挑战页特征（避免把正常登录表单误拦：只在页面很薄或强特征命中时拦截） */
+export const CHALLENGE_MARKERS: Array<{ name: string; re: RegExp; strong?: boolean }> = [
+  { name: "cloudflare-challenge", re: /__cf_chl_|cf-browser-verification|challenge-platform|cdn-cgi\/challenge-platform/i, strong: true },
+  { name: "cloudflare-moment", re: /just a moment\.\.\.|attention required!\s*\|\s*cloudflare|checking your browser before accessing/i },
+  { name: "akamai-denied", re: /access denied[\s\S]{0,200}reference\s*#|reference\s*#\d+\.[0-9a-f]+/i, strong: true },
+  { name: "perimeterx", re: /perimeterx|px-captcha|_pxhd|px-captcha-container/i, strong: true },
+  { name: "datadome", re: /datadome|captcha-delivery\.com|geo\.captcha-delivery/i, strong: true },
+  { name: "imperva-incapsula", re: /incapsula incident|request unsuccessful\.\s*incapsula|_incap_ses/i, strong: true },
+  { name: "google-sorry", re: /our systems have detected unusual traffic|google\.[^/]+\/sorry\/|g-recaptcha|recaptcha\/api/i, strong: true },
+  { name: "baidu-security", re: /百度安全验证|wappass\.baidu\.com\/static\/captcha|verify\.baidu\.com/i, strong: true },
+  { name: "aliyun-captcha", re: /aliyun\.com\/captcha|nc_1_n1z|滑块验证|滑动验证/i, strong: true },
+  { name: "generic-challenge", re: /人机验证|安全验证|请完成验证|verify you are human|complete the security check|checking your browser/i },
+];
+
+/** 第 121 轮：纯判定挑战页特征；强特征命中，或弱特征 + 薄页面/403/429/503 才判 challenge */
+export function detectChallenge(
+  html: string,
+  status: number | null,
+  visibleTextChars: number,
+  tagCount: number,
+): { markers: string[]; blocked: boolean } {
+  const hits = CHALLENGE_MARKERS.filter((m) => m.re.test(html));
+  const markers = hits.map((m) => m.name);
+  if (hits.length === 0) return { markers, blocked: false };
+  const strongHit = hits.some((m) => m.strong === true);
+  const blockedStatus = status === 403 || status === 429 || status === 503;
+  const thinPage = visibleTextChars < 500 && tagCount < 80;
+  return { markers, blocked: strongHit || blockedStatus || thinPage };
+}
 
 /** 去掉 script/style/注释后统计可见文本量 */
 export function visibleTextOf(html: string): string {
@@ -123,6 +155,7 @@ export function judgePreflight(input: {
   const visible = visibleTextOf(input.html);
   const tagCount = (input.html.match(/<[a-zA-Z][^>]*>/g) ?? []).length;
   const shellMarkers = SHELL_MARKERS.filter((m) => m.re.test(input.html)).map((m) => m.name);
+  const challenge = detectChallenge(input.html, input.status, visible.length, tagCount);
   const crossDomain = input.finalUrl ? !sameSite(input.requestedUrl, input.finalUrl) : false;
 
   const facts = {
@@ -133,6 +166,7 @@ export function judgePreflight(input: {
     visibleTextChars: visible.length,
     tagCount,
     shellMarkers,
+    challengeMarkers: challenge.markers,
   };
 
   // ① 网络层失败
@@ -142,6 +176,18 @@ export function judgePreflight(input: {
       blockedBy: "http-error",
       reason: `请求失败：${input.fetchError ?? "未知错误"}`,
       advice: "检查地址是否拼写正确、站点是否可达（内网地址需要能访问外网）",
+      facts,
+    };
+  }
+
+  // ② 反爬/人机验证/挑战页（第 121 轮）：403/429/503 与正常页都在 HTTP 错误判定之前识别，
+  // 否则 Cloudflare 等 403 挑战页会被归成普通 http-error，给不出「不绕过」的可行动建议。
+  if (challenge.blocked && (input.status < 400 || input.status === 403 || input.status === 429 || input.status === 503)) {
+    return {
+      ok: false,
+      blockedBy: "challenge",
+      reason: `疑似反爬/人机验证页面（命中 ${challenge.markers.join("/")}；HTTP ${input.status ?? "-"}，可见文字 ${visible.length} 字）`,
+      advice: "站点返回了验证码/挑战页，本工具不绕过；请换一个公开页面、稍后重试或用浏览器手动确认能正常访问",
       facts,
     };
   }
@@ -226,7 +272,7 @@ export function judgePreflight(input: {
 export async function preflight(
   url: string,
   timeoutMs = 15_000,
-  options: { allowLoopback?: boolean } = {},
+  options: { allowLoopback?: boolean; signal?: AbortSignal } = {},
 ): Promise<PreflightResult> {
   const guard = checkAssetUrl(url, { allowLoopback: options.allowLoopback });
   if (!guard.ok) {
@@ -241,6 +287,9 @@ export async function preflight(
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onAbort = (): void => ctrl.abort();
+  if (options.signal?.aborted) ctrl.abort();
+  else options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const res = await fetch(url, {
       redirect: "follow",
@@ -264,6 +313,7 @@ export async function preflight(
     });
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
   }
 }
 

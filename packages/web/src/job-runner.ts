@@ -9,9 +9,11 @@ import {
   verifyMirror,
   summarizeArchive,
   ARCHIVE_META_FILE,
+  isAbortError,
+  throwIfAborted,
   type VerifyReport,
 } from "@kage/core";
-import { failureFor, transition, type JobState, type StepRecord } from "./job-state.js";
+import { failureFor, isTerminal, transition, type JobState, type StepRecord } from "./job-state.js";
 
 /**
  * Web 工作台的任务运行器（第 112 轮从 server.ts 抽出）。
@@ -32,6 +34,10 @@ export interface RunnableJob extends JobState {
   running: boolean;
   /** 该 job 的磁盘目录（jobs/<id>），采集完成后确定 */
   jobDir?: string;
+  /** 第 121 轮：取消标记（内部，不进入对外快照） */
+  cancelRequested?: boolean;
+  /** 第 121 轮：当前运行的取消控制器（内部，不进入对外快照） */
+  abort?: AbortController;
 }
 
 /**
@@ -92,10 +98,14 @@ export async function runPipeline<J extends RunnableJob>(
   cfg: JobRunnerConfig,
   emit: (job: J) => void,
 ): Promise<void> {
-  if (job.running) return;
+  if (job.running || job.cancelRequested || isTerminal(job.status)) return;
   job.running = true;
+  const abort = job.abort ?? new AbortController();
+  job.abort = abort;
+  const signal = abort.signal;
 
   const push = (to: JobState["status"], patch: Partial<JobState>): void => {
+    if (isTerminal(job.status)) return;
     const r = transition(job, to, patch);
     if (r.ok) Object.assign(job, r.state);
     else job.message = `[内部] ${r.error}`;
@@ -123,7 +133,8 @@ export async function runPipeline<J extends RunnableJob>(
     // 还给了「97.4 综合评分（优秀）」—— 用户会拿 404 当成果交付。
     // CLI 早在 R70 就有这道守卫，Web 这条流水线绕过了它，于是同一个库里两条路径的
     // 判定不一致。这里复用之，错误页在启动浏览器之前就被拦下。
-    const pre = await preflight(job.url, 15_000, { allowLoopback: cfg.allowLoopback });
+    const pre = await preflight(job.url, 15_000, { allowLoopback: cfg.allowLoopback, signal });
+    throwIfAborted(signal);
     if (!pre.ok) {
       stepEnd(false, pre.reason);
       throw new Error(`${pre.reason}。${pre.advice}`);
@@ -141,6 +152,7 @@ export async function runPipeline<J extends RunnableJob>(
         allowLoopback: cfg.allowLoopback,
         maxPages: cfg.archiveMaxPages,
         assetLimit: cfg.archiveAssetLimit,
+        signal,
         onProgress: (msg) => {
           const clean = msg.replace(/\s+/g, " ").trim().slice(0, 120);
           if (clean && clean !== lastProgress) {
@@ -150,6 +162,7 @@ export async function runPipeline<J extends RunnableJob>(
         },
       });
       job.jobDir = arc.dir;
+      throwIfAborted(signal);
       const archivedOk = arc.assets.filter((a) => a.status === "ok").length;
       stepEnd(true, `${archivedOk} 个资源`);
       push("S2", { message: `镜像抓取完成：${arc.pages.length} 页、${archivedOk} 个资源、${arc.rewrite.totalRefs} 处引用`, singlePage: true });
@@ -157,7 +170,8 @@ export async function runPipeline<J extends RunnableJob>(
 
       push("S3", { message: "正在校验资源完整性与原站画面一致性…" });
       stepStart("verify");
-      const mirror = await verifyMirror(arc.dir, { channel: process.env.KAGE_CHANNEL || "chrome" });
+      const mirror = await verifyMirror(arc.dir, { channel: process.env.KAGE_CHANNEL || "chrome", signal });
+      throwIfAborted(signal);
       const summary = summarizeArchive(arc, mirror);
       stepEnd(summary.gate.pass, summary.gate.pass ? "资源与画面均完整" : summary.gate.failures.join("；").slice(0, 140));
 
@@ -183,6 +197,7 @@ export async function runPipeline<J extends RunnableJob>(
       channel: process.env.KAGE_CHANNEL || "chrome",
       allowLoopback: cfg.allowLoopback,
     });
+    throwIfAborted(signal);
     stepEnd(true, `${cap.result.nodes.length} 个节点`);
 
     // 采集完成 → S2。顺带判「是否单屏」：scrollHeight ≤ 1.2 个视口视为单屏。
@@ -201,13 +216,17 @@ export async function runPipeline<J extends RunnableJob>(
     // Web 与 CLI 从 R23 起都默认启用 flow（混排文字方案 D）。
     // KAGE_FLOW=0 仅用于排查/做 A/B 对照，不是产品默认值。
     const flowOn = process.env.KAGE_FLOW !== "0";
+    throwIfAborted(signal);
     const built = await runBuild({ jobDir: cap.dir, flow: flowOn });
+    throwIfAborted(signal);
     stepEnd(true, `${built.renderedCount} 个元素`);
     push("S3", { message: `生成完成：${built.renderedCount} 个元素，正在比对还原度…` });
 
     // ---- 比对（仍在 S3，比对完进 S4）----
     stepStart("verify");
+    throwIfAborted(signal);
     const verify = await verifyJob(cap.dir, { channel: process.env.KAGE_CHANNEL || "chrome" });
+    throwIfAborted(signal);
     stepEnd(true, `还原度 ${verify.score}`);
 
     const report: VerifyReport = verify.report;
@@ -240,18 +259,24 @@ export async function runPipeline<J extends RunnableJob>(
     // 记录 jobDir，下载/预览要用
     job.jobDir = cap.dir;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const cancelled = isAbortError(err) || signal.aborted;
+    const msg = cancelled ? "任务已取消" : err instanceof Error ? err.message : String(err);
     // 判断失败阶段：看最后一个 step
     const last = job.steps[job.steps.length - 1]?.step ?? "capture";
     const stage = last === "build" ? "build" : last === "verify" ? "verify" : "capture";
     if (job.steps.length) stepEnd(false, msg.slice(0, 160));
-    const r = transition(job, "FAILED", {
-      message: `失败：${msg.split("\n")[0]!.slice(0, 120)}`,
-      failure: failureFor(stage, `${stage.toUpperCase()}_FAILED`, msg.split("\n")[0]!.slice(0, 200)),
-    });
-    if (r.ok) Object.assign(job, r.state);
-    emit(job);
+    if (!isTerminal(job.status)) {
+      const r = transition(job, "FAILED", {
+        message: cancelled ? "已取消" : `失败：${msg.split("\n")[0]!.slice(0, 120)}`,
+        failure: cancelled
+          ? failureFor(stage, "CANCELLED", "任务已取消")
+          : failureFor(stage, `${stage.toUpperCase()}_FAILED`, msg.split("\n")[0]!.slice(0, 200)),
+      });
+      if (r.ok) Object.assign(job, r.state);
+      emit(job);
+    }
   } finally {
     job.running = false;
+    delete job.abort;
   }
 }

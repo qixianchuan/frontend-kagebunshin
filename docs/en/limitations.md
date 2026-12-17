@@ -21,7 +21,9 @@
 | Shadow DOM | Round 120 captures **open** Shadow DOM and `adoptedStyleSheets` into Declarative Shadow DOM templates (`<template shadowrootmode="open">`) that render even with frozen scripts; nested shadow roots and `delegatesFocus` are preserved. **Closed shadow roots are not exposed by browsers and cannot be captured**; cross-origin stylesheets whose `cssRules` are unreadable are skipped. |
 | Content similarity boundary | Content similarity compares normalized visible text (document + open shadow roots) via character-bigram Dice; it runs on the main viewport only (mobile viewport checks pixels/resources). Dynamic timestamps/random numbers/carousels can lower the score; tune with `--content-threshold`. |
 | Network diagnostics | `xhr/fetch/eventsource/websocket/ping/beacon` and `other`-type requests are excluded from the resource gate; 204 or 2xx responses with `Content-Length: 0` (tracking pixels) are also ignored. 404/5xx and explicit HTML-referenced broken resources remain visible as failures. |
-| Auth/anti-bot | Login, CAPTCHA, payment, search interactions and anti-bot pages are not bypassed or guaranteed. Public static content/styles only. |
+| Auth/anti-bot | Login, CAPTCHA, payment, search interactions and anti-bot pages are not bypassed or guaranteed. Public static content/styles only. Since round 121 preflight classifies common challenge pages (Cloudflare, Baidu security verification, Akamai, PerimeterX, DataDome, Imperva, Google sorry/reCAPTCHA, Aliyun slider; weak markers only on thin pages or 403/429/503) as `blockedBy="challenge"` with an explicit non-bypass message; custom WAF pages that miss markers are handled by later failures. No CAPTCHA or anti-bot is bypassed. |
+| Multi-page discovery | Round 121 adds `--include/--exclude` pathname regexes, `--depth`, and same-origin `robots.txt`/`sitemap.xml` candidates (max 5 sitemaps, one index level, `--no-sitemap` disables); dedupe remains `origin+pathname` ignoring query (pages differing only by query are still limited to the first); multi-level sitemapindex, query variants and total byte budget are not implemented. |
+| Web queue / cancel | Round 121: serial FIFO queue by default (`KAGE_WEB_MAX_CONCURRENCY` 1–8), `POST /api/jobs/:id/cancel` cancels queued jobs immediately and running jobs cooperatively via `AbortSignal` (`failure.code="CANCELLED"`); cancellation is checked at preflight/archive/verify checkpoints, so an in-flight `page.goto`/screenshot/rebuild capture call is not interrupted instantly; half-written job directories are not deleted. |
 | Snapshot fidelity | Default frozen scripts means dynamic DOM changes after load are not replayed; animations/transitions are frozen before capture; lazy content that only appears after specific interactions may be missed. |
 
 ## 3. Rebuild route boundaries
@@ -40,7 +42,7 @@
 ## 5. Security & operational limits
 
 - SSRF protection: `checkAssetUrl` rejects private/loopback/metadata addresses by default; explicit trial mode (`KAGE_TRIAL_ALLOW_LOOPBACK=1` / `npm run web:trial`) only allows loopback, still blocking other private/metadata addresses.
-- Web server: loopback bind by default; `/files/:id/*` strictly resolves inside the job directory; request body limited to 1 MB; job table LRU capped at 100 terminal jobs.
+- Web server: loopback bind by default; `/files/:id/*` strictly resolves inside the job directory; request body limited to 1 MB; job table LRU capped at 100 terminal jobs; job queue concurrency defaults to 1 (`KAGE_WEB_MAX_CONCURRENCY` 1–8).
 - Tool directory/path safety: writes sanitize Windows-invalid characters/device names/long paths; archive writes and reference rewrites enforce path boundaries.
 - Browser: local Chrome/Edge required (`npx playwright install chromium` if missing).
 

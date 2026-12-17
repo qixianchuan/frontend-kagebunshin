@@ -95,6 +95,42 @@ describe("judgePreflight · 硬拦截（R70）", () => {
     expect(r.ok).toBe(false);
     expect(r.blockedBy).toBe("canvas-only");
   });
+
+  it("反爬挑战页（Cloudflare 强特征）→ 拦截 challenge 并给出不绕过提示", () => {
+    const html = `<html><head><title>Just a moment...</title></head><body><div id="challenge-platform"></div><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>`;
+    const r = J({ requestedUrl: "https://x.com", status: 200, finalUrl: "https://x.com", html });
+    expect(r.ok).toBe(false);
+    expect(r.blockedBy).toBe("challenge");
+    expect(r.reason).toContain("反爬/人机验证");
+    expect(r.advice).toContain("不绕过");
+    expect(r.facts.challengeMarkers).toContain("cloudflare-challenge");
+  });
+
+  it("百度安全验证薄页 → 拦截 challenge；正常登录页出现“验证码”但有正文 → 放行不误拦", () => {
+    const baidu = `<html><head><title>百度安全验证</title></head><body>百度安全验证<script>window._risk=1</script></body></html>`;
+    const r = J({ requestedUrl: "https://x.com", status: 200, finalUrl: "https://x.com", html: baidu });
+    expect(r.ok).toBe(false);
+    expect(r.blockedBy).toBe("challenge");
+    expect(r.facts.challengeMarkers).toContain("baidu-security");
+
+    const normalLogin = richHtml.replace("</body>", `<form><p>登录后查看订单，请输入手机验证码：</p><input name="code"></form></body>`);
+    const ok = J({ requestedUrl: "https://x.com", status: 200, finalUrl: "https://x.com", html: normalLogin });
+    expect(ok.ok).toBe(true);
+    expect(ok.blockedBy).toBeNull();
+  });
+
+  it("薄页 + 弱挑战特征 或 403/429 + 挑战特征 → 拦截 challenge", () => {
+    const weakThin = `<html><body><p>请完成验证</p><script>var a=1</script></body></html>`;
+    const r1 = J({ requestedUrl: "https://x.com", status: 200, finalUrl: "https://x.com", html: weakThin });
+    expect(r1.ok).toBe(false);
+    expect(r1.blockedBy).toBe("challenge");
+    expect(r1.facts.challengeMarkers).toContain("generic-challenge");
+
+    const statusThin = `<html><body><script>document.title="Just a moment..."</script></body></html>`;
+    const r2 = J({ requestedUrl: "https://x.com", status: 403, finalUrl: "https://x.com", html: statusThin });
+    expect(r2.ok).toBe(false);
+    expect(r2.blockedBy).toBe("challenge");
+  });
 });
 
 describe("judgePreflight · 放行与提示（R70）", () => {

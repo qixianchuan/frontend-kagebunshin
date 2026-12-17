@@ -11,6 +11,7 @@ import { autoScrollFully } from "../util/scroll";
 import { waitForSettle } from "../util/settle";
 import { isInsideDir, strictRelPath } from "../util/pathsafe";
 import { compareContentSnapshots, parseContentSnapshot, type ContentSnapshot } from "../util/content";
+import { abortError, isAbortError, throwIfAborted } from "../util/abort";
 import type {
   MirrorContentReport,
   MirrorPageReport,
@@ -49,6 +50,8 @@ export interface MirrorVerifyOptions {
   /** 文字内容相似度阈值（0~100，默认 95；原站无内容快照时跳过） */
   contentThreshold?: number;
   allowLoopback?: boolean;
+  /** 第 121 轮：协作取消信号 */
+  signal?: AbortSignal;
 }
 
 type PageMetrics = Omit<MirrorPageReport, "htmlRel" | "sourceUrl" | "extraViewports">;
@@ -194,8 +197,9 @@ async function verifyOneViewport(
   threshold: number,
   contentThreshold: number,
   localBase: string,
-  opts: { viewportWidth: number; viewportHeight: number; originalContent?: ContentSnapshot | null },
+  opts: { viewportWidth: number; viewportHeight: number; originalContent?: ContentSnapshot | null; signal?: AbortSignal },
 ): Promise<PageMetrics> {
+  throwIfAborted(opts.signal);
   const page = await context.newPage();
   const failedLocal: string[] = [];
   const isLocal = (u: string): boolean => u.startsWith(localBase);
@@ -222,7 +226,9 @@ async function verifyOneViewport(
     // 第 111 轮：先冻动画再滚动/settle（保持镜像侧原节奏），画前再 decode 图片 + 两帧 rAF
     await injectFreezeStyle(page);
     await autoScrollFully(page).catch(() => {});
+    throwIfAborted(opts.signal);
     await waitForSettle(page, { floorMs: 400, capMs: 12_000 }).catch(() => {});
+    throwIfAborted(opts.signal);
     await freezePageForScreenshot(page, { injectStyle: false });
 
     // 第 120 轮：提取镜像页可见文字/DOM 统计（只对主视口做文字一致性校验）
@@ -233,6 +239,7 @@ async function verifyOneViewport(
 
     await mkdir(path.dirname(mirrorAbs), { recursive: true }).catch(() => {});
     await page.screenshot({ path: mirrorAbs, fullPage: true, timeout: 60_000 });
+    throwIfAborted(opts.signal);
 
     const diag = (await page.evaluate(`(() => {
       // 第 120 轮：document.images 不含 open Shadow DOM，逐 root 统计（含声明式 shadow）
@@ -332,6 +339,7 @@ export async function verifyMirror(
   const dir = path.resolve(jobDir);
   const threshold = clampPercent(options.threshold, 90);
   const contentThreshold = clampPercent(options.contentThreshold, 95);
+  throwIfAborted(options.signal);
   let htmlRel = "index.html";
   const mirrorDir = path.join(dir, "mirror");
   await mkdir(mirrorDir, { recursive: true }).catch(() => {});
@@ -501,6 +509,7 @@ export async function verifyMirror(
 
     const pageReports: MirrorPageReport[] = [];
     for (let i = 0; i < checks.length; i++) {
+      throwIfAborted(options.signal);
       const c = checks[i]!;
       const isEntry = i === 0;
       let shotPath = entryShotPath;
@@ -537,7 +546,7 @@ export async function verifyMirror(
           threshold,
           contentThreshold,
           localBase,
-          { viewportWidth: originalPng.width, viewportHeight: 900, originalContent },
+          { viewportWidth: originalPng.width, viewportHeight: 900, originalContent, signal: options.signal },
         );
         const pr = basePageReport(c.htmlRel);
         Object.assign(pr, primary);
@@ -549,6 +558,7 @@ export async function verifyMirror(
         // 第 120 轮：额外视口逐页校验（旧任务没有 extraShots 时跳过）
         const extras: MirrorViewportReport[] = [];
         for (const ex of c.extraShots) {
+          throwIfAborted(options.signal);
           const exShotAbs = path.join(dir, ex.shotRel);
           let exPng: PNG;
           try {
@@ -579,6 +589,7 @@ export async function verifyMirror(
                 viewportWidth: ex.width,
                 viewportHeight: ex.width <= 480 ? 812 : 900,
                 originalContent: null,
+                signal: options.signal,
               },
             );
             const { content: _ignoredContent, ...rest } = m;
@@ -589,6 +600,7 @@ export async function verifyMirror(
               pr.pass = false;
             }
           } catch (e) {
+            if (options.signal?.aborted || isAbortError(e)) throw abortError();
             const msg = e instanceof Error ? e.message.split("\n")[0]!.slice(0, 120) : "未知错误";
             const ev = baseViewportReport(ex.width);
             ev.failures.push(`校验异常：${msg}`);
@@ -600,6 +612,7 @@ export async function verifyMirror(
         if (extras.length > 0) pr.extraViewports = extras;
         pageReports.push(pr);
       } catch (e) {
+        if (options.signal?.aborted || isAbortError(e)) throw abortError();
         const msg = e instanceof Error ? e.message.split("\n")[0]!.slice(0, 120) : "未知错误";
         if (isEntry) throw e;
         const pr = basePageReport(c.htmlRel);
@@ -639,6 +652,7 @@ export async function verifyMirror(
     }
     return await save(report);
   } catch (e) {
+    if (options.signal?.aborted || isAbortError(e)) throw abortError();
     report.verified = false;
     report.failures.push(`镜像校验异常：${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 120) : "未知错误"}`);
     report.pass = false;

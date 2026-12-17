@@ -24,6 +24,7 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 | Page snapshot primitives | `capture/page-snapshot.ts` (65) | `injectFreezeStyle` / `waitForImagesDecoded` / `waitForPaintFrames` / `freezePageForScreenshot`, shared by archive screenshot, mirror verification and rebuild verification |
 | Content snapshot | `capture/page-content.ts` (70) | Round 120: visible text (including open Shadow DOM) + DOM stats extraction, shared by archive (`content/page-N.json`) and mirror verification |
 | Shadow DOM serialization | `capture/shadow-dom.ts` (92) | Round 120: clones DOM and emits `<template shadowrootmode="open">` for open `shadowRoot`, injects `adoptedStyleSheets` CSS into template `<style>` / cloned `<head>` |
+| Sitemap discovery | `capture/sitemap.ts` (192) | Round 121: parses same-origin `robots.txt` / `sitemap.xml` (one sitemapindex level, HTML-page filtering), feeds multi-page BFS candidates |
 | Artifact contract | `artifacts/types.ts` (252)<br>`artifacts/store.ts` (267)<br>`artifacts/summary.ts` (137) | Single source for `ArchiveMetaFile` / `MirrorVerifyReport` / `ArchiveSummary`; meta/mirror read/write, untrusted JSON normalization (incl. content/remoteDeps/extraViewports), completed-job recovery validation (realpath boundary check); `summarizeArchive` gate aggregation |
 | Mirror verification | `verify/mirror-verify.ts` (650) | Serves `site/` over local HTTP, per-page/per-viewport pixelmatch against original screenshots, broken images (including shadow roots)/fonts/local failed request diagnostics, text content similarity gate and remoteDeps audit; outputs `mirror/` renders/diffs and `mirror-report.json` |
 | Rebuild verification | `verify/verify.ts` (621) | Renders rebuilt output, region scoring, structure/content integrity gates, unrecoverable-region exclusion |
@@ -37,7 +38,8 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 | Startup & state host | `server.ts` (411) | Env/config, in-memory job table + eviction, SSE subscriber map, disk restore `restoreCompletedJobsFromDisk`, dependency wiring, `createWebServer/listenWebServer` |
 | Routes | `http-routes.ts` (205) | Six routes: `POST/GET /api/jobs`, `GET /api/jobs/:id`, SSE `/events`, `/files/:id/*`, `/api/jobs/:id/download` (archive/rebuild zip), static frontend with restrained SPA fallback; dependencies injected via `HttpRouteDeps` |
 | HTTP I/O | `http-io.ts` (91) | `sendJson`, `readBody` (1 MB limit + `HttpError(413)`), `safeResolve` (strictly inside jobDir), `decodePathComponent`, `serveFile` |
-| Job runner | `job-runner.ts` (257) | `JobRunnerConfig`, `Job/RunnableJob`, `runPipeline(job, cfg, emit)` (preflight → archive/capture → verifyMirror/verifyJob → S1–S4/FAILED), `artifactRel`, `readFidelity` |
+| Job queue | `job-queue.ts` (107) | Round 121: concurrency cap, FIFO waiting, queue-position callbacks, cancel queued jobs, `stats()`; releases slot even when start rejects |
+| Job runner | `job-runner.ts` (282) | `JobRunnerConfig`, `Job/RunnableJob`, `runPipeline(job, cfg, emit)` (preflight → archive/capture → verifyMirror/verifyJob → S1–S4/FAILED), cooperative cancellation (`abort`/`signal`/`failure.code=CANCELLED`, round 121), `artifactRel`, `readFidelity` |
 | Job state machine | `job-state.ts` (220) | S0–S4/FAILED transition whitelist, `createJob`, `failureFor` two exits, step record types; reuses `ArchiveSummary/IntegrityGate` from `@kage/core` |
 | Frontend | `public/` (index.html/app.js/style.css) | Vanilla JS five-screen workbench: submit, capture report, build/verify, result/download, error exits; SSE-driven state comes only from backend |
 
@@ -107,7 +109,7 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 
 ## 5. Test and guard map
 
-- **Unit tests**: `npm test` (1078 tests / 96 files). Structure guards include:
+- **Unit tests**: `npm test` (1094 tests / 99 files). Structure guards include:
   - `core-public-api.test.ts`: `@kage/core` exports same references; Web forbids deep core imports; core never references Web;
   - `mirror-summary.test.ts` / `archive-artifact-contract.test.ts`: gate/recovery contracts and Web no longer hand-writes parsing;
   - `archive-resources.test.ts` / `page-snapshot.test.ts`: resource graph boundaries, freeze order/frame count and structure guards;

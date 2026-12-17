@@ -388,6 +388,12 @@
     $("progress-msg").textContent = job.message || "—";
     $("job-url").textContent = job.url || "";
     $("scan-url").textContent = job.url || "";
+    var canCancel = job.status !== "S4" && job.status !== "FAILED";
+    if ($("act-cancel")) {
+      $("act-cancel").hidden = !canCancel;
+      $("act-cancel").disabled = !canCancel || job.message === "正在取消…";
+      $("act-cancel").textContent = job.message === "正在取消…" ? "正在取消…" : "取消任务";
+    }
     syncElapsed(job);
     // 失败时收起扫描台：都失败了还在扫，会让人以为任务还在跑
     $("scanner").hidden = job.status === "FAILED";
@@ -644,6 +650,17 @@
     // 通用兜底：回到输入屏换一个页面（与后端 actionFallback 文案一致）
     $("new-job").click();
   });
+  if ($("act-cancel")) {
+    $("act-cancel").addEventListener("click", function () {
+      var job = state.current;
+      if (!job || !job.id) return;
+      this.disabled = true;
+      this.textContent = "正在取消…";
+      fetch("/api/jobs/" + encodeURIComponent(job.id) + "/cancel", { method: "POST" }).catch(function () {
+        /* SSE 会推送最终状态；失败时由用户再次点击重试 */
+      });
+    });
+  }
 
   var wipe = $("wipe");
   var wipeRange = $("wipe-range");

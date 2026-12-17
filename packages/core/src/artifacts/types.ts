@@ -171,7 +171,23 @@ export interface ArchiveMetaFile {
   rewrite: ArchiveRewriteSummary;
   /** 第 120 轮：重写后仍未本地化（保留远程 URL）的引用 URL（最多 50 条） */
   remoteDeps?: MirrorRemoteDepsReport;
+  /** 第 121 轮：多页发现摘要（旧任务或单页归档可能没有） */
+  crawl?: ArchiveCrawlSummary;
   note: string;
+}
+
+/** 第 121 轮：多页发现/过滤摘要 */
+export interface ArchiveCrawlSummary {
+  /** 最大深度限制；null 表示不限深度 */
+  maxDepth: number | null;
+  /** 从 sitemap 注入并通过过滤的候选数 */
+  sitemapSeeds: number;
+  /** 被 include/exclude 规则过滤掉的同源链接数 */
+  filterSkipped: number;
+  /** 因超过 maxDepth 跳过的链接数 */
+  depthSkipped: number;
+  /** 达到 maxPages 时队列里剩余的站内链接数 */
+  remaining: number;
 }
 
 /** 第 120 轮：单页主视口 + 额外视口校验明细；顶层字段仍描述入口页以兼容旧 UI */

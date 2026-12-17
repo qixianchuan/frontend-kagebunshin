@@ -193,6 +193,14 @@ export function createJob(id: string, url: string, now: string = new Date().toIS
  * 而不是笼统「请重试」——笼统的建议等于没建议。
  */
 export function failureFor(stage: "capture" | "build" | "verify", code: string, reason: string): JobState["failure"] {
+  if (code === "CANCELLED") {
+    return {
+      code,
+      reason,
+      actionRetry: "重新提交该地址即可再次排队",
+      actionFallback: "无需处理；任务已停止，不会继续占用资源",
+    };
+  }
   const retry = "检查 URL 是否可公开访问，确认后重新提交";
   switch (stage) {
     case "capture":

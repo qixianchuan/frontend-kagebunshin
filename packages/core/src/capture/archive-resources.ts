@@ -3,6 +3,7 @@ import path from "node:path";
 import { checkAssetUrl } from "../util/urlguard";
 import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
+import { abortError, isAbortError, throwIfAborted } from "../util/abort";
 
 /**
  * 镜像归档的资源图下载器（第 110 轮从 capture/archive.ts 抽出）。
@@ -62,6 +63,8 @@ export interface ArchiveResourceInput {
   /** 告警收集数组（会直接 push，与 archive.ts 共用同一份 warnings） */
   warnings: string[];
   log?: (msg: string) => void;
+  /** 第 121 轮：协作取消信号 */
+  signal?: AbortSignal;
 }
 
 export interface ArchiveResourceOutput {
@@ -118,22 +121,30 @@ async function fetchAttempt(
   referer: string,
   ua: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string }> {
+  throwIfAborted(signal);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onAbort = (): void => ctrl.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const res = await fetch(url, {
       headers: { "User-Agent": ua, Referer: referer },
       signal: ctrl.signal,
       redirect: "follow",
     });
+    if (signal?.aborted) throw abortError();
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const buf = Buffer.from(await res.arrayBuffer());
+    if (signal?.aborted) throw abortError();
     return { ok: true, buf, contentType: res.headers.get("content-type") ?? undefined };
   } catch (e) {
+    if (signal?.aborted || isAbortError(e)) throw abortError();
     return { ok: false, error: e instanceof Error ? e.message.slice(0, 120) : String(e) };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -153,13 +164,16 @@ async function fetchOne(
   ua: string,
   timeoutMs = 15000,
   allowLoopback = false,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number }> {
+  throwIfAborted(signal);
   const guard = checkAssetUrl(url, { allowLoopback });
   if (!guard.ok) return { ok: false, error: guard.reason ?? "目标地址被拒绝", attempts: 0 };
   const maxAttempts = 2;
   let last: { ok: boolean; error?: string } = { ok: false, error: "未执行" };
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const r = await fetchAttempt(url, referer, ua, timeoutMs);
+    throwIfAborted(signal);
+    const r = await fetchAttempt(url, referer, ua, timeoutMs, signal);
     if (r.ok) return { ...r, attempts: attempt };
     last = r;
     if (!isRetryableAssetError(r.error)) return { ...r, attempts: attempt };
@@ -221,7 +235,9 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     localRelFor,
     warnings,
   } = input;
+  const signal = input.signal;
   const log = input.log ?? (() => {});
+  throwIfAborted(signal);
 
   // ---- external CSS 原文 + 其内部资源引用 ----
   const assets: ResourceAssetEntry[] = [];
@@ -229,6 +245,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   const cssExtraRefs: string[] = [];
   const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
   for (const href of cssLinks) {
+    throwIfAborted(signal);
     const guard = checkAssetUrl(href, { allowLoopback });
     if (!guard.ok) {
       warnings.push(`CSS 跳过（${href}）：${guard.reason ?? "被拒"}`);
@@ -237,15 +254,19 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
+    const onAbort = (): void => ctrl.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await fetch(href, { headers: { "User-Agent": ua, Referer: finalUrl }, signal: ctrl.signal });
       clearTimeout(timer);
+      if (signal?.aborted) throw abortError();
       if (!res.ok) {
         warnings.push(`CSS 抓取失败 HTTP ${res.status}：${href}`);
         assets.push({ url: href, kind: "style", status: "fail", error: `HTTP ${res.status}` });
         continue;
       }
       const text = await res.text();
+      if (signal?.aborted) throw abortError();
       if (!text) {
         // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
         warnings.push(`CSS 空响应，跳过：${href}`);
@@ -261,8 +282,11 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: Buffer.byteLength(text, "utf8") });
     } catch (e) {
       clearTimeout(timer);
+      if (signal?.aborted || isAbortError(e)) throw abortError();
       warnings.push(`CSS 抓取异常（${href}）：${e instanceof Error ? e.message.slice(0, 80) : ""}`);
       assets.push({ url: href, kind: "style", status: "fail", error: e instanceof Error ? e.message.slice(0, 80) : "异常" });
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -304,13 +328,14 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     for (;;) {
       // 队列是动态增长的：用 qi 游标在「当前」长度内取任务；取不到且无在途任务则退出
       if (qi >= queue.length) return;
+      throwIfAborted(signal);
       const t = queue[qi++]!;
       if (processed >= assetLimit) {
         assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过资源上限" });
         continue;
       }
       processed++;
-      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback);
+      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal);
       if (r.ok && r.buf && r.buf.length > 0) {
         const rel = localRelFor(t.url);
         const w = await writeAssetSafely(siteDir, rel, r.buf);
@@ -356,11 +381,13 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   };
   // 并发 worker 会各自因 queue 暂时为空而退出；用轮询把新增任务消化完
   for (let round = 0; round < 50; round++) {
+    throwIfAborted(signal);
     const before = qi;
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
     if (qi >= queue.length) break; // 队列已耗尽
     if (qi === before) break; // 没有进展，防死循环
   }
+  throwIfAborted(signal);
 
   return { assets, cssLocalMap, cssDownloaded };
 }

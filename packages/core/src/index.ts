@@ -37,7 +37,9 @@ export {
 } from "./pipeline";
 export { archive, type ArchiveOptions, type ArchiveResult } from "./capture/archive";
 export { verifyMirror } from "./verify/mirror-verify";
-export { preflight, type PreflightResult, type PreflightBlock } from "./capture/preflight";
+export { preflight, detectChallenge, type PreflightResult, type PreflightBlock } from "./capture/preflight";
+export { discoverSitemapUrls, parseSitemapXml, looksLikeHtmlPageUrl } from "./capture/sitemap";
+export { abortError, throwIfAborted, isAbortError } from "./util/abort";
 export { summarizeArchive } from "./artifacts/summary";
 export {
   ARCHIVE_META_FILE,

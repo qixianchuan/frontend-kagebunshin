@@ -53,6 +53,32 @@ describe("job-runner：Web 任务运行器（第 112 轮）", () => {
     expect(job.running).toBe(true);
   });
 
+  it("已设置 cancelRequested 的任务不启动（排队中取消的竞态保护）", async () => {
+    const job = makeJob("https://example.com/");
+    job.cancelRequested = true;
+    const emitted: string[] = [];
+    await runPipeline(job, cfg, (j) => emitted.push(j.status));
+    expect(emitted).toEqual([]);
+    expect(job.status).toBe("S0");
+    expect(job.running).toBe(false);
+  });
+
+  it("运行前已 abort：真实走 S1→FAILED，code=CANCELLED、message=已取消，不再走普通失败出路", async () => {
+    const job = makeJob("https://example.com/");
+    const ctrl = new AbortController();
+    ctrl.abort();
+    job.abort = ctrl;
+    const emitted: string[] = [];
+    await runPipeline(job, cfg, (j) => emitted.push(j.status));
+    expect(emitted).toEqual(["S1", "FAILED"]);
+    expect(job.status).toBe("FAILED");
+    expect(job.message).toBe("已取消");
+    expect(job.failure?.code).toBe("CANCELLED");
+    expect(job.failure?.actionRetry).toContain("重新提交");
+    expect(job.running).toBe(false);
+    expect(job.abort).toBeUndefined();
+  });
+
   it("兼容导出与结构守卫：server 只做 HTTP/任务表，运行逻辑在 job-runner 且配置由 server 注入", () => {
     expect(artifactRelFromServer).toBe(artifactRel);
     expect(artifactRel("/job", "/job/out/zh-CN/index.html")).toBe("out/zh-CN/index.html");

@@ -30,6 +30,10 @@ export interface HttpRouteDeps {
   resolveJobDir: (id: string) => string | null;
   evictOldJobs: () => void;
   startPipeline: (job: Job) => void;
+  /** 第 121 轮：取消任务（排队中立即终止；运行中触发协作取消），返回是否受理 */
+  cancelJob?: (job: Job) => { ok: boolean; error?: string };
+  /** 第 121 轮：队列状态（可选，列表接口附带） */
+  queueStats?: () => { maxConcurrent: number; active: number; queued: number };
   writeSse: (res: ServerResponse, seq: number, payload: unknown) => void;
 }
 
@@ -76,7 +80,10 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
 
   // ---- GET /api/jobs 列表 ----
   if (req.method === "GET" && p === "/api/jobs") {
-    return sendJson(res, 200, { jobs: [...jobs.values()].map(snapshot) });
+    return sendJson(res, 200, {
+      jobs: [...jobs.values()].map(snapshot),
+      ...(deps.queueStats ? { queue: deps.queueStats() } : {}),
+    });
   }
 
   // ---- GET /api/jobs/:id ----
@@ -85,6 +92,18 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     const job = jobs.get(mJob[1]!);
     if (!job) return sendJson(res, 404, { error: "任务不存在" });
     return sendJson(res, 200, snapshot(job));
+  }
+
+  // ---- POST /api/jobs/:id/cancel 取消任务（第 121 轮） ----
+  const mCancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(p);
+  if (req.method === "POST" && mCancel) {
+    const job = jobs.get(mCancel[1]!);
+    if (!job) return sendJson(res, 404, { error: "任务不存在" });
+    if (isTerminal(job.status)) return sendJson(res, 409, { error: "任务已结束，无法取消" });
+    if (!deps.cancelJob) return sendJson(res, 501, { error: "当前服务未启用取消能力" });
+    const r = deps.cancelJob(job);
+    if (!r.ok) return sendJson(res, 409, { error: r.error ?? "当前无法取消" });
+    return sendJson(res, 200, { id: job.id, status: job.status, message: job.message });
   }
 
   // ---- GET /api/jobs/:id/events SSE ----

@@ -5,6 +5,16 @@
 
 ---
 
+## 第 121 轮：多页发现增强、Web 任务队列/取消与挑战页识别
+
+- 背景：第 120 轮完成 P0 质量门后，路线图 P1 三项仍缺：多页只跟 `<a href>` 无法 include/exclude/深度/sitemap；Web 无队列/并发上限/取消；反爬挑战页被归为普通 http-error 或直接归档；用户说「继续」按 P1 推进。
+- 多页发现：新增 `packages/core/src/capture/sitemap.ts`（`parseSitemapXml`/`looksLikeHtmlPageUrl`/`discoverSitemapUrls`，robots.txt → sitemap.xml，一层 sitemapindex 最多 5 个 sitemap、2MB/5s、SSRF 守卫、仅同源 HTML 页面）；`ArchiveOptions` 新增 `includePaths/excludePaths`（pathname 不区分大小写正则，非法即报错）、`maxDepth`（入口链接 depth=1）、`useSitemap`（默认 true，仅 maxPages>1；入口链接优先、sitemap 候选追加）与 `signal`；`archive.meta.json` 新增 `crawl: ArchiveCrawlSummary`；warnings 报过滤/深度跳过数量；CLI 新增 `--include/--exclude/--depth/--no-sitemap`。
+- Web 队列/并发/取消：新增 `packages/web/src/job-queue.ts`（`JobQueue`：并发上限、FIFO、位置回调、取消排队、start 抛错释放槽位）；server 读 `KAGE_WEB_MAX_CONCURRENCY`（1~8，默认 1）并通过 JobQueue 启动任务；排队任务 S0 message `排队中：前面还有 N 个任务（并发上限 M）`；`GET /api/jobs` 附带 `queue` 统计；新增 `POST /api/jobs/:id/cancel`（排队立即 FAILED/CANCELLED；运行中 abort 协作取消；终态 409）；server snapshot 剔除内部 `cancelRequested/abort`。
+- 协作取消：新增 `packages/core/src/util/abort.ts`（abortError/throwIfAborted/isAbortError）；`archive`、`downloadArchiveResources`（CSS/资源 fetch 监听 abort）、`preflight`、`verifyMirror`、`runArchive`/`ArchiveRequest` 支持 `signal`；`job-runner` 在 preflight/归档/校验关键点 `throwIfAborted`，取消时 `FAILED` + `failure.code="CANCELLED"` + `message="已取消"` + 取消专用两出路；`runPipeline` 对 cancelRequested/终态竞态直接返回；前端屏 2 新增「取消任务」按钮（`#act-cancel`）。
+- 挑战页识别：`PreflightBlock` 新增 `"challenge"`，`facts.challengeMarkers`；导出 `detectChallenge`/`CHALLENGE_MARKERS`：Cloudflare/Akamai/PerimeterX/DataDome/Imperva/Google sorry/百度安全验证/阿里云滑块等强特征直接拦；`Just a moment...` 等弱特征仅在薄页面（<500 字且 <80 标签）或 HTTP 403/429/503 时拦；正常登录页含「验证码」不误拦；在 HTTP 错误判定前识别 403/429/503 挑战页；Web 走 preflight，CLI archive 只对 `challenge` 提前抛错。
+- 测试：新增 `sitemap-crawl-r121.test.ts`（6：sitemap 解析/过滤/发现纯函数 4 + 过滤深度/sitemap 集成 2）、`preflight.test.ts` +3、`job-queue.test.ts`（3）、`jobs-queue-r121.test.ts`（1 真实服务集成）、`http-routes.test.ts` +1、`job-runner.test.ts` +2；全量 **1094 条 / 99 文件** 全部通过；Web 100 条通过；typecheck:all 绿；check-docs 18/18。
+- 文档：新增 `docs/119-第121轮多页发现增强-任务队列取消-挑战页识别.md`（编号文档 118→119 篇）；同步 README/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 120 轮：镜像内容完整性门、多视口校验与 Shadow DOM 采集
 
 - 背景：第 119 轮后对「程序还需提升么」的评估确认三处直接盲区：像素相似度不证明文字完整、离线副本仍可能保留远程依赖、单视口 + light DOM 覆盖不足；用户要求「按你的思路推进，可以一次性弄完么」，本轮一次性完成 P0 三项。
@@ -537,7 +547,8 @@
 | 118 | `docs(第117轮): 文档提升轮（使用指南+架构总览）` | 文档 | `116` | 新增 docs/115 使用指南、docs/116 架构总览；README 顶部 30 秒上手+百度实测入口；docs/README 阅读路径/维护规则重写；无代码变更 |
 | 119 | `docs(第118轮): 中英文双语文档（GitHub通用做法）` | 文档 | `116` | 新增 README.en.md + docs/en/{README,usage,architecture,limitations}.md；中英文顶部语言切换；历史中文记录不逐轮翻译；无代码变更 |
 | 120 | `docs(第119轮): 文档提升二（双语文档门禁+英文补全）` | 文档 | `117` | check-docs 15→18 项（英文内链/语言切换互链/docs/en 无孤儿）；新增 docs/en/real-site-test.md 与 docs/114 英文切换；文档 117 篇 |
-| 121 | `feat(第120轮): 镜像内容一致性+多视口校验+ShadowDOM采集` | 代码+文档 | `118` | 内容门（Dice≥95）、remoteDeps 离线审计、默认 1440/375 多视口校验、open Shadow DOM/adoptedStyleSheets 声明式采集；1076 条/96 文件；文档 118 篇 |
+| 121 | `feat(第120轮): 镜像内容一致性+多视口校验+ShadowDOM采集` | 代码+文档 | `118` | 内容门（Dice≥95）、remoteDeps 离线审计、默认 1440/375 多视口校验、open Shadow DOM/adoptedStyleSheets 声明式采集；1078 条/96 文件；文档 118 篇 |
+| 122 | `feat(第121轮): 多页发现增强+Web队列取消+挑战页识别` | 代码+文档 | `119` | sitemap/include-exclude/depth、Web JobQueue 并发上限+取消 API/AbortSignal、preflight challenge 识别；1094 条/99 文件；文档 119 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -549,6 +560,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 121 轮（多页发现/队列取消/挑战页）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1078 条 / 96 文件 | **1094 条 / 99 文件** | 新增 sitemap 6、preflight 3、job-queue 3、jobs-queue 集成 1、http-routes 1、job-runner 2；本轮 test 实测 |
+| 编号文档篇数 | 118 篇（01~118） | **119 篇（01~119）** | 新增 `docs/119-第121轮多页发现增强-任务队列取消-挑战页识别.md`；README/docs/README 篇数声明同步 |
+| 多页发现 | `<a href>` BFS + maxPages | **+ includePaths/excludePaths（pathname 正则）+ maxDepth + 同源 sitemap 候选（默认开，maxPages>1）+ `crawl` 摘要** | `archive.ts`/`sitemap.ts`；CLI `--include/--exclude/--depth/--no-sitemap` |
+| Web 任务调度 | POST 立即启动，无并发/取消 | **JobQueue 串行排队默认并发 1（`KAGE_WEB_MAX_CONCURRENCY` 1~8）；`POST /api/jobs/:id/cancel`；协作 AbortSignal；`failure.code=CANCELLED`** | `web/job-queue.ts`/`server.ts`/`http-routes.ts`/`job-runner.ts`/`util/abort.ts` |
+| 预检分类 | http-error/cross-domain/empty-shell/canvas-only | **+ challenge（反爬/人机验证挑战页；403/429/503 在 http-error 前识别）** | `preflight.ts` `detectChallenge`/`CHALLENGE_MARKERS`；CLI archive 也拦 challenge |
 
 ### 2026-12-17 · 第 120 轮（镜像内容完整性/多视口/Shadow DOM）
 
@@ -1024,4 +1045,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 120 轮（镜像内容完整性、多视口校验与 Shadow DOM 采集）
+> 最后更新：2026-12-17 · 第 121 轮（多页发现增强、Web 任务队列/取消、挑战页识别）

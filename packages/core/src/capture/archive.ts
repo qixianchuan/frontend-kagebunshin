@@ -12,6 +12,8 @@ import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, ass
 import { downloadArchiveResources, isIgnorableEmptyResponse } from "./archive-resources";
 import { extractPageContent } from "./page-content";
 import { serializeDocumentWithShadowDom } from "./shadow-dom";
+import { discoverSitemapUrls } from "./sitemap";
+import { isAbortError, throwIfAborted } from "../util/abort";
 import type { ContentSnapshot } from "../util/content";
 import type { ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
@@ -69,6 +71,16 @@ export interface ArchiveOptions {
    * 并把指向已抓页面的链接改写成产物内相对路径。
    */
   maxPages?: number;
+  /** 第 121 轮：include 路径正则（对同源 URL 的 pathname 匹配；不传 = 全部允许） */
+  includePaths?: string[];
+  /** 第 121 轮：exclude 路径正则（优先于 include；命中即跳过） */
+  excludePaths?: string[];
+  /** 第 121 轮：最大链接深度（入口页 depth=0，入口页链接 depth=1；不传 = 不限） */
+  maxDepth?: number;
+  /** 第 121 轮：是否用同源 robots.txt / sitemap.xml 补充候选页（默认 true；仅 maxPages>1 时生效） */
+  useSitemap?: boolean;
+  /** 第 121 轮：协作取消信号（Web 任务取消用；归档在关键节点检查并抛出 AbortError） */
+  signal?: AbortSignal;
   /**
    * 是否保留原站脚本（第 107 轮）。默认 false = 冻结脚本：
    * outerHTML 已是脚本执行后的 DOM 快照，移除可执行 <script>/on* 处理器可避免
@@ -486,6 +498,24 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const settleMs = options.settleMs ?? 900;
   const assetLimit = options.assetLimit ?? 400;
   const maxPages = Math.max(1, Math.min(50, Math.floor(options.maxPages ?? 1)));
+  // 第 121 轮：多页发现过滤/深度（正则非法直接报错，避免静默忽略用户写的规则）
+  const compilePathRules = (patterns: readonly string[] | undefined, label: string): RegExp[] =>
+    (patterns ?? []).map((p) => {
+      try {
+        return new RegExp(p, "i");
+      } catch (e) {
+        throw new Error(`${label} 正则非法（${p}）：${e instanceof Error ? e.message : "未知错误"}`);
+      }
+    });
+  const includeRules = compilePathRules(options.includePaths, "includePaths");
+  const excludeRules = compilePathRules(options.excludePaths, "excludePaths");
+  const depthLimit =
+    options.maxDepth === undefined || !Number.isFinite(options.maxDepth)
+      ? null
+      : Math.max(0, Math.floor(options.maxDepth));
+  const useSitemap = options.useSitemap !== false;
+  const signal = options.signal;
+  throwIfAborted(signal);
   // 第 120 轮：主视口 + 额外校验视口（默认增加移动 375）；范围校验防止传入异常尺寸
   const extraWidths = [
     ...new Set(
@@ -547,12 +577,15 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       isEntry: boolean,
       pageNo: number,
     ): Promise<PageCapture | null> => {
+      throwIfAborted(signal);
       log(isEntry ? `打开 ${targetUrl} …` : `抓取站内页面 ${targetUrl} …`);
       const resp = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
+      throwIfAborted(signal);
       // 等待网络尽量空闲（SPA 资源），但设上限，不让慢站卡死
       await page.waitForLoadState("networkidle", { timeout: isEntry ? 12000 : 6000 }).catch(() => {
         if (isEntry) warnings.push("networkidle 等待超时（SPA 懒加载常见），按 domcontentloaded 继续");
       });
+      throwIfAborted(signal);
       await page.evaluate(() => document.fonts?.ready).catch(() => {});
       const scrollRes = await autoScrollFully(page);
       if (isEntry && !scrollRes.scrollable) {
@@ -661,6 +694,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
 
     const firstPage = await capturePage(checked.href, true, 1);
     if (!firstPage) throw new Error("入口页抓取失败");
+    throwIfAborted(signal);
     const pages: PageCapture[] = [firstPage];
     const finalUrl = firstPage.finalUrl;
     const title = firstPage.title;
@@ -680,7 +714,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       warnings.push("预热路由 chunk 时部分点击失败（不影响静态内容）");
     });
 
-    // ---- 第 103 轮：同域多页 BFS（maxPages>1 时）----
+    // ---- 第 103 轮：同域多页 BFS；第 121 轮加 include/exclude、maxDepth 与 sitemap 候选 ----
+    const crawlSummary = {
+      maxDepth: depthLimit,
+      sitemapSeeds: 0,
+      filterSkipped: 0,
+      depthSkipped: 0,
+      remaining: 0,
+    };
     if (maxPages > 1) {
       const seenKeys = new Set<string>();
       const addKey = (u: string): void => {
@@ -695,38 +736,87 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       };
       addKey(firstPage.requestedUrl);
       addKey(firstPage.finalUrl);
-      const queue: string[] = [];
-      const enqueueLinks = (links: readonly string[]): void => {
-        for (const l of links) {
-          let u: URL;
-          try { u = new URL(l); } catch { continue; }
-          if (u.origin !== siteOrigin) continue;
-          u.hash = "";
-          const key = `${u.origin}${u.pathname}`;
-          if (seenKeys.has(key)) continue;
-          seenKeys.add(key);
-          queue.push(u.href);
-        }
+      const queue: Array<{ url: string; depth: number }> = [];
+      const matchesRules = (u: URL): boolean => {
+        const pathname = u.pathname || "/";
+        if (excludeRules.some((re) => re.test(pathname))) return false;
+        if (includeRules.length > 0 && !includeRules.some((re) => re.test(pathname))) return false;
+        return true;
       };
-      enqueueLinks(firstPage.links);
-      let failures = 0;
-      while (pages.length < maxPages && queue.length > 0) {
-        const next = queue.shift()!;
+      const considerUrl = (raw: string, depth: number): boolean => {
+        let u: URL;
         try {
-          const snap = await capturePage(next, false, pages.length + 1);
-          if (snap) {
-            pages.push(snap);
-            enqueueLinks(snap.links);
-          } else failures++;
-        } catch (e) {
-          failures++;
-          warnings.push(`站内页面抓取失败（${next}）：${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 80) : "未知错误"}`);
+          u = new URL(raw);
+        } catch {
+          return false;
+        }
+        if (u.origin !== siteOrigin) return false;
+        u.hash = "";
+        const key = `${u.origin}${u.pathname}`;
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        if (!matchesRules(u)) {
+          crawlSummary.filterSkipped++;
+          return false;
+        }
+        if (depthLimit !== null && depth > depthLimit) {
+          crawlSummary.depthSkipped++;
+          return false;
+        }
+        queue.push({ url: u.href, depth });
+        return true;
+      };
+      const enqueueLinks = (links: readonly string[], parentDepth: number): void => {
+        for (const l of links) considerUrl(l, parentDepth + 1);
+      };
+      enqueueLinks(firstPage.links, 0);
+      // 第 121 轮：sitemap 候选追加到入口链接之后（入口链接优先）；
+      // 只把同源候选按 maxPages/过滤规则入队，失败/404 静默不影响主流程。
+      if (useSitemap && siteOrigin && (depthLimit === null || depthLimit >= 1)) {
+        try {
+          const sm = await discoverSitemapUrls(siteOrigin, { allowLoopback, userAgent: ua });
+          let seeded = 0;
+          for (const u of sm.urls) {
+            if (considerUrl(u, 1)) seeded++;
+          }
+          crawlSummary.sitemapSeeds = seeded;
+          if (sm.sitemapsFetched > 0 && sm.urls.length > 0) {
+            log(`  sitemap 发现 ${sm.urls.length} 个同源候选（通过过滤入队 ${seeded}）`);
+          }
+        } catch {
+          /* sitemap 不可用不影响主流程 */
         }
       }
+      let failures = 0;
+      while (pages.length < maxPages && queue.length > 0) {
+        throwIfAborted(signal);
+        const next = queue.shift()!;
+        try {
+          const snap = await capturePage(next.url, false, pages.length + 1);
+          if (snap) {
+            pages.push(snap);
+            enqueueLinks(snap.links, next.depth);
+          } else failures++;
+        } catch (e) {
+          if (isAbortError(e)) throw e;
+          failures++;
+          warnings.push(`站内页面抓取失败（${next.url}）：${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 80) : "未知错误"}`);
+        }
+      }
+      crawlSummary.remaining = queue.length;
       if (queue.length > 0) {
         warnings.push(`达到页数上限 ${maxPages}，还有 ${queue.length} 个站内链接未抓取（指向它们的链接会保留原站 URL）`);
       }
-      log(`  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${queue.length}`);
+      if (crawlSummary.filterSkipped > 0) {
+        warnings.push(`include/exclude 规则过滤掉 ${crawlSummary.filterSkipped} 个同源链接`);
+      }
+      if (crawlSummary.depthSkipped > 0) {
+        warnings.push(`超过最大深度 ${depthLimit} 跳过 ${crawlSummary.depthSkipped} 个链接`);
+      }
+      log(
+        `  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${queue.length}` +
+          (crawlSummary.sitemapSeeds > 0 ? `，sitemap 入队 ${crawlSummary.sitemapSeeds}` : ""),
+      );
     }
 
     // 多页的资源引用并集（任务、CSS、内联样式）
@@ -739,6 +829,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     for (const [u, kind] of netSeen) tasks.push({ url: u, kind });
     log(`  HTML 引用 ${htmlRefCount} + 网络捕获 ${netSeen.size}`);
 
+    throwIfAborted(signal);
     // ---- 资源图下载（external CSS + 递归依赖队列；第 110 轮抽到 archive-resources.ts）----
     const resourceResult = await downloadArchiveResources({
       siteDir,
@@ -753,6 +844,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       localRelFor,
       warnings,
       log,
+      ...(signal ? { signal } : {}),
     });
     const assets = resourceResult.assets;
     const cssLocalMap = resourceResult.cssLocalMap;
@@ -887,6 +979,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       warnings,
       rewrite: rewriteSummary,
       remoteDeps,
+      crawl: crawlSummary,
       note:
         "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图（主视口+额外校验视口）+ 资源按原站目录结构镜像到 site/ + 引用相对化" +
         " + open Shadow DOM/adoptedStyleSheets 声明式序列化" +

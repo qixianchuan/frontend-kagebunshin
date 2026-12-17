@@ -38,7 +38,9 @@ npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected
 - The input accepts `www.baidu.com` or a full URL.
 - Progress is pushed over SSE: preflight → capture → resource download → mirror verification → done.
 - The result shows “resource completeness + visual pages checked/passed”; you can preview and download a zip.
-- Web mirror defaults: up to **6 pages / 800 assets**, configurable via `KAGE_ARCHIVE_MAX_PAGES` (1–50) and `KAGE_ARCHIVE_ASSET_LIMIT` (1–5000).
+- Web jobs default to a **serial FIFO queue** (round 121; `KAGE_WEB_MAX_CONCURRENCY` 1–8, default 1); queued jobs stay `S0` with message `排队中：前面还有 N 个任务（并发上限 M）`; `GET /api/jobs` also returns `queue: { maxConcurrent, active, queued }`.
+- Screen 2 has a **Cancel task** button (`POST /api/jobs/:id/cancel`): queued jobs become `FAILED` immediately; running jobs abort cooperatively via `AbortSignal` and end as `FAILED` with `failure.code="CANCELLED"`; cancelling a terminal job returns 409.
+- Mirror jobs by default use up to **6 pages / 800 assets**, configurable via `KAGE_ARCHIVE_MAX_PAGES` (1–50) and `KAGE_ARCHIVE_ASSET_LIMIT` (1–5000).
 - Authorized local trial: `npm run trial:r84` + `npm run web:trial` (only loopback is additionally allowed; other private/metadata addresses remain blocked).
 
 ## 3. Common CLI options
@@ -49,6 +51,10 @@ npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected
 | `--channel chrome\|msedge` | Use local browser; leave empty to use bundled chromium |
 | `--viewport <WxH>` | Viewport, default `1440x900` |
 | `--pages <n>` | Same-origin multi-page limit 1–50, default 1 (entry page only) |
+| `--include <regex>` | Round 121: only crawl same-origin links whose pathname matches (default no limit) |
+| `--exclude <regex>` | Round 121: skip same-origin links whose pathname matches (takes precedence over include) |
+| `--depth <n>` | Round 121: max link depth 0–50 (entry depth=0, entry links depth=1; default unlimited) |
+| `--no-sitemap` | Round 121: do not try same-origin `robots.txt` / `sitemap.xml` candidates in multi-page mode |
 | `--keep-scripts` | Keep original scripts/interactions; default **freezes scripts** (snapshot was already executed; avoids double injection and beacons) |
 | `--verify-viewports <list\|off>` | Round 120: extra verification viewport widths, comma-separated (default `375`); `off`/`none` disables; `--no-verify` also skips extra viewports |
 | `--content-threshold <0-100>` | Round 120: mirror text content similarity threshold, default 95 |
@@ -81,8 +87,9 @@ Key fields in `archive.meta.json`:
 - `assets[]`: `url / kind / status(ok|fail|skipped) / localPath / error`;
 - `rewrite`: `totalRefs / failedDownload / htmlRewritten / htmlKeptRemote / cssFilesRewritten / anchors*`;
 - `remoteDeps`: `{ count, urls }` — unlocalized references still kept as remote URLs (not counted as failedDownload);
+- `crawl` (round 121): `{ maxDepth, sitemapSeeds, filterSkipped, depthSkipped, remaining }` multi-page discovery/filter summary;
 - `pages[]`: `url / finalUrl / htmlRel / title / httpStatus / shot` + `extraShots?: { width, shot }[]` + `content?: "content/page-N.json"`;
-- `warnings[]`: networkidle timeout, unsettled page, no scrollable area, screenshot failures, etc.
+- `warnings[]`: networkidle timeout, unsettled page, no scrollable area, screenshot failures, filter/depth skip counts, etc.
 
 Key fields in `mirror/mirror-report.json`:
 
@@ -113,7 +120,9 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 | Similarity is 98% but the gate fails? | Default pixel threshold is 90 and text content threshold is 95; read `failures`: text may be missing (content similarity < 95) or `remoteDeps` may list unlocalized remote URLs; dynamic time/carousel/Canvas/WebGL may differ — rerun or tune `--settle` / `--content-threshold` |
 | Mobile styles fail? | Since round 120 the default also captures and verifies a 375 mobile viewport (`pages[].extraViewports` / `mirror/viewports/375/...`); look for failures starting with `子视口 375px`; use `--verify-viewports 375,768` to add viewports or `off` to disable |
 | Web Components / Shadow DOM sites? | Round 120 captures open Shadow DOM and `adoptedStyleSheets` as Declarative Shadow DOM templates (works with frozen scripts); closed shadow roots are not accessible to browsers, so they cannot be captured |
-| The page needs login / CAPTCHA / strong anti-bot | Not bypassed or promised; public pages only |
+| The page needs login / CAPTCHA / strong anti-bot | Not bypassed or promised; public pages only. Since round 121 preflight detects common challenge pages as `blockedBy="challenge"` (Cloudflare, Baidu security verification, Akamai, PerimeterX, DataDome, Imperva, Google sorry/reCAPTCHA, Aliyun slider etc.) and explains that they are not bypassed; CLI archive also fails early on challenge pages |
+| Only want a section / want to skip admin pages? | Use `--include "^/docs/"`, `--exclude "secret|admin"` (case-insensitive regex on pathname) and `--depth 1`; `archive.meta.json` records `crawl` counts; same-origin sitemap candidates are appended automatically (`--no-sitemap` disables) |
+| Multiple Web jobs stuck / want to abort? | Round 121 Web defaults to a serial queue (`KAGE_WEB_MAX_CONCURRENCY` 1–8); queued jobs show `排队中：前面还有 N 个任务`; click **Cancel task** or call `POST /api/jobs/:id/cancel` (queued cancels immediately; running cancels cooperatively at the next critical checkpoint and ends with `failure.code="CANCELLED"`) |
 | Need to edit text/styles for further development | Mirror artifacts are static compressed copies with low editability; use the rebuild route `kage build` for clean editable structure (with some fidelity loss) |
 
 ## 7. Choosing a route

@@ -18,7 +18,8 @@ export { artifactRel } from "./job-runner.js";
 import { sendJson, HttpError } from "./http-io.js";
 export { safeResolve, decodePathComponent } from "./http-io.js";
 import { handleRequest, type HttpRouteDeps } from "./http-routes.js";
-import { STATUS_LABEL, isTerminal, type JobState } from "./job-state.js";
+import { JobQueue } from "./job-queue.js";
+import { STATUS_LABEL, isTerminal, transition, failureFor, type JobState } from "./job-state.js";
 
 /**
  * D10 + D11 + D12 的服务器：单进程、内存任务表、SSE 推进度、文件系统存产物。
@@ -50,6 +51,8 @@ function envInt(name: string, fallback: number, min: number, max: number): numbe
 }
 const ARCHIVE_MAX_PAGES = envInt("KAGE_ARCHIVE_MAX_PAGES", 6, 1, 50);
 const ARCHIVE_ASSET_LIMIT = envInt("KAGE_ARCHIVE_ASSET_LIMIT", 800, 1, 5000);
+/** 第 121 轮：Web 任务并发上限（默认 1 = 串行队列，避免连点多个任务各起一个 Chromium） */
+const MAX_CONCURRENCY = envInt("KAGE_WEB_MAX_CONCURRENCY", 1, 1, 8);
 
 /** 第 112 轮：任务运行器配置（环境变量在 server 入口统一读取，运行器本身不读全局） */
 const RUNNER_CONFIG: JobRunnerConfig = {
@@ -318,11 +321,13 @@ function emit(job: Job): void {
  * 保留 `events`/`running` 原有的剔除逻辑。
  */
 function snapshot(job: Job): JobState {
-  const { events: _e, running: _r, jobDir: _d, recovered: _h, ...rest } = job;
+  const { events: _e, running: _r, jobDir: _d, recovered: _h, cancelRequested: _c, abort: _a, ...rest } = job;
   void _e;
   void _r;
   void _d;
   void _h;
+  void _c;
+  void _a;
   return rest as JobState;
 }
 
@@ -340,6 +345,45 @@ function writeSse(res: ServerResponse, seq: number, payload: unknown): void {
 
 // ---------------- 路由处理（第 114 轮迁到 http-routes.ts） ----------------
 
+// ---------------- 任务队列（第 121 轮：并发上限 + 排队 + 取消） ----------------
+
+const jobQueue = new JobQueue<Job>({
+  maxConcurrent: MAX_CONCURRENCY,
+  start: (job) => runPipeline(job, RUNNER_CONFIG, emit),
+  shouldStart: (job) => !job.cancelRequested && !isTerminal(job.status),
+  onQueued: (job, position) => {
+    if (isTerminal(job.status)) return;
+    const ahead = jobQueue.stats().active + position - 1;
+    const r = transition(job, "S0", {
+      message: `排队中：前面还有 ${ahead} 个任务（并发上限 ${MAX_CONCURRENCY}）`,
+    });
+    if (r.ok) Object.assign(job, r.state);
+    emit(job);
+  },
+});
+
+/** 取消任务：排队中的立即移除并标记失败（CANCELLED）；运行中的置取消标记 + 触发协作取消 */
+function cancelJob(job: Job): { ok: boolean; error?: string } {
+  if (isTerminal(job.status)) return { ok: false, error: "任务已结束，无法取消" };
+  if (job.cancelRequested) return { ok: true };
+  job.cancelRequested = true;
+  jobQueue.cancel(job.id);
+  if (!job.running && job.status === "S0") {
+    const r = transition(job, "FAILED", {
+      message: "已取消",
+      failure: failureFor("capture", "CANCELLED", "任务已取消"),
+    });
+    if (r.ok) Object.assign(job, r.state);
+    emit(job);
+    return { ok: true };
+  }
+  job.abort?.abort();
+  const r = transition(job, job.status, { message: "正在取消…" });
+  if (r.ok) Object.assign(job, r.state);
+  emit(job);
+  return { ok: true };
+}
+
 /** 路由处理依赖：server 持有内存任务表/订阅者集合与恢复逻辑，通过 deps 注入 http-routes */
 const HTTP_ROUTE_DEPS: HttpRouteDeps = {
   jobs,
@@ -352,8 +396,10 @@ const HTTP_ROUTE_DEPS: HttpRouteDeps = {
   resolveJobDir,
   evictOldJobs,
   startPipeline: (job) => {
-    void runPipeline(job, RUNNER_CONFIG, emit);
+    jobQueue.enqueue(job);
   },
+  cancelJob,
+  queueStats: () => jobQueue.stats(),
   writeSse,
 };
 
