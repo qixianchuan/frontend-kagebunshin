@@ -30,6 +30,17 @@ export interface RunnableJob extends JobState {
   jobDir?: string;
 }
 
+/**
+ * Web 内存任务表的完整任务形状（第 114 轮归到任务运行器模块，server / http-routes 共用）。
+ * 在 RunnableJob 之上增加 SSE 事件缓冲与恢复标记。
+ */
+export interface Job extends RunnableJob {
+  /** SSE 事件缓冲，供断线重连补发（seq 之后的） */
+  events: Array<{ seq: number; payload: unknown }>;
+  /** 磁盘恢复的任务不再具有原 SSE 事件序列，首次连接需发恢复快照。 */
+  recovered?: boolean;
+}
+
 export interface JobRunnerConfig {
   /** 产物根目录（jobs/） */
   jobsRoot: string;

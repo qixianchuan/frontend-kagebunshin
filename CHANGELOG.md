@@ -5,6 +5,15 @@
 
 ---
 
+## 第 114 轮：Web 路由处理抽取
+
+- 背景：docs/111 将「可拆 server.ts 路由 handle」列为后续项。server.ts 仍把约 170 行路由匹配（新建/列表/详情/SSE/files/download/静态）与任务表/订阅者/恢复逻辑混在一起。
+- 新增 `packages/web/src/http-routes.ts`（207 行）：迁入 6 条路由与安全规则（POST /api/jobs 校验+建任务+emit+异步启动；GET 列表/详情；SSE 补发/订阅/终态关闭；/files/:id/* 经 safeResolve 收紧到 jobDir；download archive/rebuild 两种 zip；静态入口与克制 SPA 兜底）；导出 `HttpRouteDeps` + `handleRequest(req,res,deps)`，不持有全局状态、不 import createServer、不直接调 runPipeline。
+- `Job` 完整形状（含 events/recovered）迁到 `packages/web/src/job-runner.ts`（242→253 行）供 server 与 http-routes 共用。
+- `packages/web/src/server.ts`（575→406 行）：删除本地 handle；新增 `HTTP_ROUTE_DEPS` 注入任务表/订阅者/emit/snapshot/makeJobId/resolveJobDir/evictOldJobs/startPipeline/writeSse；createWebServer 调 `handleRequest(req,res,HTTP_ROUTE_DEPS)`，错误处理语义不变；清理 IncomingMessage import；保留全部兼容导出。
+- 测试：新增 `packages/web/test/http-routes.test.ts` 3 条（非法 URL 400 不建任务；合法 URL 201 建任务+emit+启动；结构守卫）；定向 4 文件 26 条通过；Web 生命周期/SSE/zip/状态机 4 文件 33 条通过；全量 **1062 条 / 93 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/112-第114轮Web路由处理抽取.md`。
+- 架构后续（可选）：补 core 公共入口导出；评估归档/镜像 settle 参数差异；配置集中化（收益有限）；见 `docs/112` 第四节。
+
 ## 第 113 轮：Web HTTP I/O 原语抽取
 
 - 背景：docs/110 指出 server.ts 仍含 HTTP 路由与 I/O 细节；第 113 轮先抽无业务状态的安全/协议原语，不搬路由处理。
@@ -462,6 +471,7 @@
 | 112 | `refactor(第111轮): 页面冻结快照原语统一` | 重构 | `109` | NO_ANIM_CSS/图片 decode/两帧 rAF 抽到 `capture/page-snapshot.ts`；归档/镜像校验/重建校验共用；镜像校验补齐两帧等待；1052 单测 |
 | 113 | `refactor(第112轮): Web任务运行器抽取` | 重构 | `110` | `runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 注入；server.ts 837→646 行；1055 单测 |
 | 114 | `refactor(第113轮): Web HTTP I/O原语抽取` | 重构 | `111` | `sendJson`/`readBody`/`safeResolve`/`decodePathComponent`/`serveFile` 抽到 `web/http-io.ts`；server.ts 646→575 行；1059 单测 |
+| 115 | `refactor(第114轮): Web路由处理抽取` | 重构 | `112` | 6 条 HTTP 路由处理抽到 `web/http-routes.ts`（HttpRouteDeps 注入）；Job 形状归 job-runner；server.ts 575→406 行；1062 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -473,6 +483,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 114 轮（Web 路由处理抽取）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 路由处理归属 | `handle`（6 条路由/SSE/静态）内联在 `web/server.ts` | 抽到 `web/http-routes.ts` 的 `handleRequest(req,res,deps)`；任务表/订阅者/运行器启动经 `HttpRouteDeps` 注入 | server.ts 575→406 行、http-routes.ts 207 行；typecheck:all 通过 |
+| 任务形状类型 | `Job` 定义在 server 本地 | `Job` 定义在 `web/job-runner.ts`（job-runner 242→253 行），server/http-routes 共用 | 结构守卫通过 |
+| 测试形态 | 路由校验/建任务只能经 HTTP 服务测试 | 新增 `http-routes.test.ts` 3 条直接调 handleRequest（no网络）+ 结构守卫 | 定向 26 条通过；Web 生命周期/SSE/zip/状态机 33 条回归通过 |
+| 单测 / 文件数 | 1059 条 / 92 文件 | **1062 条 / 93 文件** | 新增 `http-routes.test.ts` 3 条（+3） |
+| 文档篇数 | 111 篇（01~111） | **112 篇（01~112）** | 新增 `docs/112-第114轮Web路由处理抽取.md` |
 
 ### 2026-12-17 · 第 113 轮（Web HTTP I/O 原语抽取）
 
@@ -880,4 +900,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 113 轮（Web HTTP I/O 原语抽取）
+> 最后更新：2026-12-17 · 第 114 轮（Web 路由处理抽取）

@@ -1,6 +1,6 @@
 import { existsSync, statSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { createServer, type ServerResponse, type Server } from "node:http";
 import { readFile, mkdir, realpath } from "node:fs/promises";
 import { strictRelPath, isInsideDir } from "../../core/src/util/pathsafe";
 import { makeJobId as coreJobId, shortHash } from "../../core/src/util/hash";
@@ -8,17 +8,12 @@ import { gradeOf } from "../../core/src/verify/score";
 import { summarizeArchive } from "../../core/src/artifacts/summary";
 import { readArchiveArtifact, ARCHIVE_META_FILE } from "../../core/src/artifacts/store";
 export { summarizeArchive };
-import { runPipeline, type JobRunnerConfig } from "./job-runner.js";
+import { runPipeline, type Job, type JobRunnerConfig } from "./job-runner.js";
 export { artifactRel } from "./job-runner.js";
-import { sendJson, HttpError, readBody, safeResolve, decodePathComponent, serveFile } from "./http-io.js";
+import { sendJson, HttpError } from "./http-io.js";
 export { safeResolve, decodePathComponent } from "./http-io.js";
-import {
-  createJob,
-  STATUS_LABEL,
-  isTerminal,
-  type JobState,
-  type JobMode,
-} from "./job-state.js";
+import { handleRequest, type HttpRouteDeps } from "./http-routes.js";
+import { STATUS_LABEL, isTerminal, type JobState } from "./job-state.js";
 
 /**
  * D10 + D11 + D12 的服务器：单进程、内存任务表、SSE 推进度、文件系统存产物。
@@ -61,17 +56,6 @@ const RUNNER_CONFIG: JobRunnerConfig = {
 };
 
 // ---------------- 内存任务表 ----------------
-
-interface Job extends JobState {
-  /** SSE 事件缓冲，供断线重连补发（seq 之后的） */
-  events: Array<{ seq: number; payload: unknown }>;
-  /** 内部：当前 pipeline 是否正在跑，防止重复触发 */
-  running: boolean;
-  /** 磁盘恢复的任务不再具有原 SSE 事件序列，首次连接需发恢复快照。 */
-  recovered?: boolean;
-  /** 该 job 的磁盘目录（jobs/<id>），采集完成后确定 */
-  jobDir?: string;
-}
 
 const jobs = new Map<string, Job>();
 
@@ -349,182 +333,29 @@ function writeSse(res: ServerResponse, seq: number, payload: unknown): void {
 
 // ---------------- pipeline 执行（第 112 轮迁到 job-runner.ts） ----------------
 
-// ---------------- 路由 ----------------
+// ---------------- 路由处理（第 114 轮迁到 http-routes.ts） ----------------
 
-async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  let p: string;
-  try {
-    p = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`).pathname;
-  } catch {
-    return sendJson(res, 400, { error: "请求行不合法" });
-  }
-
-  // ---- POST /api/jobs 新建任务并启动 ----
-  if (req.method === "POST" && p === "/api/jobs") {
-    const rawBody = await readBody(req);
-    let body: { url?: string; mode?: string };
-    try {
-      body = JSON.parse(rawBody || "{}") as { url?: string; mode?: string };
-    } catch {
-      return sendJson(res, 400, { error: "请求体不是合法 JSON" });
-    }
-    // 第 102 轮：默认走镜像影分身（archive）；可显式选 rebuild（可编辑重建）
-    if (body.mode !== undefined && body.mode !== "archive" && body.mode !== "rebuild") {
-      return sendJson(res, 400, { error: "mode 只接受 archive 或 rebuild" });
-    }
-    const mode: JobMode = body.mode === "rebuild" ? "rebuild" : "archive";
-    const url = (body.url ?? "").trim();
-    if (!url) return sendJson(res, 400, { error: "缺少 url" });
-    // 复用 core 的准入校验（拦 file:// 等）
-    const { checkCaptureUrl } = await import("../../core/src/util/url.js");
-    const checked = checkCaptureUrl(url);
-    if (!checked.ok) return sendJson(res, 400, { error: checked.reason ?? "URL 不可用" });
-
-    const id = makeJobId(checked.href);
-    const job: Job = { ...createJob(id, checked.href), mode, events: [], running: false };
-    job.jobDir = path.join(JOBS_ROOT, id);
-    jobs.set(id, job);
-    evictOldJobs();
-    emit(job);
-    // 异步启动，不阻塞响应
+/** 路由处理依赖：server 持有内存任务表/订阅者集合与恢复逻辑，通过 deps 注入 http-routes */
+const HTTP_ROUTE_DEPS: HttpRouteDeps = {
+  jobs,
+  subscribers,
+  jobsRoot: JOBS_ROOT,
+  outDirName: OUT_DIR_NAME,
+  emit,
+  snapshot,
+  makeJobId,
+  resolveJobDir,
+  evictOldJobs,
+  startPipeline: (job) => {
     void runPipeline(job, RUNNER_CONFIG, emit);
-    return sendJson(res, 201, { id, status: job.status, mode });
-  }
-
-  // ---- GET /api/jobs 列表 ----
-  if (req.method === "GET" && p === "/api/jobs") {
-    return sendJson(res, 200, { jobs: [...jobs.values()].map(snapshot) });
-  }
-
-  // ---- GET /api/jobs/:id ----
-  const mJob = /^\/api\/jobs\/([^/]+)$/.exec(p);
-  if (req.method === "GET" && mJob) {
-    const job = jobs.get(mJob[1]!);
-    if (!job) return sendJson(res, 404, { error: "任务不存在" });
-    return sendJson(res, 200, snapshot(job));
-  }
-
-  // ---- GET /api/jobs/:id/events SSE ----
-  const mEv = /^\/api\/jobs\/([^/]+)\/events$/.exec(p);
-  if (req.method === "GET" && mEv) {
-    const job = jobs.get(mEv[1]!);
-    if (!job) return sendJson(res, 404, { error: "任务不存在" });
-    res.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-store",
-      connection: "keep-alive",
-    });
-    // 断线重连：客户端带 Last-Event-ID 时补发之后的增量。
-    // 若 lastId 已经是当前 seq（或更大），说明客户端已是最新，不重复推。
-    // 实测问题：无脑再推一次当前快照会导致同一个 seq 出现两遍。
-    const lastId = Number(req.headers["last-event-id"] ?? "-1");
-    let sentLatest = false;
-    for (const ev of job.events) {
-      if (ev.seq > lastId) {
-        writeSse(res, ev.seq, ev.payload);
-        if (ev.seq === job.seq) sentLatest = true;
-      }
-    }
-    // 只有「补发里没包含当前最新状态」且客户端确实落后时才补推一次。
-    // `lastId >= seq` 说明客户端已是最新（或更新），再推一遍会产生同一个 seq 的重复事件
-    // —— 注释早就写了这条，但原条件漏了 lastId 判断，实测 Last-Event-ID=3 仍会收到 seq=3。
-    if (!sentLatest && (job.recovered || lastId < job.seq)) writeSse(res, job.seq, snapshot(job));
-
-    let set = subscribers.get(job.id);
-    if (!set) {
-      set = new Set();
-      subscribers.set(job.id, set);
-    }
-    set.add(res);
-    if (isTerminal(job.status)) {
-      // 终态后 1 秒关闭连接，避免客户端挂着不释放
-      setTimeout(() => res.end(), 1000);
-    }
-    req.on("close", () => {
-      set!.delete(res);
-    });
-    return;
-  }
-
-  // ---- GET /files/:id/* 产物文件（预览 + 素材） ----
-  const mFile = /^\/files\/([^/]+)\/(.+)$/.exec(p);
-  if (mFile) {
-    const jobDir = resolveJobDir(mFile[1]!);
-    if (!jobDir) return sendJson(res, 404, { error: "任务不存在" });
-    const rel = decodePathComponent(mFile[2]!);
-    if (rel === null) return sendJson(res, 400, { error: "路径编码不合法" });
-    const filePath = safeResolve(jobDir, rel);
-    if (!filePath) return sendJson(res, 403, { error: "路径不允许" });
-    return serveFile(res, filePath);
-  }
-
-  // ---- GET /api/jobs/:id/download 下载 zip ----
-  const mDl = /^\/api\/jobs\/([^/]+)\/download$/.exec(p);
-  if (req.method === "GET" && mDl) {
-    const jobDir = resolveJobDir(mDl[1]!);
-    if (!jobDir) return sendJson(res, 404, { error: "任务不存在" });
-    const { zipDir } = await import("./zip.js");
-    // 镜像归档产物在 site/ 下（没有 out/）；打包说明也不同（需本地 HTTP 服务）
-    const archiveMetaPath = path.join(jobDir, ARCHIVE_META_FILE);
-    if (existsSync(archiveMetaPath)) {
-      const siteDir = path.join(jobDir, "site");
-      if (!existsSync(siteDir)) return sendJson(res, 409, { error: "镜像产物尚未生成" });
-      let htmlRel = "index.html";
-      try {
-        const meta = JSON.parse(await readFile(archiveMetaPath, "utf8")) as { htmlRel?: unknown };
-        if (typeof meta.htmlRel === "string") htmlRel = strictRelPath(meta.htmlRel, "index.html", "htmlRel");
-      } catch {
-        /* 用默认入口名 */
-      }
-      const buf = await zipDir(siteDir, { archive: true, entryHtml: htmlRel });
-      res.writeHead(200, {
-        "content-type": "application/zip",
-        "content-disposition": `attachment; filename="kage-${mDl[1]}.zip"`,
-        "content-length": String(buf.length),
-      });
-      res.end(buf);
-      return;
-    }
-    const outDir = path.join(jobDir, OUT_DIR_NAME);
-    if (!existsSync(outDir)) return sendJson(res, 409, { error: "产物尚未生成" });
-    const buf = await zipDir(outDir);
-    res.writeHead(200, {
-      "content-type": "application/zip",
-      "content-disposition": `attachment; filename="kage-${mDl[1]}.zip"`,
-      "content-length": String(buf.length),
-    });
-    res.end(buf);
-    return;
-  }
-
-  // ---- 静态前端 ----
-  if (req.method === "GET") {
-    const webRoot = path.resolve(import.meta.dirname ?? ".", "../public");
-    const rel = p === "/" ? "/index.html" : p;
-    const filePath = path.join(webRoot, path.normalize(rel).replace(/^(\.\.[/\\])+/, ""));
-    if (existsSync(filePath) && statSync(filePath).isFile()) {
-      return serveFile(res, filePath);
-    }
-    // SPA 兜底要克制：只对「不像静态资源、也不像 API/文件」的路径兜底到 index.html。
-    //
-    // 实测问题：无差别兜底会把 `/files/../../package.json`（被 URL 规范化成
-    // `/package.json`）、`/api/不存在` 全返回 index.html 200，
-    // **吞掉 404 语义**——调用方与排障都分不清「没这个资源」和「页面正常」。
-    const looksLikeAsset = /\.[a-z0-9]+$/i.test(p);
-    const isApiOrFiles = p.startsWith("/api/") || p.startsWith("/files/");
-    if (!looksLikeAsset && !isApiOrFiles) {
-      const idx = path.join(webRoot, "index.html");
-      if (existsSync(idx)) return serveFile(res, idx);
-    }
-  }
-
-  sendJson(res, 404, { error: "未找到" });
-}
+  },
+  writeSse,
+};
 
 /** 供测试与 CLI 复用：创建 server 但不 listen */
 export function createWebServer() {
   return createServer((req, res) => {
-    handle(req, res).catch((err) => {
+    handleRequest(req, res, HTTP_ROUTE_DEPS).catch((err) => {
       // 客户端错误（如请求体过大）保持 4xx；只有真正的内部故障才是 500
       if (err instanceof HttpError) {
         sendJson(res, err.status, { error: err.message });
