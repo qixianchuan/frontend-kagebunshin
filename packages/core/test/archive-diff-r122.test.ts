@@ -14,6 +14,8 @@ interface JobPage {
   text: string;
   /** 第 123 轮：给子页写独立截图（shots/pages/page-N.png）并写入 pages[].shot */
   shotColor?: [number, number, number];
+  /** 第 125 轮：给子页写额外视口截图并写入 pages[].extraShots */
+  extraShots?: { width: number; color: [number, number, number] }[];
 }
 
 function makePng(width: number, height: number, color: [number, number, number]): Buffer {
@@ -74,6 +76,12 @@ async function writeJob(
       pageShot = `shots/pages/page-${i + 1}.png`;
       await writeFile(path.join(dir, pageShot), makePng(20, 10, p.shotColor));
     }
+    const extraShots: { width: number; shot: string }[] = [];
+    for (const ex of p.extraShots ?? []) {
+      const exRel = `shots/pages/page-${i + 1}-${ex.width}.png`;
+      await writeFile(path.join(dir, exRel), makePng(20, 10, ex.color));
+      extraShots.push({ width: ex.width, shot: exRel });
+    }
     (meta.pages as unknown[]).push({
       requestedUrl: p.url,
       finalUrl: p.url,
@@ -82,6 +90,7 @@ async function writeJob(
       httpStatus: 200,
       content: contentRel,
       ...(pageShot ? { shot: pageShot } : {}),
+      ...(extraShots.length > 0 ? { extraShots } : {}),
     });
   }
   for (const a of spec.assets) {
@@ -257,6 +266,78 @@ describe("第 122 轮：diffArchives 两次镜像归档对比（改版监控）"
     expect(ignored.summary.pagesVisualChanged).toEqual([]);
 
     await expect(diffArchives(ja, jb, { ignoreAssetPatterns: ["("] })).rejects.toThrow(/ignoreAssetPatterns 正则非法/);
+  });
+
+  it("第 125 轮：extraShots 额外视口逐个视觉对比——主视口相同但 375 视口变化也判 visualChanged/changed", async () => {
+    const mk = (name: string, mobile: [number, number, number]) =>
+      writeJob(root, name, {
+        title: "站点",
+        shotColor: [255, 255, 255],
+        pages: [
+          {
+            url: "https://site.test/",
+            htmlRel: "index.html",
+            title: "首页",
+            text: "相同的首页内容",
+            extraShots: [
+              { width: 375, color: mobile },
+              { width: 768, color: [10, 10, 10] },
+            ],
+          },
+        ],
+        assets: [],
+      });
+    const ja = await mk("vp-a", [255, 255, 255]);
+    const jb = await mk("vp-b", [0, 0, 0]);
+    const r = await diffArchives(ja, jb);
+    const page = r.pages.find((p) => p.key === "https://site.test/")!;
+    expect(page.visual?.similarity).toBe(100);
+    expect(page.extraVisuals?.map((v) => v.width)).toEqual([375, 768]);
+    const m375 = page.extraVisuals!.find((v) => v.width === 375)!;
+    expect(m375.visualChanged).toBe(true);
+    expect(m375.visual.similarity).toBe(0);
+    expect(page.extraVisuals!.find((v) => v.width === 768)!.visualChanged).toBe(false);
+    expect(page.visualChanged).toBe(true);
+    expect(page.status).toBe("changed");
+    expect(r.summary.pagesVisualChanged).toEqual(["https://site.test/"]);
+    expect(r.summary.changed).toBe(true);
+  });
+
+  it("第 125 轮：htmlChange 摘要给出首个差异片段与长度/截断（同一页面自对比无 htmlChange）", async () => {
+    const longCommon = "A".repeat(400);
+    const mk = (name: string, mid: string) =>
+      writeJob(root, name, {
+        title: "站点",
+        shotColor: [255, 255, 255],
+        pages: [
+          {
+            url: "https://site.test/",
+            htmlRel: "index.html",
+            title: "首页",
+            text: `${longCommon}${mid}${longCommon}`,
+          },
+        ],
+        assets: [],
+      });
+    const ja = await mk("html-a", "旧公告片段");
+    const jb = await mk("html-b", `${"改版公告".repeat(80)}`);
+    const r = await diffArchives(ja, jb);
+    const page = r.pages[0]!;
+    expect(page.htmlChanged).toBe(true);
+    expect(page.htmlChange).toBeDefined();
+    const delta = page.htmlChange!;
+    expect(delta.offset).toBeGreaterThanOrEqual(0);
+    expect(delta.removedLength).toBe("旧公告片段".length);
+    expect(delta.addedLength).toBe("改版公告".repeat(80).length);
+    expect(delta.before).toContain("旧公告片段");
+    expect(delta.after).toContain("改版公告");
+    expect(delta.before.length).toBeLessThanOrEqual(260);
+    expect(delta.after.length).toBeLessThanOrEqual(260);
+    expect(delta.after).toContain("…");
+
+    const self = await diffArchives(ja, ja);
+    expect(self.pages[0]!.htmlChanged).toBe(false);
+    expect(self.pages[0]!.htmlChange).toBeUndefined();
   });
 
   it("缺少 archive.meta.json 时给出中文错误", async () => {

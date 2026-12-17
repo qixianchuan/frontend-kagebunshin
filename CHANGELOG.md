@@ -5,6 +5,15 @@
 
 ---
 
+## 第 125 轮：归档对比增强（二）——额外视口逐一视觉对比与 HTML 变化摘要
+
+- 背景：第 123 轮已对共同页主视口做视觉对比，但（1）归档已有的 `pages[].extraShots`（如 375 移动端）未纳入 `compare`，移动端样式变化可能漏报；（2）`htmlChanged=true` 时只给哈希结论不给“哪里变了”的线索。用户说「继续」后本轮补齐。
+- 额外视口视觉对比：`verify/archive-diff.ts` 对共同页把两侧 `extraShots` 建 `width → shot` 映射，取双方共有 width 升序逐个复用 `visualDiff`；新增 `ArchiveExtraViewportVisual {width, visual, visualChanged}` 与 `pages[].extraVisuals`；`visualChanged` 语义扩展为主视口 <99.9 **或任一额外视口 <99.9**，任一不达标均使页面 `status=changed` 并进 `summary.pagesChanged`/`pagesVisualChanged`/`summary.changed`；入口 `entryVisual` 仍只取主视口。
+- HTML 变化摘要：新增 `ArchiveHtmlChangePreview {offset, removedLength, addedLength, before, after}` 与 `pages[].htmlChange`；仅在 `htmlChanged=true` 且两侧 `site/<htmlRel>` 可读（路径在归档目录内）时计算；纯函数 `htmlChangePreview(a,b,context=40,maxLen=260)` 计算公共前缀/后缀得到首个差异区，前后各 40 字符上下文、窗口超 260 字符时保留首尾并用 `…` 折叠；不是完整行/节点级 diff，但足以快速定位改版位置和量级。
+- 公共入口：`core/src/index.ts` 导出 `htmlChangePreview` 及类型 `ArchiveExtraViewportVisual`、`ArchiveHtmlChangePreview`（并补全导出既有的 `ArchiveDiffOptions`/`ArchiveVisualDiff`/`ArchiveEntryVisualDiff`）。
+- 测试：`archive-diff-r122.test.ts` 6→8 条（新增 extraShots 375/768 跨视口视觉变化判定；htmlChange 摘要 offset/长度/片段/截断与自对比无 htmlChange）；定向 8 条通过；全量 **1106 条 / 101 文件** 全部通过；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md`（编号文档 122→123 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 124 轮：归档资源总字节预算（--max-bytes / maxTotalBytes / KAGE_ARCHIVE_MAX_BYTES）
 
 - 背景：此前只有资源数量上限（`assetLimit`），没有总字节预算；大站/CDN 高清图/字体可能让单次归档写掉数百 MB。用户说「继续」后补齐写盘总字节硬边界。
@@ -580,6 +589,7 @@
 | 123 | `feat(第122轮): 两次归档差异对比+查询参数多页(--keep-query)` | 代码+文档 | `120` | `kage compare` 两次归档差异对比（页面/文字/资源/入口画面，`--json`）、`--keep-query` 按 query 精确多页与导航本地化；1100 条/101 文件；文档 120 篇 |
 | 124 | `feat(第123轮): 归档对比增强（逐页截图视觉+资源忽略规则--ignore-asset）` | 代码+文档 | `121` | `kage compare` 逐页主视口截图视觉 `visual`/`pagesVisualChanged`、`--ignore-asset`/`ignoreAssetPatterns` 过滤埋点噪声与 `assetsIgnored`；1102 条/101 文件；文档 121 篇 |
 | 125 | `feat(第124轮): 归档资源总字节预算（--max-bytes/maxTotalBytes/KAGE_ARCHIVE_MAX_BYTES）` | 代码+文档 | `122` | CSS+资源写盘总字节硬预算、超出 `skipped`/`超过总字节预算`、并发预占+失败回滚、`totalBytes` 输出；1104 条/101 文件；文档 122 篇 |
+| 126 | `feat(第125轮): 归档对比增强二（额外视口视觉对比+HTML变化摘要）` | 代码+文档 | `123` | `kage compare` `extraShots` 逐视口 `extraVisuals`、`htmlChange` 首个差异片段与 `htmlChangePreview`；1106 条/101 文件；文档 123 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -591,6 +601,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 125 轮（归档对比增强二）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1104 条 / 101 文件 | **1106 条 / 101 文件** | `archive-diff-r122.test.ts` 新增 extraShots 视觉与 htmlChange 摘要 2 条；本轮 test 实测 |
+| 编号文档篇数 | 122 篇（01~122） | **123 篇（01~123）** | 新增 `docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md`；README/docs/README 篇数声明同步 |
+| 归档对比视觉范围 | 主视口 `visual` + 逐页 `visualChanged` | **主视口 + 双方同 width `extraShots` 逐个 `extraVisuals`；任一视口 <99.9 即页面 `visualChanged`** | `verify/archive-diff.ts`；`archive-diff-r122.test.ts` 8 条 |
+| HTML 变化信息 | 仅 `htmlChanged` 哈希布尔 | **`pages[].htmlChange` 首个差异片段摘要（offset/长度/before/after ≤260 字符）+ `htmlChangePreview` 导出** | `verify/archive-diff.ts`；`archive-diff-r122.test.ts` htmlChange 用例 |
 
 ### 2026-12-17 · 第 124 轮（归档资源总字节预算）
 
@@ -1103,4 +1122,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 124 轮（归档资源总字节预算 `--max-bytes` / `maxTotalBytes` / `KAGE_ARCHIVE_MAX_BYTES`）
+> 最后更新：2026-12-17 · 第 125 轮（`kage compare` 额外视口视觉对比与 HTML 首个差异片段摘要）

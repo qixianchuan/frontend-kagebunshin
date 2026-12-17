@@ -50,7 +50,7 @@
   1. `maxTotalBytes=4` 时两个 4B 图片：一个 `ok`（文件大小 4B），另一个 `skipped`/`超过总字节预算` 且未落地文件，`totalBytes===4` 不超预算；
   2. `maxTotalBytes=1` 时 external `main.css` 与图片任务都 `skipped`/`超过总字节预算`，`cssDownloaded===0`、`totalBytes===0`，`warnings` 含 `CSS 跳过（超出总字节预算`，两文件均未写盘。
 - 定向：`archive-resources.test.ts`（7）、`args.test.ts`（17）、`job-runner.test.ts`（5）共 29 条通过；`typecheck:all` 绿。
-- 全量单测：**1104 条 / 101 文件** 全部通过；`npm run check-docs` **18/18**。
+- 全量单测：**1106 条 / 101 文件** 全部通过；`npm run check-docs` **18/18**。
 - 文档同步：新增本文（`docs/122`，编号文档 121→122 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
 
 ## 四、边界与后续

@@ -10,6 +10,7 @@ import { isInsideDir } from "../util/pathsafe";
 /**
  * 第 122 轮：两次镜像归档的差异对比（站点改版监控 / 回归核对）。
  * 第 123 轮增强：逐页截图视觉对比、资源忽略规则（滤掉埋点随机 query 噪声）。
+ * 第 125 轮增强：共同页 extraShots 额外视口逐个视觉对比、HTML 首个差异片段摘要。
  *
  * 只读取两个已完成的归档任务目录（archive.meta.json + site/ + content/ + shots/），
  * 不需要浏览器、不联网：
@@ -29,6 +30,27 @@ export interface ArchiveVisualDiff {
 /** 第 122 轮导出名，保留为别名兼容 */
 export type ArchiveEntryVisualDiff = ArchiveVisualDiff;
 
+/** 第 125 轮：额外视口（如 375 移动端）的逐页截图对比 */
+export interface ArchiveExtraViewportVisual {
+  width: number;
+  visual: ArchiveVisualDiff;
+  /** 该视口视觉相似度 < 99.9 */
+  visualChanged: boolean;
+}
+
+/** 第 125 轮：HTML 哈希变化时的首个差异片段摘要（无需完整 diff，便于定位改版位置） */
+export interface ArchiveHtmlChangePreview {
+  /** 首个差异字符偏移（两侧共同前缀长度） */
+  offset: number;
+  /** 变化前侧被替换片段长度（字符） */
+  removedLength: number;
+  /** 变化后侧新增片段长度（字符） */
+  addedLength: number;
+  /** 变化前后各带上下文窗口的片段（最长约 260 字符，中间差异过大时用 … 折叠） */
+  before: string;
+  after: string;
+}
+
 export interface ArchiveDiffOptions {
   /** 第 123 轮：忽略匹配这些正则（不区分大小写）的资源 URL，不计入新增/删除/改/状态变化 */
   ignoreAssetPatterns?: string[];
@@ -45,9 +67,13 @@ export interface ArchiveDiffPage {
   textSimilarity?: number | null;
   missingSamples?: string[];
   htmlChanged?: boolean;
-  /** 第 123 轮：该页原站截图对比（两侧都有 shot 时才有） */
+  /** 第 125 轮：HTML 哈希变化时的首个差异片段摘要（两侧 HTML 文件可读时才有） */
+  htmlChange?: ArchiveHtmlChangePreview;
+  /** 第 123 轮：该页主视口截图对比（两侧都有 shot 时才有） */
   visual?: ArchiveVisualDiff;
-  /** 第 123 轮：视觉相似度低于 99.9（会同时使页面 status=changed） */
+  /** 第 125 轮：该页额外视口截图对比（两侧同一 width 都有 extraShots 时才有） */
+  extraVisuals?: ArchiveExtraViewportVisual[];
+  /** 第 123 轮：主视口或任一额外视口视觉相似度低于 99.9（会同时使页面 status=changed） */
   visualChanged?: boolean;
 }
 
@@ -168,6 +194,37 @@ async function visualDiff(
   }
 }
 
+/** 第 125 轮：为首个差异窗口生成有界摘要（context 上下文字符，maxLen 片段最大字符） */
+function windowSnippet(s: string, start: number, end: number, context: number, maxLen: number): string {
+  const from = Math.max(0, start - context);
+  const to = Math.min(s.length, end + context);
+  let out = s.slice(from, to);
+  if (out.length <= maxLen) return out;
+  const half = Math.floor((maxLen - 1) / 2);
+  out = `${out.slice(0, half)}…${out.slice(out.length - (maxLen - 1 - half))}`;
+  return out;
+}
+
+/** 第 125 轮：计算 HTML 首个差异片段摘要（仅共同前后缀定位，不做完整行 diff） */
+export function htmlChangePreview(a: string, b: string, context = 40, maxLen = 260): ArchiveHtmlChangePreview {
+  const max = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < max && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a.charCodeAt(endA - 1) === b.charCodeAt(endB - 1)) {
+    endA--;
+    endB--;
+  }
+  return {
+    offset: start,
+    removedLength: endA - start,
+    addedLength: endB - start,
+    before: windowSnippet(a, start, endA, context, maxLen),
+    after: windowSnippet(b, start, endB, context, maxLen),
+  };
+}
+
 export async function diffArchives(
   dirAInput: string,
   dirBInput: string,
@@ -248,11 +305,32 @@ export async function diffArchives(
       fileSha1Cached(path.join(dirB, "site", pb.htmlRel), htmlHashCache),
     ]);
     const htmlChanged = hashA !== hashB;
+    let htmlChange: ArchiveHtmlChangePreview | undefined;
+    if (htmlChanged) {
+      const absA = path.join(dirA, "site", pa.htmlRel);
+      const absB = path.join(dirB, "site", pb.htmlRel);
+      if (isInsideDir(dirA, absA) && isInsideDir(dirB, absB)) {
+        const [htmlA, htmlB] = await Promise.all([
+          readFile(absA, "utf8").catch(() => null),
+          readFile(absB, "utf8").catch(() => null),
+        ]);
+        if (htmlA !== null && htmlB !== null) htmlChange = htmlChangePreview(htmlA, htmlB);
+      }
+    }
     const titleChanged = pa.title !== pb.title;
     const shotA = pa.shot ?? (pa.htmlRel === metaA.htmlRel ? metaA.entryShot : null);
     const shotB = pb.shot ?? (pb.htmlRel === metaB.htmlRel ? metaB.entryShot : null);
     const visual = shotA && shotB ? await visualDiff(dirA, shotA, dirB, shotB) : null;
-    const visualChanged = visual !== null && visual.similarity < 99.9;
+    const extraVisuals: ArchiveExtraViewportVisual[] = [];
+    const extraA = new Map((pa.extraShots ?? []).map((s) => [s.width, s.shot]));
+    const extraB = new Map((pb.extraShots ?? []).map((s) => [s.width, s.shot]));
+    for (const width of [...extraA.keys()].filter((w) => extraB.has(w)).sort((x, y) => x - y)) {
+      const sA = extraA.get(width)!;
+      const sB = extraB.get(width)!;
+      const v = await visualDiff(dirA, sA, dirB, sB);
+      if (v) extraVisuals.push({ width, visual: v, visualChanged: v.similarity < 99.9 });
+    }
+    const visualChanged = (visual !== null && visual.similarity < 99.9) || extraVisuals.some((v) => v.visualChanged);
     const changed = titleChanged || visualChanged || (textSimilarity !== null ? textSimilarity < 99.9 : htmlChanged);
     if (changed) pagesChanged.push(key);
     if (visualChanged) pagesVisualChanged.push(key);
@@ -267,7 +345,9 @@ export async function diffArchives(
       textSimilarity,
       ...(missingSamples.length > 0 ? { missingSamples } : {}),
       htmlChanged,
+      ...(htmlChange ? { htmlChange } : {}),
       ...(visual ? { visual } : {}),
+      ...(extraVisuals.length > 0 ? { extraVisuals } : {}),
       ...(visualChanged ? { visualChanged: true } : {}),
     });
     if (key === entryKey) {
