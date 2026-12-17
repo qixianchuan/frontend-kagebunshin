@@ -1,0 +1,383 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { checkAssetUrl } from "../util/urlguard";
+import { isRetryableAssetError } from "../util/asset-error";
+import { iterCssUrls } from "../util/cssurl";
+
+/**
+ * 镜像归档的资源图下载器（第 110 轮从 capture/archive.ts 抽出）。
+ *
+ * ## 边界
+ *
+ * 输入是「页面抓取阶段收集好的引用」：HTML 属性/内联样式/网络监听合并后的 tasks、
+ * external CSS 列表、inline `<style>` 文本，以及一个把 URL 映射到 site/ 相对路径的
+ * `localRelFor`。输出是 `assets` 清单与 `cssLocalMap`（供后续引用重写使用）。
+ *
+ * 不碰浏览器：页面打开、outerHTML、截图与多页 BFS 留在 archive.ts；引用重写与
+ * meta 落盘也留在 archive.ts。这样资源图（CSS `@import` / JS `import()` 递归闭包、
+ * 并发 worker、失败重试/写盘容错）可以独立测试与演进，不再和浏览器生命周期绑在一个函数里。
+ */
+
+/** 单条资源下载结果（与 ArchiveResult["assets"] 同构） */
+export interface ResourceAssetEntry {
+  url: string;
+  kind: string;
+  status: "ok" | "fail" | "skipped";
+  localPath?: string;
+  bytes?: number;
+  error?: string;
+}
+
+export interface ArchiveResourceTask {
+  url: string;
+  kind: string;
+}
+
+export interface ArchiveInlineStyle {
+  text: string;
+  baseUrl: string;
+}
+
+export interface ArchiveResourceInput {
+  /** 产物站点根目录（site/），资源按 localRelFor 映射写入其下 */
+  siteDir: string;
+  /** 页面最终 URL，作为资源请求的 Referer */
+  finalUrl: string;
+  /** 浏览器 UA（资源请求沿用） */
+  userAgent: string;
+  /** 仅授权本地试用允许环回资源 */
+  allowLoopback: boolean;
+  /** 资源下载总数上限（超出记 skipped） */
+  assetLimit: number;
+  /** 是否保留/下载原站脚本（默认冻结脚本，脚本资源直接跳过） */
+  keepScripts: boolean;
+  /** external CSS 绝对 URL（已去重） */
+  cssLinks: readonly string[];
+  /** inline <style> 文本与所在页面 URL 组成的 base */
+  inlineStyles: readonly ArchiveInlineStyle[];
+  /** HTML 引用 + 网络捕获合并后的资源任务 */
+  tasks: readonly ArchiveResourceTask[];
+  /** URL → site/ 下相对路径（由调用方持有撞名去重状态） */
+  localRelFor: (absUrl: string) => string;
+  /** 告警收集数组（会直接 push，与 archive.ts 共用同一份 warnings） */
+  warnings: string[];
+  log?: (msg: string) => void;
+}
+
+export interface ArchiveResourceOutput {
+  assets: ResourceAssetEntry[];
+  /** 原站 CSS URL → 本地相对路径（重写 CSS url() 时要用） */
+  cssLocalMap: Record<string, string>;
+  /** 成功抓取并写盘的 external CSS 数量 */
+  cssDownloaded: number;
+}
+
+/** 从 CSS 文本里抽出所有 url() 与 @import 引用（转成绝对地址） */
+export function cssResourceRefs(cssText: string, cssBaseUrl: string): string[] {
+  const urls: string[] = [];
+  for (const u of iterCssUrls(cssText)) {
+    try {
+      urls.push(new URL(u, cssBaseUrl).href);
+    } catch {
+      /* 非法 URL 跳过 */
+    }
+  }
+  // @import "x.css"; / @import url("x.css");
+  const importRe = /@import\s+(?:url\(\s*)?['"]?([^'")]+)['"]?\s*\)?/g;
+  let m: RegExpExecArray | null;
+  while ((m = importRe.exec(cssText))) {
+    try {
+      urls.push(new URL(m[1]!, cssBaseUrl).href);
+    } catch {
+      /* 跳过 */
+    }
+  }
+  return urls;
+}
+
+/** 单次下载尝试（带 SSRF 防护、超时） */
+async function fetchAttempt(
+  url: string,
+  referer: string,
+  ua: string,
+  timeoutMs: number,
+): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": ua, Referer: referer },
+      signal: ctrl.signal,
+      redirect: "follow",
+    });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { ok: true, buf, contentType: res.headers.get("content-type") ?? undefined };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 120) : String(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 单个资源下载（带 SSRF 防护、超时、**瞬时失败重试一次**、失败降级）。
+ *
+ * 为什么要有重试：原先一次 15s 超时就永久记 fail —— 实测 vuejs-inner 的
+ * `inter-italic-latin.woff2` 因一次超时被记成失败，字体回退导致细微像素差异，
+ * 而 e2e 表里只显示「失败 1」，看不出是我们自己的问题。
+ *
+ * 只对**瞬时**失败重试（超时/连接重置/5xx）。源站 404/403 重试是浪费请求，
+ * SSRF 拦截更是必须立刻放弃 —— 分类见 `util/asset-error.ts`。
+ */
+async function fetchOne(
+  url: string,
+  referer: string,
+  ua: string,
+  timeoutMs = 15000,
+  allowLoopback = false,
+): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number }> {
+  const guard = checkAssetUrl(url, { allowLoopback });
+  if (!guard.ok) return { ok: false, error: guard.reason ?? "目标地址被拒绝", attempts: 0 };
+  const maxAttempts = 2;
+  let last: { ok: boolean; error?: string } = { ok: false, error: "未执行" };
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const r = await fetchAttempt(url, referer, ua, timeoutMs);
+    if (r.ok) return { ...r, attempts: attempt };
+    last = r;
+    if (!isRetryableAssetError(r.error)) return { ...r, attempts: attempt };
+    if (attempt < maxAttempts) await new Promise((res) => setTimeout(res, 300 * attempt));
+  }
+  return { ok: false, error: last.error, attempts: maxAttempts };
+}
+
+/**
+ * 把素材写到 `siteDir/rel`，**失败不抛**（返回结果对象）。
+ *
+ * 为什么单独抽出来：一个素材的写盘失败（路径过长、权限、盘满）不该让整次归档中断 ——
+ * 实测 apple 首页因一个非法路径抛 ENOENT，前 250 个已下载素材全部作废。
+ *
+ * `io` 参数只为单测注入（默认用真实 fs）：否则「写失败不中断」这条只能靠读代码。
+ */
+export async function writeAssetSafely(
+  siteDir: string,
+  rel: string,
+  buf: Buffer,
+  io: {
+    mkdir: (p: string, o: { recursive: boolean }) => Promise<unknown>;
+    writeFile: (p: string, b: Buffer) => Promise<unknown>;
+  } = { mkdir, writeFile },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const abs = path.join(siteDir, rel);
+    await io.mkdir(path.dirname(abs), { recursive: true });
+    await io.writeFile(abs, buf);
+    return { ok: true };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    const msg = e instanceof Error ? e.message.slice(0, 100) : String(e);
+    return { ok: false, error: `写盘失败 ${code}: ${msg}`.slice(0, 120) };
+  }
+}
+
+/**
+ * 下载 external CSS + 资源队列（含 CSS `@import` / JS `import()` 递归闭包）。
+ *
+ * 行为与第 107 轮一致：
+ * - CSS 先单独抓取并写盘（失败/空响应记 fail + warning），其内部 url()/@import 进入队列；
+ * - 队列按 URL 去重；默认冻结脚本时跳过 `kind === "script"`；
+ * - 每资源最多瞬时重试 1 次；单素材写盘失败不中断整次归档；
+ * - 超过 assetLimit 的任务记 skipped（门禁会判副本不完整）；
+ * - 下载到的 CSS/JS 解析新依赖继续入队，直到闭包稳定或达到上限。
+ */
+export async function downloadArchiveResources(input: ArchiveResourceInput): Promise<ArchiveResourceOutput> {
+  const {
+    siteDir,
+    finalUrl,
+    userAgent: ua,
+    allowLoopback,
+    assetLimit,
+    keepScripts,
+    cssLinks,
+    inlineStyles,
+    tasks,
+    localRelFor,
+    warnings,
+  } = input;
+  const log = input.log ?? (() => {});
+
+  // ---- external CSS 原文 + 其内部资源引用 ----
+  const assets: ResourceAssetEntry[] = [];
+  let cssDownloaded = 0;
+  const cssExtraRefs: string[] = [];
+  const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
+  for (const href of cssLinks) {
+    const guard = checkAssetUrl(href, { allowLoopback });
+    if (!guard.ok) {
+      warnings.push(`CSS 跳过（${href}）：${guard.reason ?? "被拒"}`);
+      assets.push({ url: href, kind: "style", status: "fail", error: guard.reason ?? "被拒" });
+      continue;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const res = await fetch(href, { headers: { "User-Agent": ua, Referer: finalUrl }, signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) {
+        warnings.push(`CSS 抓取失败 HTTP ${res.status}：${href}`);
+        assets.push({ url: href, kind: "style", status: "fail", error: `HTTP ${res.status}` });
+        continue;
+      }
+      const text = await res.text();
+      if (!text) {
+        // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
+        warnings.push(`CSS 空响应，跳过：${href}`);
+        assets.push({ url: href, kind: "style", status: "fail", error: "空响应" });
+        continue;
+      }
+      cssDownloaded++;
+      cssExtraRefs.push(...cssResourceRefs(text, href));
+      const rel = localRelFor(href);
+      cssLocalMap[href] = rel;
+      await mkdir(path.dirname(path.join(siteDir, rel)), { recursive: true });
+      await writeFile(path.join(siteDir, rel), text, "utf8");
+      assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: Buffer.byteLength(text, "utf8") });
+    } catch (e) {
+      clearTimeout(timer);
+      warnings.push(`CSS 抓取异常（${href}）：${e instanceof Error ? e.message.slice(0, 80) : ""}`);
+      assets.push({ url: href, kind: "style", status: "fail", error: e instanceof Error ? e.message.slice(0, 80) : "异常" });
+    }
+  }
+
+  // inline <style> 里的 url() 也要下（每段用所在页面 URL 作 base）
+  for (const st of inlineStyles) {
+    cssExtraRefs.push(...cssResourceRefs(st.text, st.baseUrl));
+  }
+
+  // ---- 资源下载：按 import 依赖递归扩展的工作队列 ----
+  //
+  // v2 关键改进：JS 的内部依赖（`import()` 代码分割）HTML 里看不到，
+  // 必须下载后再解析、发现新依赖就继续下，直到闭包稳定。
+  // 实测不做这步：vuejs 缺 4 个 chunk（PartnerJoin/ReplLoading/PartnerCard/config），
+  // 点开对应功能 404、交互静默失效。
+  const seen = new Set<string>();
+  const queue: Array<{ url: string; kind: string }> = [];
+  const enqueue = (url: string, kind: string): void => {
+    if (seen.has(url) || url.startsWith("data:") || url.startsWith("blob:")) return;
+    // 第 107 轮：默认冻结脚本时，脚本资源不再下载 —— 副本不会执行它们，
+    // 既省体积也避免第三方统计脚本下载失败把资源门禁拖红。
+    if (!keepScripts && kind === "script") return;
+    seen.add(url);
+    queue.push({ url, kind });
+  };
+  // CSS 文件在上面已经单独抓取并写盘；任务队列里从 <link rel=stylesheet> 扫到的同 URL
+  // 不能再下一次，否则 localRelFor 会把它去重成 `style~hash.css`，assetMap 被覆盖成重复文件。
+  const cssLinkSet = new Set(cssLinks);
+  for (const t of tasks) {
+    if (cssLinkSet.has(t.url)) continue;
+    enqueue(t.url, t.kind);
+  }
+  for (const u of cssExtraRefs) enqueue(u, "css-ref");
+
+  log("下载资源（含 JS 依赖递归）…");
+  let processed = 0;
+  let qi = 0;
+  const concurrency = 5;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      // 队列是动态增长的：用 qi 游标在「当前」长度内取任务；取不到且无在途任务则退出
+      if (qi >= queue.length) return;
+      const t = queue[qi++]!;
+      if (processed >= assetLimit) {
+        assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过资源上限" });
+        continue;
+      }
+      processed++;
+      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback);
+      if (r.ok && r.buf && r.buf.length > 0) {
+        const rel = localRelFor(t.url);
+        const w = await writeAssetSafely(siteDir, rel, r.buf);
+        if (!w.ok) {
+          // 单个素材写盘失败（路径过长/权限/盘满）不能中断整次归档
+          assets.push({ url: t.url, kind: t.kind, status: "fail", error: w.error });
+          log(`  ⚠ 素材写盘失败（已跳过，不影响其它素材）：${rel} —— ${w.error}`);
+          continue;
+        }
+        assets.push({ url: t.url, kind: t.kind, status: "ok", localPath: rel, bytes: r.buf.length });
+        const pathname = (() => { try { return new URL(t.url).pathname; } catch { return ""; } })();
+        // 第 107 轮：递归处理 CSS @import 链。此前 @import 的 CSS 只当普通素材下载，
+        // 它内部的 url()（字体/背景图）和更深层 @import 不会入队，也不会被重写。
+        const isCssAsset =
+          t.kind === "css-ref" ||
+          /\.css$/i.test(pathname) ||
+          (r.contentType ?? "").toLowerCase().includes("text/css");
+        if (isCssAsset) {
+          if (!cssLocalMap[t.url]) cssLocalMap[t.url] = rel;
+          try {
+            const cssText = r.buf.toString("utf8");
+            for (const ref of cssResourceRefs(cssText, t.url)) enqueue(ref, "css-ref");
+          } catch {
+            /* 解析失败不影响资源本身 */
+          }
+        } else if (/\.m?js$/i.test(pathname) && r.buf.length < 5_000_000) {
+          // JS：解析内部 import，发现的依赖入队（用该 JS 的 URL 作 base 解析相对路径）
+          const jsText = r.buf.toString("utf8");
+          for (const ref of extractJsImportRefs(jsText)) {
+            try {
+              const abs2 = new URL(ref, t.url).href;
+              enqueue(abs2, "js-dep");
+            } catch {
+              /* 非法引用跳过 */
+            }
+          }
+        }
+      } else {
+        assets.push({ url: t.url, kind: t.kind, status: "fail", error: r.error ?? "空响应" });
+      }
+      if (processed % 25 === 0) log(`  已处理 ${processed}（队列 ${queue.length}）`);
+    }
+  };
+  // 并发 worker 会各自因 queue 暂时为空而退出；用轮询把新增任务消化完
+  for (let round = 0; round < 50; round++) {
+    const before = qi;
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    if (qi >= queue.length) break; // 队列已耗尽
+    if (qi === before) break; // 没有进展，防死循环
+  }
+
+  return { assets, cssLocalMap, cssDownloaded };
+}
+
+/**
+ * 从一段 JS 源码里提取「相对 import / 动态 import / export from」的目标（原样字符串）。
+ *
+ * 为什么需要：JS 的内部依赖（尤其 `import()` 代码分割）不会出现在 HTML 里，
+ * 只靠「扫 HTML 资源属性」永远抓不到 —— 实测 vuejs 缺 4 个 chunk（PartnerJoin 等），
+ * 它们只被别的 JS 动态 import，结果点开对应功能 404、交互静默失效。
+ *
+ * 覆盖三类：
+ *   import ... from "./chunks/x.js"
+ *   import "./chunks/x.js"
+ *   import("./chunks/x.js")            ← 动态（Vue Router 懒加载全走这个）
+ *   export ... from "./chunks/x.js"
+ *
+ * 只取「相对路径」与「http(s) 绝对」两种；不含 bare import（node_modules 名，运行时无意义）。
+ */
+export function extractJsImportRefs(js: string): string[] {
+  const out: string[] = [];
+  // from "..." / import("...") / import "..."
+  const patterns = [
+    /\bfrom\s*["']([^"']+)["']/g,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /\bimport\s+["']([^"']+)["']/g,
+  ];
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(js))) {
+      const spec = m[1]!.trim();
+      if (spec.startsWith("./") || spec.startsWith("../") || /^https?:/i.test(spec)) out.push(spec);
+    }
+  }
+  return out;
+}

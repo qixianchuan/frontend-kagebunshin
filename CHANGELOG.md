@@ -5,6 +5,14 @@
 
 ---
 
+## 第 110 轮：归档资源图下载模块抽取
+
+- 背景：第 109 轮架构收敛后，`docs/107` 将「拆 capture/archive.ts 资源图下载」列为下一优先级。`archive.ts` 同时承担浏览器抓页/多页 BFS/截图、资源图下载、引用重写与产物落盘，资源队列规则（CSS @import、JS import() 递归、assetLimit、脚本冻结、写盘容错、重试）只能靠完整浏览器归档测试覆盖。
+- 抽取（新增 `packages/core/src/capture/archive-resources.ts`，383 行）：迁入 `cssResourceRefs` / `extractJsImportRefs` / `writeAssetSafely` / `fetchAttempt` / `fetchOne` 与资源下载主流程；新增 `downloadArchiveResources(input)`（输入 siteDir/finalUrl/userAgent/allowLoopback/assetLimit/keepScripts/cssLinks/inlineStyles/tasks/localRelFor/warnings/log，输出 assets/cssLocalMap/cssDownloaded）。行为保持不变（外部 CSS 先抓、空响应不写盘、CSS/JS 递归闭包、队列去重、并发 5、超上限 skipped、冻结脚本跳过 script、瞬时重试 1 次、写盘失败不抛）。
+- `capture/archive.ts`（1071 → 812 行）：主流程改为调用 `downloadArchiveResources`，删除本地资源解析/下载/队列实现；保留 `export { writeAssetSafely, extractJsImportRefs } from "./archive-resources"` 兼容旧导入；页面抓取、多页 BFS、截图、引用重写、meta 写出留在原文件。
+- 测试：新增 `packages/core/test/archive-resources.test.ts` 4 条（本地 HTTP fixture，不开浏览器：CSS/嵌套 @import/inline style/JS 递归闭包；冻结脚本 + assetLimit + 空 CSS 降级；纯函数解析边界；归档模块边界结构守卫）；定向 36 条通过；浏览器集成 `mirror-r107` + `archive-multipage` 4 条回归通过；全量 **1048 条 / 89 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/108-第110轮归档资源图下载模块抽取.md`。
+- 架构后续（本轮未做）：拆 `web/src/server.ts` 路由/运行器、统一 archive 截图与 mirror 校验页面准备口径；见 `docs/108` 第四节。
+
 ## 第 109 轮：镜像产物契约与架构边界收敛
 
 - 背景：用户提出「看看能否做下架构方面的提升」。架构体检发现：镜像产物 `archive.meta.json` / `mirror/mirror-report.json` 的 writer、Web 恢复解析、界面摘要三处各维护一份字段；`summarizeArchive` 门禁聚合写在 `web/src/server.ts`；`ArchiveSummary` / `IntegrityGate` 类型归 Web `job-state.ts`。第 108 轮加 `pages[]` 时三处人工同步，下次加字段容易再漏。
@@ -422,6 +430,7 @@
 | 108 | `feat(第107轮): 镜像资源补全与画面校验` | 功能 | `105` | 懒加载/内联 style/SVG image/Performance/递归 @import 补全；verifyMirror 接入 CLI/Web 门禁；默认冻结脚本修复二次注入；1035 单测 |
 | 109 | `feat(第108轮): 镜像多页逐页画面校验` | 功能 | `106` | 每页原站截图；verifyMirror 逐页比对、pages[] 明细与子页 render/diff；CLI/Web 显示画面校验页；1037 单测 |
 | 110 | `refactor(第109轮): 镜像产物契约与架构边界收敛` | 重构 | `107` | core `artifacts` 层收口产物类型/门禁摘要/读写与恢复校验；Web server 1005→837 行；补契约与结构守卫测试；1044 单测 |
+| 111 | `refactor(第110轮): 归档资源图下载模块抽取` | 重构 | `108` | 资源图下载（CSS @import/JS import 递归/并发/冻结/上限/写盘容错）抽到 `capture/archive-resources.ts`；archive.ts 1071→812 行；1048 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -433,6 +442,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 110 轮（归档资源图下载模块抽取）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 资源图下载归属 | CSS/JS 递归下载、并发 worker、重试/写盘容错内联在 `capture/archive.ts` | 抽到 `capture/archive-resources.ts` 的 `downloadArchiveResources`；`archive.ts` 只保留浏览器抓页/重写/落盘并 re-export 旧函数 | `archive.ts` 1071→812 行、`archive-resources.ts` 383 行；typecheck:all 通过 |
+| 回归测试形态 | 资源队列边界只能靠浏览器集成测试 | 新增不开浏览器的 `archive-resources.test.ts` 4 条（HTTP fixture 约 0.5s）+ 架构守卫；浏览器测试仍回归 | `npx vitest run archive-resources/archive-write/gate-independence/...` 36 条通过；`mirror-r107` + `archive-multipage` 4 条通过 |
+| 单测 / 文件数 | 1044 条 / 88 文件 | **1048 条 / 89 文件** | 新增 `archive-resources.test.ts` 4 条（+4） |
+| 文档篇数 | 107 篇（01~107） | **108 篇（01~108）** | 新增 `docs/108-第110轮归档资源图下载模块抽取.md` |
 
 ### 2026-12-17 · 第 109 轮（镜像产物契约与架构边界收敛）
 
@@ -805,4 +823,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 109 轮（镜像产物契约与架构边界收敛）
+> 最后更新：2026-12-17 · 第 110 轮（归档资源图下载模块抽取）
