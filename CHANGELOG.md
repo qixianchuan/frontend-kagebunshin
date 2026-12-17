@@ -5,6 +5,16 @@
 
 ---
 
+## 第 122 轮：两次归档差异对比（改版监控）与查询参数多页（--keep-query）
+
+- 背景：第 121 轮补齐 P1 后，用户说「继续」。P2 里最高频的是「同一 URL 两次归档之间哪里变了」和「带 query 的列表/详情页只能抓到第一条」；本轮两项一起做，默认行为保持兼容。
+- 归档差异对比：新增 `packages/core/src/verify/archive-diff.ts`（`diffArchives(dirA, dirB)`，公共入口 `@kage/core` 导出）；只读本地归档任务目录（`archive.meta.json` + `site/` + `content/` + `shots/`），不联网/不开浏览器。按 `finalUrl` key 对比页面新增/删除/共同页，共同页用第 120 轮内容快照算文字 Dice 相似度与缺失示例、标题、HTML SHA1；资源按 URL 对比新增/删除/状态变化，共同成功资源比对本地文件 SHA1；入口截图用 pixelmatch（裁剪最小宽高 + 宽高惩罚）算视觉相似度；输出 `ArchiveDiffReport`（`summary.changed`、`entryTextSimilarity`、`entryMissingSamples`、`entryVisual`、资源增删改列表与逐页 `pages[]`）。
+- CLI `compare`：`kage compare <jobA> <jobB> [--out <dir>] [--json]`；支持 `latest` 或任务名/目录；人可读摘要或 JSON；退出码保持 0（监控脚本读 `summary.changed`）；`args.ts` 的 `BOOLEAN_FLAGS`/`KNOWN_FLAGS` 增加 `json`。
+- 真实归档验证：`compare r116-baidu2 r120-baidu` 检出画面 100%（0/1296000 像素差）、页面 1→1 未变、资源 +19/-19 为 `hm.gif?...` 随机埋点 URL 噪声、旧归档无内容快照时文字显示“不可比”；`r120-baidu` 自对比 `--json`：`changed=false`、文字 100、画面 100。
+- 查询参数多页：`ArchiveOptions.keepQuery?: boolean`（默认 false）+ `ArchiveRequest` 透传 + CLI `--keep-query`；`ArchiveCrawlSummary` 增 `keepQuery?: boolean`（meta `crawl.keepQuery`）。true 时 BFS 去重键改为 `origin+pathname+search`；`registerPageAliases(..., keepQuery=true)` 只登记带 query 的 URL/路径变体，不登记去 query 别名；`rewriteAnchorHrefs(..., keepQuery=true)` 只做精确查询、不降级剥 query——未归档的 `list?page=3` 保持指回原站，不会误指到已归档的 `page=1`；本地文件名继续走既有 `dedupeRelPath`。
+- 测试：新增 `packages/core/test/keep-query-r122.test.ts`（2：默认去重 vs keepQuery 精确成页/未归档 query 不误指）、`packages/core/test/archive-diff-r122.test.ts`（4：自对比无变化、改版增删改/资源/视觉、跨站+公共入口导出、缺 meta 中文报错）；全量 **1100 条 / 101 文件** 全部通过；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/120-第122轮两次归档差异对比与查询参数多页.md`（编号文档 119→120 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 121 轮：多页发现增强、Web 任务队列/取消与挑战页识别
 
 - 背景：第 120 轮完成 P0 质量门后，路线图 P1 三项仍缺：多页只跟 `<a href>` 无法 include/exclude/深度/sitemap；Web 无队列/并发上限/取消；反爬挑战页被归为普通 http-error 或直接归档；用户说「继续」按 P1 推进。
@@ -549,6 +559,7 @@
 | 120 | `docs(第119轮): 文档提升二（双语文档门禁+英文补全）` | 文档 | `117` | check-docs 15→18 项（英文内链/语言切换互链/docs/en 无孤儿）；新增 docs/en/real-site-test.md 与 docs/114 英文切换；文档 117 篇 |
 | 121 | `feat(第120轮): 镜像内容一致性+多视口校验+ShadowDOM采集` | 代码+文档 | `118` | 内容门（Dice≥95）、remoteDeps 离线审计、默认 1440/375 多视口校验、open Shadow DOM/adoptedStyleSheets 声明式采集；1078 条/96 文件；文档 118 篇 |
 | 122 | `feat(第121轮): 多页发现增强+Web队列取消+挑战页识别` | 代码+文档 | `119` | sitemap/include-exclude/depth、Web JobQueue 并发上限+取消 API/AbortSignal、preflight challenge 识别；1094 条/99 文件；文档 119 篇 |
+| 123 | `feat(第122轮): 两次归档差异对比+查询参数多页(--keep-query)` | 代码+文档 | `120` | `kage compare` 两次归档差异对比（页面/文字/资源/入口画面，`--json`）、`--keep-query` 按 query 精确多页与导航本地化；1100 条/101 文件；文档 120 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -560,6 +571,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 122 轮（归档对比 / keep-query）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1094 条 / 99 文件 | **1100 条 / 101 文件** | 新增 keep-query 2、archive-diff 4；本轮 test 实测 |
+| 编号文档篇数 | 119 篇（01~119） | **120 篇（01~120）** | 新增 `docs/120-第122轮两次归档差异对比与查询参数多页.md`；README/docs/README 篇数声明同步 |
+| CLI 命令数 | 10 条（capture/archive/serve/diff/health/build/build-mobile/tokens/plan/all） | **11 条（+ compare）** | `cli.ts` 新增 `kage compare <jobA> <jobB> [--json]`；README 目录同步 |
+| 多页 query 策略 | 固定按 `origin+pathname` 去重，忽略 query | **默认不变；新增 `--keep-query` / `keepQuery:true` 按 `origin+pathname+search` 精确去重与导航本地化，`crawl.keepQuery` 落盘** | `archive.ts`/`rewrite.ts`/`types.ts`/`cli.ts`；`keep-query-r122.test.ts` |
+| 变更对比 | 无内建对比（仅人工看两份 meta） | **新增 `diffArchives` + `kage compare`（页面/正文/资源/入口画面，`--json`）** | `verify/archive-diff.ts`；`archive-diff-r122.test.ts` 与真实百度归档验证 |
 
 ### 2026-12-17 · 第 121 轮（多页发现/队列取消/挑战页）
 
@@ -1045,4 +1066,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 121 轮（多页发现增强、Web 任务队列/取消、挑战页识别）
+> 最后更新：2026-12-17 · 第 122 轮（两次归档差异对比、`--keep-query` 查询参数多页）

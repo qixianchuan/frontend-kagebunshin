@@ -23,6 +23,7 @@ import { pickServeTarget } from "./util/serve-target";
 import { checkCaptureUrl } from "./util/url";
 import { verifyJob } from "./verify/verify";
 import { verifyMirror } from "./verify/mirror-verify";
+import { diffArchives, type ArchiveDiffReport } from "./verify/archive-diff";
 import type { VerifyReport } from "./verify/report";
 import { mobileBuildRequest, runBuild, runCapture, type BuildRequest, type CaptureRequest } from "./pipeline";
 
@@ -302,6 +303,7 @@ kage — 前端影分身之术 CLI
 用法：
   kage capture <url> [选项]     采集页面 → jobs/<id>/capture.json + 截图 + 素材
   kage archive <url> [选项]     扒源码：渲染后 outerHTML + 全部资源原样存档（引用路径重写为本地）
+  kage compare <jobA> <jobB>    两次镜像归档差异对比（改版监控：页面/文字/资源/入口画面）
   kage serve <job> [--port]       本地托管归档产物（ES Module 需 HTTP）
   kage diff <基准job> <重建job>    内化差距：扒源码基准 vs 重建产物，量化丢了什么
   kage health [--url <url>]        全站真实体检：现场原站 vs 产物内容保真度
@@ -321,7 +323,9 @@ kage — 前端影分身之术 CLI
   --exclude <regex>  archive 跳过路径匹配的同源链接（优先于 --include）
   --depth <n>        archive 最大链接深度（0 = 只抓入口页；默认不限）
   --no-sitemap       archive 多页时不尝试同源 robots.txt / sitemap.xml 候选
+  --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
+  --json             compare 以 JSON 输出完整对比报告（含逐页/逐资源增删改）
   --verify-viewports <list> archive 额外校验视口宽度（逗号分隔，默认 375；off/none 关闭多视口）
   --content-threshold <n>   archive 镜像文字内容相似度阈值（0~100，默认 95）
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
@@ -340,6 +344,7 @@ kage — 前端影分身之术 CLI
   npm run kage -- all https://example.com
   npm run kage -- build latest
   npm run kage -- build latest --layout absolute     # 回退到 D3 平铺产物
+  npm run kage -- compare <jobA> <jobB> [--json]      # 两次归档差异对比（改版监控）
 `;
 
 async function summarizeCapture(dir: string): Promise<void> {
@@ -396,6 +401,47 @@ function printFeasibility(f: ReturnType<typeof assessFeasibility>): void {
   if (f.verdict !== "good") {
     for (const a of f.advice) console.log(`    → ${a}`);
   }
+}
+
+/** 第 122 轮：把两次归档差异报告打印成人可读摘要（完整逐页明细走 --json） */
+function printArchiveDiff(r: ArchiveDiffReport): void {
+  const s = r.summary;
+  const list = (items: string[], max = 4): string => {
+    if (items.length === 0) return "无";
+    const head = items.slice(0, max).join("、");
+    return items.length > max ? `${head} 等 ${items.length} 项` : head;
+  };
+  const pct = (n: number | null): string => (n === null ? "不可比（缺少内容快照）" : `${n}%`);
+  const unchanged = r.pages.filter((p) => p.status === "unchanged").length;
+  console.log(
+    `\n${s.changed ? "⚠" : "✔"} 归档对比${s.changed ? "：检测到变化" : "：未检测到变化"}`,
+  );
+  console.log(`  A ${r.a.sourceUrl}   ${r.a.capturedAt}   页面 ${r.a.pageCount}`);
+  console.log(`  B ${r.b.sourceUrl}   ${r.b.capturedAt}   页面 ${r.b.pageCount}   同站 ${r.sameSite ? "是" : "否"}`);
+  console.log(
+    `  页面 ${r.a.pageCount} → ${r.b.pageCount}：新增 ${s.pagesAdded.length} / 删除 ${s.pagesRemoved.length} / 变化 ${s.pagesChanged.length} / 未变 ${unchanged}`,
+  );
+  if (s.pagesAdded.length) console.log(`    新增：${list(s.pagesAdded)}`);
+  if (s.pagesRemoved.length) console.log(`    删除：${list(s.pagesRemoved)}`);
+  if (s.pagesChanged.length) console.log(`    变化：${list(s.pagesChanged)}`);
+  console.log(`  入口文字相似度 ${pct(s.entryTextSimilarity)}`);
+  if (s.entryMissingSamples.length) {
+    console.log(`    新版缺失示例：${s.entryMissingSamples.slice(0, 3).map((x) => `「${x}」`).join(" ")}`);
+  }
+  if (s.entryVisual) {
+    const v = s.entryVisual;
+    console.log(
+      `  入口画面相似度 ${v.similarity}%  差异像素 ${v.diffPixels}/${v.totalPixels}  A ${v.a.width}×${v.a.height} / B ${v.b.width}×${v.b.height}`,
+    );
+  } else {
+    console.log("  入口画面相似度 不可比（缺少两侧截图）");
+  }
+  console.log(
+    `  资源：新增 ${s.assetsAdded.length} / 删除 ${s.assetsRemoved.length} / 内容变化 ${s.assetsChanged.length} / 状态变化 ${s.assetStatusChanged.length}`,
+  );
+  if (s.assetsAdded.length) console.log(`    新增资源：${list(s.assetsAdded, 3)}`);
+  if (s.assetsRemoved.length) console.log(`    删除资源：${list(s.assetsRemoved, 3)}`);
+  if (s.assetsChanged.length) console.log(`    内容变化资源：${list(s.assetsChanged, 3)}`);
 }
 
 async function main(): Promise<void> {
@@ -462,6 +508,7 @@ async function main(): Promise<void> {
       ...(flags.exclude === undefined ? {} : { excludePaths: parsePathPattern(flags.exclude, "--exclude") }),
       ...(flags.depth === undefined ? {} : { maxDepth: parseDepth(flags.depth) }),
       ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
+      ...(flags["keep-query"] ? { keepQuery: true } : {}),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       ...(flags["no-verify"]
         ? { verifyViewports: [] }
@@ -523,6 +570,27 @@ async function main(): Promise<void> {
     if (out.warnings.length) {
       console.log(`\n⚠ 提示 ${out.warnings.length} 条：`);
       for (const w of out.warnings.slice(0, 5)) console.log(`  · ${w}`);
+    }
+    return;
+  }
+
+  if (cmd === "compare") {
+    // 第 122 轮：两次镜像归档差异对比（改版监控），只读本地任务目录，不联网/不开浏览器。
+    const aArg = rest[0];
+    const bArg = rest[1];
+    if (!aArg || !bArg) {
+      throw new Error("用法：kage compare <jobA> <jobB> [--out <任务根目录>] [--json]");
+    }
+    const outRoot = flags.out ?? "jobs";
+    const [dirA, dirB] = await Promise.all([
+      resolveJobDir(aArg, outRoot, "archive.meta.json"),
+      resolveJobDir(bArg, outRoot, "archive.meta.json"),
+    ]);
+    const report = await diffArchives(dirA, dirB);
+    if (flags.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printArchiveDiff(report);
     }
     return;
   }

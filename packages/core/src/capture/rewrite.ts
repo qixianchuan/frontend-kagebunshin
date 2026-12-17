@@ -422,6 +422,7 @@ export function rewriteAnchorHrefs(
   docLocalRel: string,
   map: Map<string, string>,
   pageMap?: ReadonlyMap<string, string>,
+  keepQuery = false,
 ): AnchorRewrite {
   let localized = 0;
   let toOrigin = 0;
@@ -429,10 +430,13 @@ export function rewriteAnchorHrefs(
   let total = 0;
 
   // 第 103 轮：多页归档时，指向**已归档页面**的链接也要本地化（按页面 URL 表查，而非资源表）。
+  // 第 122 轮：keepQuery=true 时只做精确 URL 匹配，不降级到去 query 的别名
+  // （否则未归档的 ?page=3 会被错误本地化到已归档的 ?page=1）。
   const lookupPage = (abs: string): string | undefined => {
     if (!pageMap || pageMap.size === 0) return undefined;
     const direct = pageMap.get(normalizeHref(abs));
     if (direct) return direct;
+    if (keepQuery) return undefined;
     try {
       const u = new URL(abs);
       u.hash = "";

@@ -176,7 +176,7 @@ export interface ArchiveMetaFile {
   note: string;
 }
 
-/** 第 121 轮：多页发现/过滤摘要 */
+/** 第 121 轮：多页发现/过滤摘要（第 122 轮增 keepQuery） */
 export interface ArchiveCrawlSummary {
   /** 最大深度限制；null 表示不限深度 */
   maxDepth: number | null;
@@ -188,6 +188,8 @@ export interface ArchiveCrawlSummary {
   depthSkipped: number;
   /** 达到 maxPages 时队列里剩余的站内链接数 */
   remaining: number;
+  /** 第 122 轮：多页去重/导航本地化是否区分 query 参数 */
+  keepQuery?: boolean;
 }
 
 /** 第 120 轮：单页主视口 + 额外视口校验明细；顶层字段仍描述入口页以兼容旧 UI */

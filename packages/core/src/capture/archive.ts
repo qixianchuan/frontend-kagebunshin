@@ -79,6 +79,8 @@ export interface ArchiveOptions {
   maxDepth?: number;
   /** 第 121 轮：是否用同源 robots.txt / sitemap.xml 补充候选页（默认 true；仅 maxPages>1 时生效） */
   useSitemap?: boolean;
+  /** 第 122 轮：多页去重与导航本地化区分 query 参数（默认 false = 按 origin+pathname 去重忽略 query） */
+  keepQuery?: boolean;
   /** 第 121 轮：协作取消信号（Web 任务取消用；归档在关键节点检查并抛出 AbortError） */
   signal?: AbortSignal;
   /**
@@ -429,7 +431,7 @@ function pageKey(absUrl: string): string | null {
  * 把页面 URL 的多个常见写法都登记到 pageMap（带/不带尾部斜杠、无 query 的路径），
  * 这样页面里的 `/about`、`/about/`、`/about?x=1` 都能命中已归档的 `/about`。
  */
-function registerPageAliases(map: Map<string, string>, absUrl: string, htmlRel: string): void {
+function registerPageAliases(map: Map<string, string>, absUrl: string, htmlRel: string, keepQuery = false): void {
   const variants = new Set<string>();
   const push = (u: URL): void => {
     variants.add(u.href);
@@ -440,8 +442,10 @@ function registerPageAliases(map: Map<string, string>, absUrl: string, htmlRel: 
     push(u);
     const noSearch = new URL(u.href);
     noSearch.search = "";
-    push(noSearch);
-    for (const base of [u, noSearch]) {
+    const bases = keepQuery ? [u] : [u, noSearch];
+    if (keepQuery) push(u); // 精确 query 模式只登记带 query 的地址
+    else push(noSearch);
+    for (const base of bases) {
       const p = base.pathname;
       if (p.endsWith("/")) {
         const withIndex = new URL(base.href);
@@ -514,6 +518,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       ? null
       : Math.max(0, Math.floor(options.maxDepth));
   const useSitemap = options.useSitemap !== false;
+  const keepQuery = options.keepQuery === true;
   const signal = options.signal;
   throwIfAborted(signal);
   // 第 120 轮：主视口 + 额外校验视口（默认增加移动 375）；范围校验防止传入异常尺寸
@@ -721,15 +726,18 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       filterSkipped: 0,
       depthSkipped: 0,
       remaining: 0,
+      keepQuery,
     };
     if (maxPages > 1) {
       const seenKeys = new Set<string>();
+      const dedupKeyOf = (u: URL): string =>
+        keepQuery ? `${u.origin}${u.pathname}${u.search}` : `${u.origin}${u.pathname}`;
       const addKey = (u: string): void => {
         const k = pageKey(u);
         if (!k) return;
         try {
           const url = new URL(k);
-          seenKeys.add(`${url.origin}${url.pathname}`); // 按 origin+pathname 去重（忽略 query/hash，防参数变体爆炸）
+          seenKeys.add(dedupKeyOf(url)); // 默认按 origin+pathname 去重；--keep-query 时保留 query
         } catch {
           /* ignore */
         }
@@ -752,7 +760,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         }
         if (u.origin !== siteOrigin) return false;
         u.hash = "";
-        const key = `${u.origin}${u.pathname}`;
+        const key = dedupKeyOf(u);
         if (seenKeys.has(key)) return false;
         seenKeys.add(key);
         if (!matchesRules(u)) {
@@ -874,7 +882,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const pageMap = new Map<string, string>();
     for (const p of pages) {
       const rel = pageRelMap.get(p)!;
-      for (const u of [p.requestedUrl, p.finalUrl]) registerPageAliases(pageMap, u, rel);
+      for (const u of [p.requestedUrl, p.finalUrl]) registerPageAliases(pageMap, u, rel, keepQuery);
     }
 
     const agg = { rewritten: 0, keptRemote: 0, unresolved: new Set<string>() };
@@ -891,7 +899,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       agg.keptRemote += rw.keptRemote;
       for (const u of rw.unresolved) agg.unresolved.add(u);
       // 导航链接单独一遍（走「指向已归档页面 → 本地相对路径 / 同源未归档 → 指回原站」）
-      const anchorRw = rewriteAnchorHrefs(rw.text, p.finalUrl, rel, assetMap, pageMap);
+      const anchorRw = rewriteAnchorHrefs(rw.text, p.finalUrl, rel, assetMap, pageMap, keepQuery);
       anchors.total += anchorRw.total;
       anchors.localized += anchorRw.localized;
       anchors.toOrigin += anchorRw.toOrigin;

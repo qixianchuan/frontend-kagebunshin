@@ -8,7 +8,7 @@
  */
 
 /** 只出现即生效、不接受值的开关（`--tokens` / `--flow` 也可显式写 true/false，见 cli） */
-const BOOLEAN_FLAGS = new Set(["no-verify", "help", "tokens", "flow", "keep-scripts", "no-sitemap"]);
+const BOOLEAN_FLAGS = new Set(["no-verify", "help", "tokens", "flow", "keep-scripts", "keep-query", "no-sitemap", "json"]);
 
 /**
  * 必须取值的开关。它们**永远**不吞位置参数 —— 缺值时标成 `"true"`，
@@ -47,7 +47,7 @@ export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
   "name", "css", "css-dir", "layout", "entry", "port",
   "rebuilt-entry", "rebuilt-sub", "base-html", "space",
   "threshold", "grid", "rules", "snapshot", "sites", "url", "job", "pages",
-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap",
+  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json",
 ]);
 
 /**

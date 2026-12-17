@@ -138,6 +138,8 @@ export interface ArchiveRequest {
   excludePaths?: string[];
   maxDepth?: number;
   useSitemap?: boolean;
+  /** 第 122 轮：多页去重/导航本地化区分 query 参数 */
+  keepQuery?: boolean;
   signal?: AbortSignal;
   /** 仅授权本地试用允许环回入口与素材 */
   allowLoopback?: boolean;
@@ -165,6 +167,7 @@ export async function runArchive(req: ArchiveRequest): Promise<ArchiveResult> {
     ...(req.excludePaths === undefined ? {} : { excludePaths: req.excludePaths }),
     ...(req.maxDepth === undefined ? {} : { maxDepth: req.maxDepth }),
     ...(req.useSitemap === undefined ? {} : { useSitemap: req.useSitemap }),
+    ...(req.keepQuery === undefined ? {} : { keepQuery: req.keepQuery }),
     ...(req.signal === undefined ? {} : { signal: req.signal }),
     ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
     ...(req.onProgress === undefined ? {} : { onProgress: req.onProgress }),
