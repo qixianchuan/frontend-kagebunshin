@@ -12,6 +12,8 @@ import { waitForSettle } from "../util/settle";
 import { errorStatusWarning } from "../util/page-status";
 import { NO_ANIM_CSS } from "./no-anim-css";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
+import type { ArchiveMetaFile } from "../artifacts/types";
+import { writeArchiveMeta } from "../artifacts/store";
 
 /**
  * 源稿归档（source archive）——「直接扒网站源码」路径。
@@ -986,36 +988,29 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       anchorsToOrigin: anchors.toOrigin,
     };
 
-    // 附加信息（下一步做路径重写时要用）
-    await writeFile(
-      path.join(dir, "archive.meta.json"),
-      JSON.stringify(
-        {
-          sourceUrl: checked.href,
-          finalUrl,
-          title,
-          httpStatus,
-          capturedAt: new Date().toISOString(),
-          htmlBytes: Buffer.byteLength(outer, "utf8"),
-          entryShot: entryShotSaved ? entryShotRel : null,
-          pageCount: pages.length,
-          pages: pagesMeta,
-          cssLinks,
-          inlineStyleCount: inlineStyles.length,
-          htmlRel,
-          siteRoot: "site",
-          assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
-          warnings,
-          rewrite: rewriteSummary,
-          note:
-            "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图 + 资源按原站目录结构镜像到 site/ + 引用相对化" +
-            (options.keepScripts ? " + 保留原站脚本" : " + 冻结可执行脚本（避免二次注入）"),
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    );
+    // 附加信息（Web 恢复 / 镜像校验 / serve 都要用；结构归 artifacts/types.ts 管，第 109 轮）
+    const metaFile: ArchiveMetaFile = {
+      sourceUrl: checked.href,
+      finalUrl,
+      title,
+      httpStatus,
+      capturedAt: new Date().toISOString(),
+      htmlBytes: Buffer.byteLength(outer, "utf8"),
+      entryShot: entryShotSaved ? entryShotRel : null,
+      pageCount: pages.length,
+      pages: pagesMeta,
+      cssLinks,
+      inlineStyleCount: inlineStyles.length,
+      htmlRel,
+      siteRoot: "site",
+      assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
+      warnings,
+      rewrite: rewriteSummary,
+      note:
+        "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图 + 资源按原站目录结构镜像到 site/ + 引用相对化" +
+        (options.keepScripts ? " + 保留原站脚本" : " + 冻结可执行脚本（避免二次注入）"),
+    };
+    await writeArchiveMeta(dir, metaFile);
 
     log(`完成：${path.basename(htmlPath)}（${(Buffer.byteLength(outer) / 1024).toFixed(0)}KB）${pages.length > 1 ? `，共 ${pages.length} 页` : ""}`);
 

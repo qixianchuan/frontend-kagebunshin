@@ -6,12 +6,14 @@ import { readFile, mkdir, realpath } from "node:fs/promises";
 import { strictRelPath, isInsideDir } from "../../core/src/util/pathsafe";
 import { makeJobId as coreJobId, shortHash } from "../../core/src/util/hash";
 import { runCapture, runBuild, runArchive } from "../../core/src/pipeline";
-import type { ArchiveResult } from "../../core/src/capture/archive";
 import { preflight } from "../../core/src/capture/preflight";
 import { verifyJob } from "../../core/src/verify/verify";
-import { verifyMirror, type MirrorVerifyReport, type MirrorPageReport } from "../../core/src/verify/mirror-verify";
+import { verifyMirror } from "../../core/src/verify/mirror-verify";
 import type { VerifyReport } from "../../core/src/verify/report";
 import { gradeOf } from "../../core/src/verify/score";
+import { summarizeArchive } from "../../core/src/artifacts/summary";
+import { readArchiveArtifact, ARCHIVE_META_FILE } from "../../core/src/artifacts/store";
+export { summarizeArchive };
 import {
   createJob,
   failureFor,
@@ -20,7 +22,6 @@ import {
   isTerminal,
   type JobState,
   type JobMode,
-  type ArchiveSummary,
   type StepRecord,
 } from "./job-state.js";
 
@@ -98,202 +99,33 @@ function evictOldJobs(): void {
 /** 真实 job id 的形状：14 位数字 + '-' + 8 位十六进制（含 makeJobId 的产出） */
 const JOB_ID_RE = /^\d{14}-[0-9a-f]{8}$/;
 
-/**
- * 镜像归档的门禁与界面摘要（第 102 轮）。
- *
- * 镜像模式不跑像素评分：它原样保存原站 DOM/样式/脚本/资源，文字与结构不存在
- * 「重建丢字」问题。它的硬门是**资源是否完整落盘**：
- * - 页面/CSS/JS 里本想本地化的引用下载失败（会变破图/模块缺失）→ 未通过
- * - 超过 assetLimit 被跳过的资源 → 未通过（副本不完整，必须如实说）
- */
-export function summarizeArchive(
-  res: Pick<ArchiveResult, "htmlRel" | "assets" | "rewrite" | "warnings"> & { pages?: readonly unknown[]; pageCount?: number },
-  mirror?: Pick<MirrorVerifyReport, "verified" | "pass" | "pixelSimilarity" | "images" | "brokenImages" | "fontErrors" | "localFailedRequests" | "localFailedUrls" | "failures" | "mirrorShotRel" | "diffRel" | "pages"> | null,
-): { gate: { pass: boolean; failures: string[] }; archive: ArchiveSummary } {
-  const assetsOk = res.assets.filter((a) => a.status === "ok").length;
-  const assetsFail = res.assets.filter((a) => a.status === "fail").length;
-  const assetsSkipped = res.assets.filter((a) => a.status === "skipped").length;
-  const failures: string[] = [];
-  if (assetsFail > 0 || res.rewrite.failedDownload > 0) {
-    failures.push(`资源下载失败：${Math.max(assetsFail, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`);
-  }
-  if (assetsSkipped > 0) failures.push(`超过资源上限被跳过：${assetsSkipped} 个，副本不完整`);
-  if (mirror && !mirror.pass) {
-    for (const f of mirror.failures.slice(0, 5)) failures.push(`画面校验未通过：${f}`);
-    if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");
-  }
-  const mirrorPages = Array.isArray(mirror?.pages) ? mirror.pages : [];
-  return {
-    gate: { pass: failures.length === 0, failures },
-    archive: {
-      htmlRel: res.htmlRel,
-      pages: res.pageCount ?? (Array.isArray(res.pages) && res.pages.length > 0 ? res.pages.length : 1),
-      assetsOk,
-      assetsFail,
-      assetsSkipped,
-      totalRefs: res.rewrite.totalRefs,
-      failedDownload: res.rewrite.failedDownload,
-      anchors: res.rewrite.anchors,
-      anchorsLocalized: res.rewrite.anchorsLocalized,
-      anchorsToOrigin: res.rewrite.anchorsToOrigin,
-      ...(mirror
-        ? {
-            mirror: {
-              verified: mirror.verified,
-              pass: mirror.pass,
-              pixelSimilarity: mirror.pixelSimilarity,
-              images: mirror.images,
-              brokenImages: mirror.brokenImages,
-              fontErrors: mirror.fontErrors,
-              localFailedRequests: mirror.localFailedRequests,
-              localFailedUrls: mirror.localFailedUrls.slice(0, 5),
-              failures: mirror.failures.slice(0, 5),
-              mirrorShotRel: mirror.mirrorShotRel,
-              diffRel: mirror.diffRel,
-              ...(mirrorPages.length > 0
-                ? {
-                    pagesChecked: mirrorPages.length,
-                    pagesPassed: mirrorPages.filter((p) => p.pass && p.verified).length,
-                  }
-                : {}),
-            },
-          }
-        : {}),
-      warnings: res.warnings.slice(0, 20),
-    },
-  };
-}
 
 /** 从磁盘恢复一个镜像归档任务（只登记证据完整的：meta + 入口 HTML 都在且不越界） */
 async function restoreArchiveJob(root: string, id: string, jobDir: string): Promise<Job | null> {
-  try {
-    const metaPath = path.join(jobDir, "archive.meta.json");
-    const meta = JSON.parse(await readFile(metaPath, "utf8")) as {
-      sourceUrl?: unknown;
-      capturedAt?: unknown;
-      htmlRel?: unknown;
-      pageCount?: unknown;
-      pages?: unknown;
-      assets?: Array<{ status?: unknown }>;
-      rewrite?: Record<string, unknown>;
-      warnings?: unknown;
-    };
-    if (typeof meta.sourceUrl !== "string" || typeof meta.htmlRel !== "string") return null;
-    const u = new URL(meta.sourceUrl);
-    if (!["http:", "https:"].includes(u.protocol)) return null;
-    const htmlRel = strictRelPath(meta.htmlRel, "index.html", "htmlRel");
-    const actualRoot = await realpath(root);
-    const actualJob = await realpath(jobDir);
-    if (!isInsideDir(actualRoot, actualJob)) return null;
-    const htmlFile = await realpath(path.join(jobDir, "site", htmlRel));
-    if (!isInsideDir(actualJob, htmlFile) || !statSync(htmlFile).isFile()) return null;
-    const rawAssets = Array.isArray(meta.assets) ? meta.assets : [];
-    const assets = rawAssets.map((a) => ({ status: typeof a?.status === "string" ? a.status : "fail" }));
-    const rw = meta.rewrite ?? {};
-    const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
-    const warnings = Array.isArray(meta.warnings) ? meta.warnings.filter((w): w is string => typeof w === "string") : [];
-    // 第 107 轮：恢复时需带上镜像画面校验结果（旧任务没有这份报告 → 不阻塞，但也不会显示通过）
-    let restoredMirror: MirrorVerifyReport | null = null;
-    try {
-      const rawMirror = JSON.parse(await readFile(path.join(jobDir, "mirror", "mirror-report.json"), "utf8")) as Partial<MirrorVerifyReport>;
-      if (rawMirror && rawMirror.version === 1 && typeof rawMirror.pass === "boolean") {
-        const restoredPages: MirrorPageReport[] | undefined = Array.isArray(rawMirror.pages)
-          ? rawMirror.pages
-              .filter((p): p is MirrorPageReport => !!p && typeof p === "object")
-              .map((p) => ({
-                htmlRel: typeof p.htmlRel === "string" ? p.htmlRel : htmlRel,
-                ...(typeof p.sourceUrl === "string" ? { sourceUrl: p.sourceUrl } : {}),
-                pass: p.pass === true,
-                verified: p.verified === true,
-                original: p.original ?? { width: 0, height: 0 },
-                mirror: p.mirror ?? { width: 0, height: 0 },
-                diffPixels: num(p.diffPixels),
-                totalPixels: num(p.totalPixels),
-                pixelSimilarity: typeof p.pixelSimilarity === "number" ? p.pixelSimilarity : 0,
-                images: num(p.images),
-                brokenImages: num(p.brokenImages),
-                fontErrors: num(p.fontErrors),
-                localFailedRequests: num(p.localFailedRequests),
-                localFailedUrls: Array.isArray(p.localFailedUrls)
-                  ? p.localFailedUrls.filter((u): u is string => typeof u === "string")
-                  : [],
-                failures: Array.isArray(p.failures) ? p.failures.filter((f): f is string => typeof f === "string") : [],
-                mirrorShotRel: typeof p.mirrorShotRel === "string" ? p.mirrorShotRel : null,
-                diffRel: typeof p.diffRel === "string" ? p.diffRel : null,
-              }))
-          : undefined;
-        restoredMirror = {
-          version: 1,
-          verified: rawMirror.verified === true,
-          pass: rawMirror.pass,
-          checkedAt: typeof rawMirror.checkedAt === "string" ? rawMirror.checkedAt : new Date().toISOString(),
-          htmlRel,
-          ...(typeof rawMirror.sourceUrl === "string" ? { sourceUrl: rawMirror.sourceUrl } : {}),
-          width: typeof rawMirror.width === "number" ? rawMirror.width : 0,
-          height: typeof rawMirror.height === "number" ? rawMirror.height : 0,
-          original: rawMirror.original ?? { width: 0, height: 0 },
-          mirror: rawMirror.mirror ?? { width: 0, height: 0 },
-          diffPixels: typeof rawMirror.diffPixels === "number" ? rawMirror.diffPixels : 0,
-          totalPixels: typeof rawMirror.totalPixels === "number" ? rawMirror.totalPixels : 0,
-          pixelSimilarity: typeof rawMirror.pixelSimilarity === "number" ? rawMirror.pixelSimilarity : 0,
-          threshold: typeof rawMirror.threshold === "number" ? rawMirror.threshold : 90,
-          images: typeof rawMirror.images === "number" ? rawMirror.images : 0,
-          brokenImages: typeof rawMirror.brokenImages === "number" ? rawMirror.brokenImages : 0,
-          fontErrors: typeof rawMirror.fontErrors === "number" ? rawMirror.fontErrors : 0,
-          localFailedRequests: typeof rawMirror.localFailedRequests === "number" ? rawMirror.localFailedRequests : 0,
-          localFailedUrls: Array.isArray(rawMirror.localFailedUrls) ? rawMirror.localFailedUrls.filter((u): u is string => typeof u === "string") : [],
-          failures: Array.isArray(rawMirror.failures) ? rawMirror.failures.filter((f): f is string => typeof f === "string") : [],
-          mirrorShotRel: typeof rawMirror.mirrorShotRel === "string" ? rawMirror.mirrorShotRel : null,
-          diffRel: typeof rawMirror.diffRel === "string" ? rawMirror.diffRel : null,
-          ...(restoredPages ? { pages: restoredPages } : {}),
-        };
-      }
-    } catch {
-      /* 旧任务没有 mirror-report.json */
-    }
-    const summary = summarizeArchive({
-      htmlRel,
-      pageCount: num(meta.pageCount) || (Array.isArray(meta.pages) ? meta.pages.length : 1),
-      assets: assets as ArchiveResult["assets"],
-      rewrite: {
-        htmlRewritten: 0,
-        htmlKeptRemote: 0,
-        cssFilesRewritten: num(rw.cssFilesRewritten),
-        totalRefs: num(rw.totalRefs),
-        failedDownload: num(rw.failedDownload),
-        anchors: num(rw.anchors),
-        anchorsLocalized: num(rw.anchorsLocalized),
-        anchorsToOrigin: num(rw.anchorsToOrigin),
-      },
-      warnings,
-    }, restoredMirror);
-    const createdAtRaw = typeof meta.capturedAt === "string" ? meta.capturedAt : null;
-    const stamp = id.slice(0, 14);
-    const idDate = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}Z`;
-    const createdAt = new Date(createdAtRaw && !Number.isNaN(Date.parse(createdAtRaw)) ? createdAtRaw : idDate).toISOString();
-    const updatedAt = new Date(statSync(metaPath).mtimeMs).toISOString();
-    return {
-      id,
-      url: meta.sourceUrl,
-      mode: "archive",
-      status: "S4",
-      seq: 1,
-      createdAt,
-      updatedAt,
-      message: "已从磁盘恢复已完成任务",
-      steps: [],
-      singlePage: true,
-      gate: summary.gate,
-      archive: summary.archive,
-      artifacts: { html: `site/${htmlRel}`, meta: "archive.meta.json" },
-      events: [],
-      running: false,
-      recovered: true,
-      jobDir,
-    };
-  } catch {
-    return null;
-  }
+  const art = await readArchiveArtifact(root, jobDir);
+  if (!art) return null;
+  const stamp = id.slice(0, 14);
+  const idDate = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}Z`;
+  const createdAt = new Date(art.capturedAt && !Number.isNaN(Date.parse(art.capturedAt)) ? art.capturedAt : idDate).toISOString();
+  return {
+    id,
+    url: art.sourceUrl,
+    mode: "archive",
+    status: "S4",
+    seq: 1,
+    createdAt,
+    updatedAt: art.updatedAt,
+    message: "已从磁盘恢复已完成任务",
+    steps: [],
+    singlePage: true,
+    gate: art.summary.gate,
+    archive: art.summary.archive,
+    artifacts: { html: `site/${art.htmlRel}`, meta: ARCHIVE_META_FILE },
+    events: [],
+    running: false,
+    recovered: true,
+    jobDir,
+  };
 }
 
 /**
@@ -316,7 +148,7 @@ export async function restoreCompletedJobsFromDisk(root = JOBS_ROOT): Promise<nu
     if (jobs.has(id)) continue;
     const jobDir = path.join(root, id);
     // 第 102 轮：镜像归档任务（有 archive.meta.json、无 capture.json）也能恢复
-    if (!existsSync(path.join(jobDir, "capture.json")) && existsSync(path.join(jobDir, "archive.meta.json"))) {
+    if (!existsSync(path.join(jobDir, "capture.json")) && existsSync(path.join(jobDir, ARCHIVE_META_FILE))) {
       const restoredArchive = await restoreArchiveJob(root, id, jobDir);
       if (restoredArchive) {
         jobs.set(id, restoredArchive);
@@ -591,7 +423,7 @@ async function runPipeline(job: Job): Promise<void> {
 
       const artifacts = {
         html: artifactRel(arc.dir, arc.htmlPath),
-        meta: "archive.meta.json",
+        meta: ARCHIVE_META_FILE,
         ...(mirror.diffRel ? { diffPng: mirror.diffRel } : {}),
         shots: [] as string[],
       };
@@ -895,7 +727,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (!jobDir) return sendJson(res, 404, { error: "任务不存在" });
     const { zipDir } = await import("./zip.js");
     // 镜像归档产物在 site/ 下（没有 out/）；打包说明也不同（需本地 HTTP 服务）
-    const archiveMetaPath = path.join(jobDir, "archive.meta.json");
+    const archiveMetaPath = path.join(jobDir, ARCHIVE_META_FILE);
     if (existsSync(archiveMetaPath)) {
       const siteDir = path.join(jobDir, "site");
       if (!existsSync(siteDir)) return sendJson(res, 409, { error: "镜像产物尚未生成" });

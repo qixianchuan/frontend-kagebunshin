@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { summarizeArchive } from "../src/server";
 
 const baseArchive = {
@@ -65,5 +67,13 @@ describe("summarizeArchive · 第 107 轮镜像画面校验并入门禁", () => 
     const r = summarizeArchive(baseArchive, null);
     expect(r.gate.pass).toBe(true);
     expect(r.archive.mirror).toBeUndefined();
+  });
+
+  it("架构守卫：摘要与恢复解析归 core artifacts 层，server 不再手写 mirror-report 解析/摘要聚合", () => {
+    const server = readFileSync(path.resolve(__dirname, "../src/server.ts"), "utf8");
+    expect(server).toMatch(/core\/src\/artifacts\/store/);
+    expect(server).toMatch(/core\/src\/artifacts\/summary/);
+    expect(server).not.toMatch(/mirror-report\.json/);
+    expect(server).not.toMatch(/export function summarizeArchive\(/);
   });
 });

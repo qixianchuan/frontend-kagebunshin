@@ -14,6 +14,11 @@
  * （前端按 `singlePage` 标记决定是否展示那一屏）。
  */
 
+import type { ArchiveSummary, IntegrityGate } from "../../core/src/artifacts/types";
+
+/** 第 109 轮：归档摘要/门禁类型归 core 的 artifacts 契约层，这里复用并保持旧导入路径可用 */
+export type { ArchiveSummary, IntegrityGate };
+
 export type JobStatus = "S0" | "S1" | "S2" | "S3" | "S4" | "FAILED";
 
 /**
@@ -23,44 +28,6 @@ export type JobStatus = "S0" | "S1" | "S2" | "S3" | "S4" | "FAILED";
  */
 export type JobMode = "archive" | "rebuild";
 
-/** 内容完整性门禁摘要（rebuild 来自 report.contentGate；archive 来自资源/引用统计） */
-export interface IntegrityGate {
-  pass: boolean;
-  failures: string[];
-}
-
-/** 镜像模式的归档统计（给界面展示用） */
-export interface ArchiveSummary {
-  htmlRel: string;
-  /** 本次抓到的页面数（第 103 轮：同域多页） */
-  pages: number;
-  assetsOk: number;
-  assetsFail: number;
-  assetsSkipped: number;
-  totalRefs: number;
-  failedDownload: number;
-  anchors: number;
-  anchorsLocalized: number;
-  anchorsToOrigin: number;
-  /** 第 107 轮：原站 vs 本地镜像的像素/内容校验（旧任务可能没有） */
-  mirror?: {
-    verified: boolean;
-    pass: boolean;
-    pixelSimilarity: number;
-    images: number;
-    brokenImages: number;
-    fontErrors: number;
-    localFailedRequests: number;
-    localFailedUrls: string[];
-    failures: string[];
-    mirrorShotRel: string | null;
-    diffRel: string | null;
-    /** 第 108 轮：逐页画面校验通过数 / 校验页数（旧任务或单页旧报告可能没有） */
-    pagesChecked?: number;
-    pagesPassed?: number;
-  };
-  warnings: string[];
-}
 
 /** 每一步的耗时与产物，供前端展示「我们干了什么」 */
 export interface StepRecord {

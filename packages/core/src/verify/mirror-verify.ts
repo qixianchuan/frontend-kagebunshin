@@ -9,6 +9,10 @@ import { serve } from "../capture/serve";
 import { autoScrollFully } from "../util/scroll";
 import { waitForSettle } from "../util/settle";
 import { isInsideDir, strictRelPath } from "../util/pathsafe";
+import type { MirrorPageReport, MirrorVerifyReport } from "../artifacts/types";
+import { writeMirrorReport } from "../artifacts/store";
+
+export type { MirrorPageReport, MirrorVerifyReport } from "../artifacts/types";
 
 /**
  * 镜像影分身的「原站 vs 本地副本」视觉/内容校验（第 107 轮，第 108 轮起逐页校验）。
@@ -29,54 +33,6 @@ export interface MirrorVerifyOptions {
   allowLoopback?: boolean;
 }
 
-export interface MirrorPageReport {
-  htmlRel: string;
-  sourceUrl?: string;
-  pass: boolean;
-  verified: boolean;
-  original: { width: number; height: number };
-  mirror: { width: number; height: number };
-  diffPixels: number;
-  totalPixels: number;
-  /** 0~100：min 区域像素相似度 × 宽高比惩罚 */
-  pixelSimilarity: number;
-  images: number;
-  brokenImages: number;
-  fontErrors: number;
-  localFailedRequests: number;
-  localFailedUrls: string[];
-  failures: string[];
-  mirrorShotRel: string | null;
-  diffRel: string | null;
-}
-
-export interface MirrorVerifyReport {
-  version: 1;
-  verified: boolean;
-  pass: boolean;
-  checkedAt: string;
-  htmlRel: string;
-  sourceUrl?: string;
-  width: number;
-  height: number;
-  original: { width: number; height: number };
-  mirror: { width: number; height: number };
-  diffPixels: number;
-  totalPixels: number;
-  /** 0~100：min 区域像素相似度 × 宽高比惩罚 */
-  pixelSimilarity: number;
-  threshold: number;
-  images: number;
-  brokenImages: number;
-  fontErrors: number;
-  localFailedRequests: number;
-  localFailedUrls: string[];
-  failures: string[];
-  mirrorShotRel: string | null;
-  diffRel: string | null;
-  /** 第 108 轮：逐页校验明细（第 0 项为入口页；旧报告无此字段） */
-  pages?: MirrorPageReport[];
-}
 
 function cropPng(src: PNG, w: number, h: number): PNG {
   const out = new PNG({ width: w, height: h });
@@ -254,9 +210,8 @@ export async function verifyMirror(
   let htmlRel = "index.html";
   const mirrorDir = path.join(dir, "mirror");
   await mkdir(mirrorDir, { recursive: true }).catch(() => {});
-  const reportPath = path.join(mirrorDir, "mirror-report.json");
   const save = async (r: MirrorVerifyReport): Promise<MirrorVerifyReport> => {
-    await writeFile(reportPath, JSON.stringify(r, null, 2), "utf8").catch(() => {});
+    await writeMirrorReport(dir, r);
     return r;
   };
 

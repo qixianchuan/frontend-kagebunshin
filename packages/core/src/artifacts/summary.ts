@@ -1,0 +1,113 @@
+import type { ArchiveGateSummary, MirrorVerifyReport } from "./types";
+
+/**
+ * 镜像归档门禁与界面摘要的单一实现（第 109 轮从 Web server 抽到 core）。
+ *
+ * 镜像模式不跑像素评分：它原样保存原站 DOM/样式/资源，硬门是
+ * **资源是否完整落盘 + 逐页画面校验是否通过**：
+ * - 资源下载失败（会破图/模块缺失）或引用下载失败 → 未通过
+ * - 超过 assetLimit 被跳过 → 未通过（副本不完整，必须如实说）
+ * - 有镜像校验报告且未通过 → 未通过（逐页失败原因取前 5 条）
+ *
+ * 放在 core 的原因：CLI 与 Web 是两个消费者，门禁口径不能再各自维护一份。
+ */
+export function summarizeArchive(
+  res: {
+    htmlRel: string;
+    assets: ReadonlyArray<{ status: string }>;
+    rewrite: ArchiveSummaryInput["rewrite"];
+    warnings: readonly string[];
+    pages?: readonly unknown[];
+    pageCount?: number;
+  },
+  mirror?: ArchiveMirrorEvidence | null,
+): ArchiveGateSummary {
+  const assetsOk = res.assets.filter((a) => a.status === "ok").length;
+  const assetsFail = res.assets.filter((a) => a.status === "fail").length;
+  const assetsSkipped = res.assets.filter((a) => a.status === "skipped").length;
+  const failures: string[] = [];
+  if (assetsFail > 0 || res.rewrite.failedDownload > 0) {
+    failures.push(
+      `资源下载失败：${Math.max(assetsFail, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`,
+    );
+  }
+  if (assetsSkipped > 0) failures.push(`超过资源上限被跳过：${assetsSkipped} 个，副本不完整`);
+  if (mirror && !mirror.pass) {
+    for (const f of mirror.failures.slice(0, 5)) failures.push(`画面校验未通过：${f}`);
+    if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");
+  }
+  const mirrorPages = Array.isArray(mirror?.pages) ? mirror.pages : [];
+  return {
+    gate: { pass: failures.length === 0, failures },
+    archive: {
+      htmlRel: res.htmlRel,
+      pages: res.pageCount ?? (Array.isArray(res.pages) && res.pages.length > 0 ? res.pages.length : 1),
+      assetsOk,
+      assetsFail,
+      assetsSkipped,
+      totalRefs: res.rewrite.totalRefs,
+      failedDownload: res.rewrite.failedDownload,
+      anchors: res.rewrite.anchors,
+      anchorsLocalized: res.rewrite.anchorsLocalized,
+      anchorsToOrigin: res.rewrite.anchorsToOrigin,
+      ...(mirror
+        ? {
+            mirror: {
+              verified: mirror.verified,
+              pass: mirror.pass,
+              pixelSimilarity: mirror.pixelSimilarity,
+              images: mirror.images,
+              brokenImages: mirror.brokenImages,
+              fontErrors: mirror.fontErrors,
+              localFailedRequests: mirror.localFailedRequests,
+              localFailedUrls: mirror.localFailedUrls.slice(0, 5),
+              failures: mirror.failures.slice(0, 5),
+              mirrorShotRel: mirror.mirrorShotRel,
+              diffRel: mirror.diffRel,
+              ...(mirrorPages.length > 0
+                ? {
+                    pagesChecked: mirrorPages.length,
+                    pagesPassed: mirrorPages.filter((p) => isPassedPage(p)).length,
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      warnings: res.warnings.slice(0, 20),
+    },
+  };
+}
+
+interface ArchiveSummaryInput {
+  rewrite: {
+    htmlRewritten: number;
+    htmlKeptRemote: number;
+    cssFilesRewritten: number;
+    totalRefs: number;
+    failedDownload: number;
+    anchors: number;
+    anchorsLocalized: number;
+    anchorsToOrigin: number;
+  };
+}
+
+/** 摘要只需要这些字段；测试可传局部对象，不强制构造完整报告 */
+export type ArchiveMirrorEvidence = Pick<
+  MirrorVerifyReport,
+  | "verified"
+  | "pass"
+  | "pixelSimilarity"
+  | "images"
+  | "brokenImages"
+  | "fontErrors"
+  | "localFailedRequests"
+  | "localFailedUrls"
+  | "failures"
+  | "mirrorShotRel"
+  | "diffRel"
+  | "pages"
+>;
+
+function isPassedPage(p: unknown): boolean {
+  return !!p && typeof p === "object" && (p as { pass?: unknown }).pass === true && (p as { verified?: unknown }).verified === true;
+}

@@ -5,6 +5,18 @@
 
 ---
 
+## 第 109 轮：镜像产物契约与架构边界收敛
+
+- 背景：用户提出「看看能否做下架构方面的提升」。架构体检发现：镜像产物 `archive.meta.json` / `mirror/mirror-report.json` 的 writer、Web 恢复解析、界面摘要三处各维护一份字段；`summarizeArchive` 门禁聚合写在 `web/src/server.ts`；`ArchiveSummary` / `IntegrityGate` 类型归 Web `job-state.ts`。第 108 轮加 `pages[]` 时三处人工同步，下次加字段容易再漏。
+- 新增 core `artifacts/` 层（`packages/core/src/artifacts/`）：
+  - `types.ts`：产物契约类型唯一来源（`IntegrityGate` / `ArchiveSummary` / `ArchiveGateSummary` / `ArchiveMetaFile` / `MirrorVerifyReport` / `MirrorPageReport` / `RestoredArchiveArtifact`）。
+  - `summary.ts`：`summarizeArchive` 从 Web server 原样迁入（资源失败/跳过 + 画面校验失败合并门禁；`pagesChecked/pagesPassed` 口径不变）。
+  - `store.ts`：统一 `ARCHIVE_META_FILE` / `MIRROR_REPORT_REL` 常量、`writeArchiveMeta` / `writeMirrorReport`、`parseMirrorReport`（不可信磁盘 JSON 归一化，非法版本/`pass` 返回 null，旧报告无 `pages` 不伪造）、`readArchiveArtifact`（原 Web 恢复逻辑 + realpath 越界守卫，返回与运行中任务同一个 `summarizeArchive` 结果）。
+- writer 切换：`capture/archive.ts` 以 `ArchiveMetaFile` 标注 meta 并调用 `writeArchiveMeta`；`verify/mirror-verify.ts` 类型改为从 `artifacts/types.ts` 引入并 re-export，报告改由 `writeMirrorReport` 落盘。
+- Web 瘦身：`web/src/server.ts` 1005 → 837 行，删除本地 `summarizeArchive` 与手写 `mirror-report` 解析/默认值，`restoreArchiveJob` 收敛为调用 `readArchiveArtifact`；`summarizeArchive` 从 core 导入并 re-export（旧测试导入路径不变）；`archive.meta.json` 字面量改用常量；`web/src/job-state.ts` 复合并 re-export core 的 `ArchiveSummary` / `IntegrityGate`。
+- 测试：新增 `packages/core/test/archive-artifact-contract.test.ts` 6 条（门禁聚合/字段归一化/版本兼容/写盘恢复往返/旧任务兼容/损坏越界拒绝）；`packages/web/test/mirror-summary.test.ts` 新增 1 条架构守卫（共 4 条）；全量 **1044 条 / 88 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/107-第109轮镜像产物契约与架构边界收敛.md`。
+- 架构后续（本轮未做）：拆 `capture/archive.ts` 资源图下载、拆 `web/src/server.ts` 路由/运行器、统一 archive 截图与 mirror 校验的页面准备口径；见 `docs/107` 第四节。
+
 ## 第 108 轮：镜像多页逐页画面校验
 
 - 背景：第 107 轮 verifyMirror 只比对入口页，子页仅资源门禁兜底；同域多页已支持（第 103 轮），需要逐页证明「每页打开后样式/内容都和原站一致」。
@@ -409,6 +421,7 @@
 | 107 | `feat(第106轮): SVG 图形原语与定义元素还原` | 功能 | `104` | 采集并直译 rect/circle/polygon/use/defs/clipPath/渐变/stop；白名单属性校验与剪枝保留；修子目录路由 .prev 备份；1028 单测 |
 | 108 | `feat(第107轮): 镜像资源补全与画面校验` | 功能 | `105` | 懒加载/内联 style/SVG image/Performance/递归 @import 补全；verifyMirror 接入 CLI/Web 门禁；默认冻结脚本修复二次注入；1035 单测 |
 | 109 | `feat(第108轮): 镜像多页逐页画面校验` | 功能 | `106` | 每页原站截图；verifyMirror 逐页比对、pages[] 明细与子页 render/diff；CLI/Web 显示画面校验页；1037 单测 |
+| 110 | `refactor(第109轮): 镜像产物契约与架构边界收敛` | 重构 | `107` | core `artifacts` 层收口产物类型/门禁摘要/读写与恢复校验；Web server 1005→837 行；补契约与结构守卫测试；1044 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -420,6 +433,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 109 轮（镜像产物契约与架构边界收敛）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 产物契约归属 | `archive.meta.json` / `mirror-report.json` 字段在 archive.ts、mirror-verify.ts、web/server.ts 三处手写同步 | core `artifacts/types.ts` 定义类型，`store.ts` 统一读写与恢复解析，Web 只做 Job 映射 | 新增 `packages/core/src/artifacts/{types,summary,store}.ts`；`readArchiveArtifact` 复用 `summarizeArchive` |
+| 门禁摘要归属 | `summarizeArchive` 定义在 `packages/web/src/server.ts` | 定义在 `packages/core/src/artifacts/summary.ts`，Web 导入并 re-export；门禁口径不变 | `server.ts` 1005→837 行；架构守卫断言 server 不再本地实现 summary |
+| 镜像摘要/门禁类型 | `ArchiveSummary` / `IntegrityGate` 定义在 `web/src/job-state.ts` | 定义在 core `artifacts/types.ts`，`job-state.ts` 复合并 re-export | typecheck:all 两端严格检查通过 |
+| 单测 / 文件数 | 1037 条 / 87 文件 | **1044 条 / 88 文件** | 新增 `archive-artifact-contract.test.ts` 6 条 + `mirror-summary.test.ts` 1 条（+7） |
+| 文档篇数 | 106 篇（01~106） | **107 篇（01~107）** | 新增 `docs/107-第109轮镜像产物契约与架构边界收敛.md` |
 
 ### 2026-12-17 · 第 108 轮（镜像多页逐页画面校验）
 
@@ -782,4 +805,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 108 轮（镜像多页逐页画面校验）
+> 最后更新：2026-12-17 · 第 109 轮（镜像产物契约与架构边界收敛）
