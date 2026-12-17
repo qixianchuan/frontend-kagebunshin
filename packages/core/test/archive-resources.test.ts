@@ -8,6 +8,7 @@ import {
   cssResourceRefs,
   downloadArchiveResources,
   extractJsImportRefs,
+  isIgnorableEmptyResponse,
 } from "../src/capture/archive-resources";
 
 /**
@@ -156,6 +157,16 @@ describe("archive-resources：资源图下载模块（第 110 轮）", () => {
     );
     expect(jsRefs).toEqual(expect.arrayContaining(["./a.js", "./b.js", "./c.js", "../d.js"]));
     expect(jsRefs).not.toContain("vue");
+  });
+
+  it("isIgnorableEmptyResponse：2xx 且 Content-Length:0 或 204 的统计像素视为可忽略；404/正常响应不忽略", () => {
+    expect(isIgnorableEmptyResponse(200, { "content-length": "0" })).toBe(true);
+    expect(isIgnorableEmptyResponse(200, { "content-length": " 0 " })).toBe(true);
+    expect(isIgnorableEmptyResponse(204, {})).toBe(true);
+    expect(isIgnorableEmptyResponse(200, { "content-length": "12" })).toBe(false);
+    expect(isIgnorableEmptyResponse(200, {})).toBe(false);
+    expect(isIgnorableEmptyResponse(404, { "content-length": "0" })).toBe(false);
+    expect(isIgnorableEmptyResponse(500, { "content-length": "0" })).toBe(false);
   });
 
   it("架构守卫：archive.ts 引用 archive-resources 并保留旧导出，不再内联资源队列实现", () => {

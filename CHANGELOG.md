@@ -5,6 +5,15 @@
 
 ---
 
+## 第 116 轮：真实站点落地实测与百度修复
+
+- 用户提问「输入 www.baidu.com 能否把网站外衣拔下来」。实测结论：可以，但首轮发现两个真实阻塞并修复。
+- 修复 1（裸域名输入）：`packages/core/src/util/url.ts` 新增 `looksLikeBareHost`，`www.baidu.com` / `baidu.com/s?wd=test` / `localhost:3000` 自动补 `https://`；协议白名单与拒绝 `file://`/`javascript:`/`ftp:`/`ws:` 不变，`not-a-url` 仍按非法输入拒绝。
+- 修复 2（统计像素假红）：首轮百度实测资源 142 成功/15 失败，失败均为页面脚本动态创建的 `nsclick.baidu.com/v.gif?...`（curl 验证 HTTP 200、image/gif、Content-Length: 0）。新增 `isIgnorableEmptyResponse(status, headers)`（204 或 2xx 且 Content-Length:0），`archive.ts` 网络监听跳过此类空响应，不进入资源清单/门禁；404/5xx 与 HTML 显式引用仍照常暴露。
+- 真实复测（裸域名，Chrome 1440×900）：`npm run kage -- archive www.baidu.com --out .test-tmp/r116-baidu2 --channel chrome --pages 1` → 任务 `20261217021314-4b826844`；标题「百度一下，你就知道」HTTP 200、HTML 15KB；资源 **142 成功 / 0 失败 / 0 跳过**；引用 **564 处全本地化**、82 个 CSS 重写；本地镜像与原站画面相似度 **100%**（diff 0 像素、破图 0/1、字体失败 0、本地请求失败 0）；site/ 143 文件 1.19MB。
+- 测试：`cssurl-url.test.ts` 新增 1 条裸域名补全；`archive-resources.test.ts` 新增 1 条空响应判定；定向 3 文件 27 条通过；全量 **1067 条 / 94 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/114-第116轮真实站点落地实测与百度修复.md`。
+- 边界再次确认：默认冻结脚本，仅落地公开页面的样式与内容；登录/搜索等动态交互、验证码/强反爬页面不保证。
+
 ## 第 115 轮：core 公共入口与 Web 消费边界收敛
 
 - 背景：docs/112 将「补 core 公共入口导出」列为后续项。Web `src/` 仍有 17 处深层导入 `../../core/src/*`，绕过 core 门面，core 内部改名会直接打断 Web；`packages/core/src/index.ts` 缺少本轮主路线（archive/verifyMirror/artifacts/preflight/url/path/mime）出口。
@@ -481,6 +490,7 @@
 | 114 | `refactor(第113轮): Web HTTP I/O原语抽取` | 重构 | `111` | `sendJson`/`readBody`/`safeResolve`/`decodePathComponent`/`serveFile` 抽到 `web/http-io.ts`；server.ts 646→575 行；1059 单测 |
 | 115 | `refactor(第114轮): Web路由处理抽取` | 重构 | `112` | 6 条 HTTP 路由处理抽到 `web/http-routes.ts`（HttpRouteDeps 注入）；Job 形状归 job-runner；server.ts 575→406 行；1062 单测 |
 | 116 | `refactor(第115轮): core公共入口与Web消费边界收敛` | 重构 | `113` | core index 补齐 archive/verifyMirror/artifacts/preflight/url/path/mime 出口；Web src 17 处深层导入改走 `@kage/core`（清零）；1065 单测 |
+| 117 | `fix(第116轮): 真实站点落地实测与百度修复` | 修复 | `114` | 裸域名自动补 https；跳过 2xx 空响应统计像素防资源门禁假红；百度实测 142/0 资源、564 引用全本地化、镜像画面 100%；1067 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -492,6 +502,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 116 轮（真实站点落地实测与百度修复）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 裸域名输入 | `checkCaptureUrl("www.baidu.com")` 报需要带协议 | 形似域名/localhost/IP 的裸地址自动补 `https://`；非法词与敏感协议仍拒绝 | `cssurl-url.test.ts` 新增 1 条；真实 CLI 用 `www.baidu.com` 实测通过 |
+| 统计像素空响应 | 2xx 且 0 字节的埋点响应记资源失败（百度首轮失败 15，画面却 100%） | 网络监听跳过 204 或 2xx + Content-Length:0；404/5xx/显式 HTML 引用仍正常暴露 | `archive-resources.test.ts` 新增 1 条；百度复测失败 15→0、资源 142/0/0 |
+| 百度真实落地指标 | 无实测记录 | 142 资源成功/0 失败/0 跳过；564 引用全本地化；镜像画面 100%（1440×900 diff 0）；site 143 文件 1.19MB | 任务 `.test-tmp/r116-baidu2/20261217021314-4b826844` 的 meta / mirror-report / shots |
+| 单测 / 文件数 | 1065 条 / 94 文件 | **1067 条 / 94 文件** | 既有测试文件新增 2 条（+2，无新增文件） |
+| 文档篇数 | 113 篇（01~113） | **114 篇（01~114）** | 新增 `docs/114-第116轮真实站点落地实测与百度修复.md` |
 
 ### 2026-12-17 · 第 115 轮（core 公共入口与 Web 消费边界收敛）
 
@@ -918,4 +938,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 115 轮（core 公共入口与 Web 消费边界收敛）
+> 最后更新：2026-12-17 · 第 116 轮（真实站点落地实测与百度修复）

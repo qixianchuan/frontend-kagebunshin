@@ -23,22 +23,29 @@ export interface UrlCheckResult {
 /**
  * 校验并归一化采集目标。
  *
+ * 支持两种输入：
+ * - 带协议的 http/https URL（标准用法）；
+ * - 不带协议的裸域名（如 `www.baidu.com`、`example.com/path`），默认补 `https://`。
+ *   仅当主机部分形似域名/localhost/IP 时才补全，避免把 `not-a-url` 这类非法输入误判为域名。
+ *
  * 不抛异常、返回结果对象：调用方可能是 CLI（要打印友好提示）也可能是库
  * （要向上抛），这里不预设错误处理策略。
  */
 export function checkCaptureUrl(input: string): UrlCheckResult {
-  if (!input || !input.trim()) {
+  const raw = input?.trim() ?? "";
+  if (!raw) {
     return { ok: false, href: "", reason: "URL 为空" };
   }
 
+  const candidate = looksLikeBareHost(raw) ? `https://${raw}` : raw;
   let url: URL;
   try {
-    url = new URL(input.trim());
+    url = new URL(candidate);
   } catch {
     return {
       ok: false,
       href: "",
-      reason: `URL 不合法：${input}（需要带协议，例如 https://example.com）`,
+      reason: `URL 不合法：${input}（需要带协议，例如 https://example.com；也支持直接输入 www.baidu.com）`,
     };
   }
 
@@ -56,4 +63,17 @@ export function checkCaptureUrl(input: string): UrlCheckResult {
   }
 
   return { ok: true, href: url.href };
+}
+
+/**
+ * 判断输入是否像「不带协议的站点地址」：必须带点号域名 / localhost / IPv4（可带端口与路径），
+ * 且不能已经带 `scheme:`。用于 `www.baidu.com` 这类用户直觉输入补全 https://。
+ */
+function looksLikeBareHost(input: string): boolean {
+  if (/\s/.test(input)) return false;
+  // 已带 `scheme://` 或常见无斜杠协议（file:/javascript:/mailto: 等）一律不补，交给协议白名单处理
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input)) return false;
+  if (/^(javascript|data|file|mailto|tel|blob|about|chrome|ftp|ws|wss):/i.test(input)) return false;
+  const hostPart = input.split(/[/?#]/, 1)[0] ?? "";
+  return /^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[^./?#\s]+\.[^/?#\s]+)(?::\d+)?$/i.test(hostPart);
 }

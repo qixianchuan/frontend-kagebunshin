@@ -125,4 +125,12 @@ describe("checkCaptureUrl", () => {
   it("前后空白被容忍", () => {
     expect(checkCaptureUrl("  https://example.com  ").ok).toBe(true);
   });
+
+  it("裸域名自动补 https://（www.baidu.com 这类直觉输入可直接用）", () => {
+    expect(checkCaptureUrl("www.baidu.com")).toMatchObject({ ok: true, href: "https://www.baidu.com/" });
+    expect(checkCaptureUrl("baidu.com/s?wd=test")).toMatchObject({ ok: true, href: "https://baidu.com/s?wd=test" });
+    expect(checkCaptureUrl("localhost:3000")).toMatchObject({ ok: true, href: "https://localhost:3000/" });
+    // 不带点号且无协议的词仍按非法输入拒绝，不能误判成域名
+    expect(checkCaptureUrl("not-a-url").ok).toBe(false);
+  });
 });

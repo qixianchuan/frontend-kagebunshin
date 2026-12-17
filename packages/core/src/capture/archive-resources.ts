@@ -72,6 +72,23 @@ export interface ArchiveResourceOutput {
   cssDownloaded: number;
 }
 
+/**
+ * 判断网络监听捕获到的响应是否应忽略：2xx 且 `Content-Length: 0` 或 204 的空响应。
+ *
+ * 典型是埋点/统计像素（百度 `nsclick.baidu.com/v.gif?...` 返回 200、image/gif、0 字节）：
+ * 它们由页面脚本动态创建，不在 outerHTML 里，对静态样式与内容没有任何作用；
+ * 如果当成页面资源下载，会因「空响应」让资源门禁假红。真正的 HTML 显式引用
+ * 仍会被 collectResources 收集并照常暴露失败；404/5xx 也不在忽略范围。
+ */
+export function isIgnorableEmptyResponse(status: number, headers: Record<string, string | undefined>): boolean {
+  if (status === 204) return true;
+  if (status >= 200 && status < 300) {
+    const len = headers["content-length"];
+    return typeof len === "string" && len.trim() === "0";
+  }
+  return false;
+}
+
 /** 从 CSS 文本里抽出所有 url() 与 @import 引用（转成绝对地址） */
 export function cssResourceRefs(cssText: string, cssBaseUrl: string): string[] {
   const urls: string[] = [];

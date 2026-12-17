@@ -9,7 +9,7 @@ import { waitForSettle } from "../util/settle";
 import { errorStatusWarning } from "../util/page-status";
 import { freezePageForScreenshot } from "./page-snapshot";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
-import { downloadArchiveResources } from "./archive-resources";
+import { downloadArchiveResources, isIgnorableEmptyResponse } from "./archive-resources";
 import type { ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
 
@@ -449,8 +449,12 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       // 导致资源门禁假红；这些请求不是页面渲染资源，镜像离线也用不到。
       const rt = res.request().resourceType();
       if (rt === "xhr" || rt === "fetch" || rt === "eventsource" || rt === "websocket" || rt === "ping" || rt === "beacon") return;
+      const headers = res.headers();
+      // 第 116 轮：跳过 2xx 空响应（典型是 0 字节统计像素/204），否则百度等站点
+      // 在脚本里创建的埋点 gif 会进入资源清单，因「空响应」把资源门禁拖红。
+      if (isIgnorableEmptyResponse(res.status(), headers)) return;
       // 只收会真正用到的资源类型（HTML 文档本身不收，避免把别的页面拉进来）
-      const ct = (res.headers()["content-type"] || "").toLowerCase();
+      const ct = (headers["content-type"] || "").toLowerCase();
       if (ct.includes("text/html")) return;
       const kind = kindOfUrl(u, ct);
       if (kind === "other") return;
