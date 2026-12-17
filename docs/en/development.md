@@ -1,7 +1,7 @@
 # Development Guide: Layout, Tests and Contribution Rules
 
 > **English** | [简体中文](../README.md)
-> This page is for maintainers. It reflects the repository as of round 129 (after commit `f0aed92`): 1114 unit tests in 103 files, 18 documentation checks, and 127 numbered Chinese records plus the maintained English docs under `docs/en/`.
+> This page is for maintainers. It reflects the repository as of round 130 (after commit `2a3d774`): 1119 unit tests in 104 files, 18 documentation checks, and 128 numbered Chinese records plus the maintained English docs under `docs/en/`.
 
 ## 1. Repository layout
 
@@ -25,7 +25,7 @@ packages/web/
   src/job-state.ts            S0–S4/FAILED state machine and failure exits
   public/                     index.html / app.js / compare.js / style.css (vanilla JS, no build)
 scripts/                      check-docs.mjs, e2e.ts, fidelity.ts and maintenance scripts
-docs/                         numbered Chinese engineering records 01–127 + index
+docs/                         numbered Chinese engineering records 01–128 + index
 docs/en/                      maintained English documentation (this set)
 ```
 
@@ -38,7 +38,7 @@ Dependency rule: **Web → `@kage/core` public entry only**; `packages/web/src/*
 | `npm run kage -- <command>` | Run the CLI via `tsx packages/core/src/cli.ts` |
 | `npm run web` | Start the local Web workbench (`tsx packages/web/src/server.ts`) |
 | `npm run typecheck` / `npm run typecheck:web` / `npm run typecheck:all` | Strict TypeScript for core, Web, or both |
-| `npm test` | Full Vitest suite (**1114 tests / 103 files**) |
+| `npm test` | Full Vitest suite (**1119 tests / 104 files**) |
 | `npm run e2e` | Six-site end-to-end regression (desktop 1440 + mobile 375) |
 | `npm run fidelity` | Rebuild content-fidelity audit |
 | `npm run check-docs` | 18 documentation consistency checks (runs the full test suite inside) |
@@ -52,7 +52,7 @@ Browser-dependent tests need a locally installed Chrome/Edge (or Playwright Chro
 Key test groups (see `docs/en/architecture.md` §5 for the current list):
 
 - **Core contracts and safety**: `core-public-api.test.ts`, `mirror-summary.test.ts`, `archive-artifact-contract.test.ts`, `archive-resources.test.ts` (retry/limits/byte budget), `content-similarity.test.ts`, `mirror-r120.test.ts`.
-- **Multi-page / query / compare**: `keep-query-r122.test.ts`, `archive-diff-r122.test.ts` (8 tests incl. per-page/extra-viewport visuals, htmlChange preview, ignore patterns), `archive-multipage.test.ts`.
+- **Multi-page / query / compare**: `keep-query-r122.test.ts`, `query-normalize-r130.test.ts` (round 130 query normalization/ignore pattern validation, anchor/HTML `&amp;` entity rewrite unit tests and local serve archive integration), `archive-diff-r122.test.ts` (8 tests incl. per-page/extra-viewport visuals, htmlChange preview, ignore patterns), `archive-multipage.test.ts`.
 - **Web**: `http-routes.test.ts` (7 tests incl. `/api/compare` 400/404/409/200 + ignore 400), `config.test.ts` (3), `job-queue.test.ts`, `jobs-queue-r121.test.ts`, `job-runner.test.ts`, `http-io.test.ts`, `frontend-compare-split.test.ts` (structure guard + `node:vm` runtime test of `compare.js`).
 - **Rebuild**: capture/transpile/verify/scoring tests and `pipeline-e2e.test.ts`.
 

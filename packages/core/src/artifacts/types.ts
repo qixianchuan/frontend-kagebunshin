@@ -190,6 +190,8 @@ export interface ArchiveCrawlSummary {
   remaining: number;
   /** 第 122 轮：多页去重/导航本地化是否区分 query 参数 */
   keepQuery?: boolean;
+  /** 第 130 轮：keepQuery 下被忽略/排序前丢弃的参数模式（如 ["utm_*"]） */
+  ignoredQueryParams?: string[];
 }
 
 /** 第 120 轮：单页主视口 + 额外视口校验明细；顶层字段仍描述入口页以兼容旧 UI */

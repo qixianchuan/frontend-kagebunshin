@@ -50,6 +50,13 @@ export type {
 export { preflight, detectChallenge, type PreflightResult, type PreflightBlock } from "./capture/preflight";
 export { discoverSitemapUrls, parseSitemapXml, looksLikeHtmlPageUrl } from "./capture/sitemap";
 export { abortError, throwIfAborted, isAbortError } from "./util/abort";
+export {
+  normalizeQuerySearch,
+  canonicalUrlWithNormalizedQuery,
+  normalizeQueryParamPatterns,
+  isIgnoredQueryParam,
+  type NormalizeQueryOptions,
+} from "./util/query";
 export { summarizeArchive } from "./artifacts/summary";
 export {
   ARCHIVE_META_FILE,

@@ -7,7 +7,7 @@
 
 - **Unknown flags are rejected** (`findUnknownFlags` at the CLI entry) instead of being silently ignored — a typo such as `--tokenz` fails loudly.
 - **Bare domains** such as `www.baidu.com` are normalized to `https://www.baidu.com/` by `checkCaptureUrl`. Inputs with a disallowed scheme (`file:`, `javascript:`, `ftp:`, `ws:`, …) are rejected.
-- **Boolean flags** (`--no-verify`, `--keep-scripts`, `--keep-query`, `--no-sitemap`, `--json`, `--help`, `--tokens`, `--flow`) do not consume the next positional argument; `--tokens` and `--flow` also accept explicit `true|false`.
+- **Boolean flags** (`--no-verify`, `--keep-scripts`, `--keep-query`, `--no-sitemap`, `--json`, `--help`, `--tokens`, `--flow`) do not consume the next positional argument; `--tokens` and `--flow` also accept explicit `true|false`. Value flags include `--ignore-query-params <names>` (round 130; comma-separated parameter names, exact names or trailing-`*` prefix patterns such as `utm_*,spm`).
 - **Value flags always require a value**; a missing value produces an actionable error instead of swallowing the following URL.
 - Commands throw on invalid input and exit non-zero. **`compare` is the exception**: it exits 0 even when differences are found — read `summary.changed` from `--json` output for monitoring scripts.
 - Job references accept the job id, `latest` (where supported), or a job directory path as resolved by the shared job resolver. `--out <dir>` changes the jobs root (default `jobs`).
@@ -46,7 +46,8 @@ npm run kage -- archive <url> [options]
 | `--exclude <regex>` | none | Skip same-origin links whose pathname matches (takes precedence over include) |
 | `--depth <n>` | unlimited | Maximum link depth from the entry page (entry = 0, its links = 1; 0–50) |
 | `--no-sitemap` | sitemap enabled when `--pages > 1` | Do not add same-origin `robots.txt` / `sitemap.xml` candidates |
-| `--keep-query` | off | Dedupe/navigation-localization distinguishes query strings (`origin+pathname+search`); no parameter reordering. Default dedupes by `origin+pathname` and ignores query |
+| `--keep-query` | off | Dedupe/navigation-localization distinguishes query strings (`origin+pathname+search`); since round 130 parameters are sorted by name (stable for duplicate keys) before comparison. Default dedupes by `origin+pathname` and ignores query |
+| `--ignore-query-params <names>` | — | Round 130: under `--keep-query`, ignore comma-separated query parameter names before identity comparison and navigation localization; exact names or trailing-`*` prefix patterns (`utm_*,spm`); each ≤100 chars, max 50 patterns; no lone `*` or inner wildcard; recorded in `archive.meta.json` → `crawl.ignoredQueryParams` |
 | `--max-bytes <size>` | unlimited | Total **written** bytes budget for CSS + resources (`10MB`, `512KB`, `1048576`; 1024-based, decimal floor). Overflow resources become `skipped` / `超过总字节预算` and fail the resource gate |
 | `--keep-scripts` | off (scripts frozen) | Keep original `<script>` and inline `on*` handlers. May double-inject; remote APIs/login still do not work |
 | `--verify-viewports <list\|off>` | `375` | Extra viewport widths captured and verified for every archived page, comma-separated (e.g. `375,768`); `off`/`none` disables |
@@ -107,7 +108,7 @@ npm run kage -- serve <jobDir|latest> [--port 8080] [--entry index.html] [--out 
 npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
 
 # Multi-page with path filters, depth limit and query variants
-npm run kage -- archive https://docs.example.com/ --pages 10 --include "^/guide/" --exclude "legacy|admin" --depth 2 --keep-query
+npm run kage -- archive https://docs.example.com/ --pages 10 --include "^/guide/" --exclude "legacy|admin" --depth 2 --keep-query --ignore-query-params "utm_*,spm"
 
 # Resource budget and stricter text threshold
 npm run kage -- archive https://example.com/ --max-bytes 20MB --content-threshold 97 --verify-viewports 375,768

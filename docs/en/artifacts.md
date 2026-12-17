@@ -41,7 +41,7 @@ Normalized by `artifacts/store.ts` on read. Key fields:
 | `assets[]` | Resource entries: `url`, `kind`, `status: "ok" \| "fail" \| "skipped"`, `localPath?`, `error?`, `bytes?`, `attempts?` |
 | `rewrite` | Counters: `totalRefs`, `failedDownload`, `htmlRewritten`, `htmlKeptRemote`, `cssFilesRewritten`, `anchors`, `anchorsLocalized`, `anchorsToOrigin`, `anchorsInjected` |
 | `remoteDeps?` | `{ count, urls }` — remote URLs still referenced after rewriting (audited by the gate; URLs truncated to 50) |
-| `crawl?` | Multi-page summary: `maxDepth` (`null` = unlimited), `sitemapSeeds`, `filterSkipped`, `depthSkipped`, `remaining`, and `keepQuery?` |
+| `crawl?` | Multi-page summary: `maxDepth` (`null` = unlimited), `sitemapSeeds`, `filterSkipped`, `depthSkipped`, `remaining`, `keepQuery?`, and `ignoredQueryParams?` (round 130; only written when `keepQuery` is true and the ignore pattern list is non-empty) |
 | `warnings[]` | Non-fatal issues (networkidle timeouts, unsettled page, screenshot failures, skipped filter/depth counts, over-budget CSS skips, …) |
 | `cssLinks[]`, `inlineStyleCount`, `siteRoot: "site"`, `note` | Bookkeeping fields written by the archive writer |
 
@@ -50,7 +50,7 @@ Gate-relevant meanings:
 - `status="fail"` or `"skipped"` in `assets[]` fails the resource completeness gate; a skipped resource is either beyond the resource count limit (`超过资源上限`) or beyond `maxTotalBytes` (`超过总字节预算`).
 - `rewrite.failedDownload` counts references whose download failed and would break the page;
 - `remoteDeps.count > 0` fails the offline dependency audit: any reference left pointing at a remote URL after rewriting is a gate failure; legacy archives without `remoteDeps` fall back to `rewrite.htmlKeptRemote`.
-- `crawl.keepQuery` records whether query strings were treated as part of page identity (round 122).
+- `crawl.keepQuery` records whether query strings were treated as part of page identity (round 122). Under `keepQuery`, query parameters are sorted by name (stable for duplicate keys) and patterns listed in `ignoreQueryParams` are dropped before comparison (round 130); `crawl.ignoredQueryParams` records those patterns when present.
 - `pages[].content` is absent for legacy jobs (pre-round-120); comparisons then report text similarity as not comparable.
 
 ## 3. `content/page-N.json`

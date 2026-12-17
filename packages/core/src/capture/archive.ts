@@ -14,6 +14,7 @@ import { extractPageContent } from "./page-content";
 import { serializeDocumentWithShadowDom } from "./shadow-dom";
 import { discoverSitemapUrls } from "./sitemap";
 import { isAbortError, throwIfAborted } from "../util/abort";
+import { canonicalUrlWithNormalizedQuery, normalizeQueryParamPatterns, normalizeQuerySearch } from "../util/query";
 import type { ContentSnapshot } from "../util/content";
 import type { ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
@@ -83,6 +84,12 @@ export interface ArchiveOptions {
   useSitemap?: boolean;
   /** 第 122 轮：多页去重与导航本地化区分 query 参数（默认 false = 按 origin+pathname 去重忽略 query） */
   keepQuery?: boolean;
+  /**
+   * 第 130 轮：keepQuery 模式下忽略的 query 参数（精确名或末尾 `*` 前缀通配，如 `utm_*`）。
+   * 被忽略参数不参与页面去重 key 与导航本地化查找；其余参数按名排序后比较（同名保持原顺序）。
+   * 抓取本身仍使用首次遇到的原 URL。
+   */
+  ignoreQueryParams?: string[];
   /** 第 121 轮：协作取消信号（Web 任务取消用；归档在关键节点检查并抛出 AbortError） */
   signal?: AbortSignal;
   /**
@@ -433,7 +440,13 @@ function pageKey(absUrl: string): string | null {
  * 把页面 URL 的多个常见写法都登记到 pageMap（带/不带尾部斜杠、无 query 的路径），
  * 这样页面里的 `/about`、`/about/`、`/about?x=1` 都能命中已归档的 `/about`。
  */
-function registerPageAliases(map: Map<string, string>, absUrl: string, htmlRel: string, keepQuery = false): void {
+function registerPageAliases(
+  map: Map<string, string>,
+  absUrl: string,
+  htmlRel: string,
+  keepQuery = false,
+  ignoreQueryParams: readonly string[] = [],
+): void {
   const variants = new Set<string>();
   const push = (u: URL): void => {
     variants.add(u.href);
@@ -444,9 +457,17 @@ function registerPageAliases(map: Map<string, string>, absUrl: string, htmlRel: 
     push(u);
     const noSearch = new URL(u.href);
     noSearch.search = "";
-    const bases = keepQuery ? [u] : [u, noSearch];
-    if (keepQuery) push(u); // 精确 query 模式只登记带 query 的地址
-    else push(noSearch);
+    const bases: URL[] = keepQuery ? [u] : [u, noSearch];
+    if (keepQuery) {
+      push(u); // 精确 query 模式登记原始 query 地址
+      // 第 130 轮：同时登记规范化地址（参数排序 + 丢弃 ignoreQueryParams），让等价 query 链接命中同一本地页
+      const canonicalHref = canonicalUrlWithNormalizedQuery(u.href, ignoreQueryParams);
+      if (canonicalHref && canonicalHref !== u.href) {
+        const cu = new URL(canonicalHref);
+        bases.push(cu);
+        push(cu);
+      }
+    } else push(noSearch);
     for (const base of bases) {
       const p = base.pathname;
       if (p.endsWith("/")) {
@@ -521,6 +542,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       : Math.max(0, Math.floor(options.maxDepth));
   const useSitemap = options.useSitemap !== false;
   const keepQuery = options.keepQuery === true;
+  const ignoreQueryParams = normalizeQueryParamPatterns(options.ignoreQueryParams);
   const signal = options.signal;
   throwIfAborted(signal);
   // 第 120 轮：主视口 + 额外校验视口（默认增加移动 375）；范围校验防止传入异常尺寸
@@ -729,11 +751,13 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       depthSkipped: 0,
       remaining: 0,
       keepQuery,
+      ...(keepQuery && ignoreQueryParams.length > 0 ? { ignoredQueryParams: ignoreQueryParams } : {}),
     };
     if (maxPages > 1) {
       const seenKeys = new Set<string>();
+      // 第 130 轮：keepQuery 模式对 query 做规范化（排序参数名 + 丢弃 ignoreQueryParams）
       const dedupKeyOf = (u: URL): string =>
-        keepQuery ? `${u.origin}${u.pathname}${u.search}` : `${u.origin}${u.pathname}`;
+        keepQuery ? `${u.origin}${u.pathname}${normalizeQuerySearch(u.search, ignoreQueryParams)}` : `${u.origin}${u.pathname}`;
       const addKey = (u: string): void => {
         const k = pageKey(u);
         if (!k) return;
@@ -885,7 +909,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const pageMap = new Map<string, string>();
     for (const p of pages) {
       const rel = pageRelMap.get(p)!;
-      for (const u of [p.requestedUrl, p.finalUrl]) registerPageAliases(pageMap, u, rel, keepQuery);
+      for (const u of [p.requestedUrl, p.finalUrl]) registerPageAliases(pageMap, u, rel, keepQuery, ignoreQueryParams);
     }
 
     const agg = { rewritten: 0, keptRemote: 0, unresolved: new Set<string>() };
@@ -902,7 +926,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       agg.keptRemote += rw.keptRemote;
       for (const u of rw.unresolved) agg.unresolved.add(u);
       // 导航链接单独一遍（走「指向已归档页面 → 本地相对路径 / 同源未归档 → 指回原站」）
-      const anchorRw = rewriteAnchorHrefs(rw.text, p.finalUrl, rel, assetMap, pageMap, keepQuery);
+      const anchorRw = rewriteAnchorHrefs(rw.text, p.finalUrl, rel, assetMap, pageMap, keepQuery, ignoreQueryParams);
       anchors.total += anchorRw.total;
       anchors.localized += anchorRw.localized;
       anchors.toOrigin += anchorRw.toOrigin;

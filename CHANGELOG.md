@@ -5,6 +5,16 @@
 
 ---
 
+## 第 130 轮：查询参数规范化与忽略规则（keepQuery + `--ignore-query-params` + HTML `&amp;` 修复）
+
+- 背景：第 122 轮 `--keep-query` 按 `origin+pathname+search` 精确区分 query，导致同参数不同顺序（`?a=1&b=2` vs `?b=2&a=1`）或带 `utm_*`/`spm` 跟踪参数的链接被当作不同页面重复归档、导航无法本地化；同时发现 DOM 序列化把属性里的 `&` 写成 `&amp;`，`rewriteAnchorHrefs`/`rewriteHtmlRefs` 未解码就解析 URL，多参数链接与资源匹配不到资源表/页面表。
+- 新增 `packages/core/src/util/query.ts`（77 行，纯函数，公共入口导出）：`normalizeQueryParamPatterns`（trim/去空/去重、单条 ≤100 字符、最多 50 条、只允许精确名或末尾 `*` 通配，禁止中间星号与单独 `*`，中文报错）、`isIgnoredQueryParam`、`normalizeQuerySearch`（丢弃忽略参数、按参数名升序稳定排序、重新序列化；空结果返回 `""`）、`canonicalUrlWithNormalizedQuery`（去 hash + 规范化 query；非法 URL 返回 null）、`NormalizeQueryOptions`。
+- `archive.ts`：`ArchiveOptions.ignoreQueryParams?: string[]` 经 `normalizeQueryParamPatterns` 规范化；`keepQuery=true` 时 BFS 去重键改为 `origin+pathname+normalizeQuerySearch(search, ignoreQueryParams)`；`registerPageAliases(..., ignoreQueryParams)` 额外登记规范化 query 的 URL 变体（保留原始 query 别名，不登记去 query 别名）；`crawl.ignoredQueryParams` 仅当 `keepQuery && patterns.length>0` 写入 meta。抓取仍用首次遇到的原 URL。
+- `rewrite.ts`：`rewriteAnchorHrefs(..., keepQuery, ignoreQueryParams)` 的 `lookupPage` 在 keepQuery 下先精确查、未命中再按规范化 URL 查别名（不降级到无 query）；新增 `decodeHtmlUrlEntities`（解码 `&amp;`/`&#38;`/`&#x26;` 后再解析）与 `escapeHtmlAttrUrl`（写回属性时 `&`→`&amp;`），`rewriteHtmlRefs.make` 与锚点回调共用解码，修复多参数资源/链接匹配。
+- 透传与 CLI：`ArchiveRequest.ignoreQueryParams`、`VALUE_FLAGS`/`KNOWN_FLAGS` 新增 `ignore-query-params`；`cli.ts` 新增 `parseIgnoreQueryParams`（缺值/空列表报「需要参数名列表，例如 utm_*,spm,from」，校验异常包成「--ignore-query-params 非法：…」）；`--help` 更新 `--keep-query` 说明（参数按名排序比较）并新增 `--ignore-query-params <names>`。
+- 测试：新增 `packages/core/test/query-normalize-r130.test.ts` 5 条（查询规范化单测含公共入口、模式校验单测、锚点重写单测、资源属性 `&amp;` 重写单测、本地 `serve` 真实归档集成：3 页、等价链接同一文件、不同参数不同页、未归档指原站、`crawl.ignoredQueryParams`）；定向回归 `keep-query-r122` 2 条、`anchor-rewrite` 6 条、`rewrite` 32 条、`archive-resources` 7 条、`args` 17 条通过；全量 **1119 条 / 104 文件**；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/128-第130轮查询参数规范化与忽略规则.md`（编号文档 127→128 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 全套（usage/cli-reference/limitations/artifacts/architecture/troubleshooting/development/real-site-test/release-history/README）；README 目录登记 `packages/core/src/util/query.ts`。
+
 ## 第 129 轮：英文文档体系提升（`docs/en/` 5→14 篇，按当前代码校正）
 
 - 背景：用户指出英文文档较少、文档不准确会让程序用不起来。当时 `docs/en/` 仅 5 个文件，且第 120~128 轮改动后 `architecture.md`/`usage.md`/`limitations.md`/`real-site-test.md` 多处过期（错误行数、重复 Frontend 行、Web 请求流缺 cancel/compare、后续项仍写「配置未集中/前端单文件」、缺 CLI 退出码说明、百度实测缺第 120 轮文字/视口证据）。
@@ -628,6 +638,7 @@
 | 128 | `feat(第127轮): Web配置集中化（config.ts）+对比忽略规则（ignore参数与面板输入）` | 代码+文档 | `125` | `parseWebConfig/envInt/runnerConfigFor` 纯函数配置解析（非法回落）、`GET /api/compare` 可重复 `ignore`（≤20条/≤500字符/非法400）与面板忽略输入 localStorage 记忆；1112 条/102 文件；文档 125 篇 |
 | 129 | `feat(第128轮): 前端拆分（对比面板独立compare.js，window.KageCompare，无构建）` | 代码+文档 | `126` | 对比面板从 app.js 拆到 `public/compare.js`（198行，`{render,init}`），app.js 945→788 行，index 先 compare.js 后 app.js；结构守卫 + VM 假 DOM 测试；1114 条/103 文件；文档 126 篇 |
 | 130 | `docs(第129轮): 英文文档体系提升（docs/en 5→14 篇，按当前代码校正）` | 文档 | `127` | 新增 quickstart/cli-reference/web-workbench/artifacts/verification/security/development/troubleshooting/release-history；重写 docs/en/README 中心；校正 usage/architecture/limitations/real-site-test 过期内容；1114 条/103 文件；文档 127 篇；英文 14 篇 |
+| 131 | `feat(第130轮): 查询参数规范化+忽略规则(--ignore-query-params)+HTML属性&amp;修复` | 代码+文档 | `128` | `util/query.ts` 参数按名排序规范化与精确/末尾 `*` 通配忽略模式；`keepQuery` 去重键/别名/导航本地化联动；`crawl.ignoredQueryParams`；修复 DOM 序列化 `&amp;` 导致多参数链接/资源匹配失败；1119 条/104 文件；文档 128 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -639,6 +650,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 130 轮（查询参数规范化与忽略规则）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1114 条 / 103 文件 | **1119 条 / 104 文件** | 新增 `query-normalize-r130.test.ts` 5 条；新增测试文件 1 个；本轮定向与 test 实测 |
+| 编号文档篇数 | 127 篇（01~127） | **128 篇（01~128）** | 新增 `docs/128-第130轮查询参数规范化与忽略规则.md`；README/docs/README 篇数声明同步 |
+| keepQuery 查询口径 | 按 `origin+pathname+search` 精确比较，不做参数排序、无忽略规则 | **参数按名升序稳定排序后比较；`--ignore-query-params` 支持精确名/末尾 `*` 通配（≤50 条/≤100 字符）；`crawl.ignoredQueryParams` 落盘；抓取仍用首次遇到原 URL** | `util/query.ts`、`archive.ts`、`rewrite.ts`、`cli.ts`；`query-normalize-r130.test.ts` |
+| HTML 属性 URL 解析 | 直接使用属性原始值，`&amp;` 导致多参数资源/链接无法匹配 | **先解码 `&amp;`/`&#38;`/`&#x26;` 再解析；写回原站/外链时 `&`→`&amp;` 转义** | `capture/rewrite.ts`；`query-normalize-r130.test.ts` 第 3/4 条 |
+| 架构总览架构基线 | 第129轮 / 提交 `f0aed92` / `docs/01–127` | **第130轮 / 代码基线 `2a3d774` / `docs/01–128`；archive.ts 1048 行、types.ts 272 行，新增 `util/query.ts` 77 行，修正已完成的配置集中化/前端拆分后续项口径** | 代码实测行数 + `git log` |
 
 ### 2026-12-17 · 第 129 轮（英文文档体系提升）
 

@@ -142,6 +142,8 @@ export interface ArchiveRequest {
   useSitemap?: boolean;
   /** 第 122 轮：多页去重/导航本地化区分 query 参数 */
   keepQuery?: boolean;
+  /** 第 130 轮：keepQuery 下忽略的 query 参数模式（精确名或末尾 `*` 通配） */
+  ignoreQueryParams?: string[];
   signal?: AbortSignal;
   /** 仅授权本地试用允许环回入口与素材 */
   allowLoopback?: boolean;
@@ -171,6 +173,7 @@ export async function runArchive(req: ArchiveRequest): Promise<ArchiveResult> {
     ...(req.maxDepth === undefined ? {} : { maxDepth: req.maxDepth }),
     ...(req.useSitemap === undefined ? {} : { useSitemap: req.useSitemap }),
     ...(req.keepQuery === undefined ? {} : { keepQuery: req.keepQuery }),
+    ...(req.ignoreQueryParams === undefined ? {} : { ignoreQueryParams: req.ignoreQueryParams }),
     ...(req.signal === undefined ? {} : { signal: req.signal }),
     ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
     ...(req.onProgress === undefined ? {} : { onProgress: req.onProgress }),

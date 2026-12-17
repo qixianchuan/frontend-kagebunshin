@@ -1,13 +1,13 @@
 # Release Highlights (English Summary)
 
 > **English** | [简体中文](../README.md)
-> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–127`. This page gives English readers a compact map of what the current code does and which round introduced it.
+> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–128`. This page gives English readers a compact map of what the current code does and which round introduced it.
 
-## 1. Current baseline (round 129 documentation round)
+## 1. Current baseline (round 130)
 
 - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
-- Latest code commit before this documentation round: `f0aed92` (round 128).
-- Verification baseline: `npm test` = **1114 tests / 103 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
+- Latest code commit before this round: `2a3d774` (round 129 documentation round).
+- Verification baseline: `npm test` = **1119 tests / 104 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
 - Recent rounds:
 
 | Round | Commit | Summary |
@@ -21,6 +21,8 @@
 | 126 | `aa91761` | Web API `GET /api/compare?a=&b=` and home-screen “Compare two mirrors” panel (`#compare`, completed S4 archive jobs) |
 | 127 | `21fa078` | Web env config centralized into `packages/web/src/config.ts` (`parseWebConfig`/`envInt`/`runnerConfigFor`); Web compare `ignore` query params + panel ignore input (localStorage) |
 | 128 | `f0aed92` | Frontend split: compare panel moved to `public/compare.js` (`window.KageCompare={render,init}`), `app.js` 945→788 lines, still vanilla JS no build |
+| 129 | `2a3d774` | Documentation round: English docs expanded from 5 to 14 files (`docs/en/` hub + 13 guides), corrected against current code |
+| 130 | (pending push) | Query normalization and ignore rules: parameters sorted by name (stable) under `--keep-query`, `--ignore-query-params` exact/trailing-`*` patterns, `crawl.ignoredQueryParams`; HTML-attribute `&amp;` decode/escape fix for multi-parameter links/resources |
 
 ## 2. Earlier milestones (rounds 103–119)
 
@@ -29,13 +31,20 @@
 - **Round 116** (`ada1a9f`): real-site fixes from Baidu — bare-domain normalization and ignoring empty tracking-beacon responses; Baidu home page measured 142 ok / 0 failed resources, 564 localized references, 100% pixel similarity.
 - **Rounds 117–119**: documentation upgrades — usage guide and architecture overview, Chinese/English bilingual docs, 18-check `check-docs` gate including English link/switch/orphan checks.
 
-## 3. What changed in round 129 (documentation round)
+## 3. What changed in round 130
+
+- Added `packages/core/src/util/query.ts`: `normalizeQuerySearch` (drop ignored params, sort by parameter name with stable order for duplicate keys), `canonicalUrlWithNormalizedQuery`, `normalizeQueryParamPatterns`, `isIgnoredQueryParam`; exported from `@kage/core`.
+- Under `--keep-query` (`ArchiveOptions.keepQuery`), BFS dedupe keys, page aliases and anchor localization now use the normalized query; `--ignore-query-params <names>` / `ArchiveOptions.ignoreQueryParams` accepts exact names or trailing-`*` prefix patterns (`utm_*,spm`; max 50 patterns, each ≤100 chars); `archive.meta.json` records `crawl.ignoredQueryParams` when patterns are present. Unarchived query links still stay pointed at the origin.
+- Fixed HTML attribute URL handling in `capture/rewrite.ts`: decode `&amp;`/`&#38;`/`&#x26;` before URL resolution and re-escape `&` when writing remote URLs back, so multi-parameter links and resources localize correctly.
+- Tests: new `packages/core/test/query-normalize-r130.test.ts` (5 tests incl. local serve archive integration); full suite **1119 tests / 104 files**; `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/128](../128-第130轮查询参数规范化与忽略规则.md).
+
+## 4. What changed in round 129 (documentation round)
 
 - Added English guides for quick start, CLI reference, Web workbench/API, artifact contracts, verification gates, security, development, troubleshooting and this release summary.
 - Updated `docs/en/README.md` into a full English hub with reading paths and Chinese↔English mapping.
 - Corrected stale English architecture/usage/limitations details (Web config, compare panel/ignore rules, current file sizes, follow-up list).
 
-## 4. Where to read more
+## 5. Where to read more
 
 - Full history and decision log: [CHANGELOG.md](../../CHANGELOG.md) (Chinese)
 - Numbered Chinese records: [docs/README.md](../README.md)

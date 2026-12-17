@@ -21,6 +21,7 @@ import { parseArgs, findUnknownFlags, KNOWN_FLAGS, lev } from "./util/args";
 import { resolveJobDir, resolveServeDir } from "./util/jobdir";
 import { pickServeTarget } from "./util/serve-target";
 import { checkCaptureUrl } from "./util/url";
+import { normalizeQueryParamPatterns } from "./util/query";
 import { verifyJob } from "./verify/verify";
 import { verifyMirror } from "./verify/mirror-verify";
 import { diffArchives, type ArchiveDiffReport } from "./verify/archive-diff";
@@ -192,6 +193,22 @@ function parsePathPattern(value: string | undefined, flag: string): string[] | u
   return [value];
 }
 
+/** 第 130 轮：解析 --ignore-query-params（逗号分隔参数名，精确名或末尾 * 通配） */
+function parseIgnoreQueryParams(value: string): string[] {
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--ignore-query-params 需要参数名列表，例如 utm_*,spm,from");
+  }
+  const parts = value.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  if (parts.length === 0) {
+    throw new Error("--ignore-query-params 需要参数名列表，例如 utm_*,spm,from");
+  }
+  try {
+    return normalizeQueryParamPatterns(parts);
+  } catch (e) {
+    throw new Error(`--ignore-query-params 非法：${e instanceof Error ? e.message : "未知错误"}`);
+  }
+}
+
 /** 第 124 轮：解析 --max-bytes（字节预算，支持 B/KB/MB/GB 后缀，按 1024 进制） */
 function parseMaxBytes(value: string): number {
   if (value === "true" || value.trim() === "") {
@@ -353,7 +370,8 @@ kage — 前端影分身之术 CLI
   --exclude <regex>  archive 跳过路径匹配的同源链接（优先于 --include）
   --depth <n>        archive 最大链接深度（0 = 只抓入口页；默认不限）
   --no-sitemap       archive 多页时不尝试同源 robots.txt / sitemap.xml 候选
-  --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query）
+  --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query；keepQuery 下参数按名排序比较）
+  --ignore-query-params <names>  keepQuery 下忽略的 query 参数（逗号分隔，精确名或末尾 * 通配，如 utm_*,spm）
   --max-bytes <size> archive 资源总字节预算（CSS+资源写盘总大小，如 10MB / 512KB；超出记 skipped=超过总字节预算）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --json             compare 以 JSON 输出完整对比报告（含逐页/逐资源增删改）
@@ -543,6 +561,9 @@ async function main(): Promise<void> {
       ...(flags.depth === undefined ? {} : { maxDepth: parseDepth(flags.depth) }),
       ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
       ...(flags["keep-query"] ? { keepQuery: true } : {}),
+      ...(flags["ignore-query-params"] === undefined
+        ? {}
+        : { ignoreQueryParams: parseIgnoreQueryParams(flags["ignore-query-params"]) }),
       ...(flags["max-bytes"] === undefined ? {} : { maxTotalBytes: parseMaxBytes(flags["max-bytes"]) }),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       ...(flags["no-verify"]

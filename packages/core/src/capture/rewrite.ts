@@ -2,6 +2,7 @@ import path from "node:path";
 import { rewriteCssUrls } from "../util/cssurl";
 import { shortHash } from "../util/hash";
 import { sanitizePathSegment } from "../util/pathsafe";
+import { canonicalUrlWithNormalizedQuery } from "../util/query";
 
 /**
  * 「扒源码」的引用重写核心（v2：镜像原站目录结构）。
@@ -205,6 +206,16 @@ function normalizeHref(abs: string): string {
   }
 }
 
+/** 第 130 轮：解码 HTML 属性里的常见 URL 实体（DOM 序列化会把查询串 & 写成 &amp;） */
+function decodeHtmlUrlEntities(raw: string): string {
+  return raw.replace(/&amp;|&#0*38;|&#x0*26;/gi, "&");
+}
+
+/** 第 130 轮：写回 HTML 属性时把 & 重新转义为 &amp;（保证属性仍是合法 HTML） */
+function escapeHtmlAttrUrl(url: string): string {
+  return url.replace(/&/g, "&amp;");
+}
+
 function toAbsolute(ref: string, base: string): string | null {
   const t = ref.trim();
   if (!t) return null;
@@ -305,7 +316,8 @@ export function rewriteHtmlRefs(
   const unresolved = new Set<string>();
 
   const make = (raw: string): string | null => {
-    const abs = toAbsolute(raw, docUrl);
+    const ref = decodeHtmlUrlEntities(raw);
+    const abs = toAbsolute(ref, docUrl);
     if (!abs) return null;
     const target = lookup(abs, map);
     if (target) {
@@ -317,7 +329,7 @@ export function rewriteHtmlRefs(
     if (failed.has(normalizeHref(abs))) failedDownload++;
     else keptRemote++;
     unresolved.add(abs);
-    return /^https?:/i.test(raw.trim()) ? raw.trim() : abs;
+    return /^https?:/i.test(ref.trim()) ? raw.trim() : escapeHtmlAttrUrl(abs);
   };
 
   let out = html;
@@ -423,6 +435,7 @@ export function rewriteAnchorHrefs(
   map: Map<string, string>,
   pageMap?: ReadonlyMap<string, string>,
   keepQuery = false,
+  ignoreQueryParams: readonly string[] = [],
 ): AnchorRewrite {
   let localized = 0;
   let toOrigin = 0;
@@ -432,11 +445,16 @@ export function rewriteAnchorHrefs(
   // 第 103 轮：多页归档时，指向**已归档页面**的链接也要本地化（按页面 URL 表查，而非资源表）。
   // 第 122 轮：keepQuery=true 时只做精确 URL 匹配，不降级到去 query 的别名
   // （否则未归档的 ?page=3 会被错误本地化到已归档的 ?page=1）。
+  // 第 130 轮：keepQuery=true 时额外尝试规范化 query（参数排序 + 丢弃 ignoreQueryParams），
+  // 让 ?b=2&a=1&utm_source=x 与 ?a=1&b=2 命中同一已归档页。
   const lookupPage = (abs: string): string | undefined => {
     if (!pageMap || pageMap.size === 0) return undefined;
     const direct = pageMap.get(normalizeHref(abs));
     if (direct) return direct;
-    if (keepQuery) return undefined;
+    if (keepQuery) {
+      const canonical = canonicalUrlWithNormalizedQuery(abs, ignoreQueryParams);
+      return canonical ? pageMap.get(canonical) : undefined;
+    }
     try {
       const u = new URL(abs);
       u.hash = "";
@@ -450,7 +468,7 @@ export function rewriteAnchorHrefs(
   // total 的定义：**所有** <a href>（含锚点/伪协议），保证「分项之和 == total」
   const out = html.replace(/(<a\b[^>]*?)(\s)(href)="([^"]*)"/gi, (full, pre: string, sp: string, attr: string, val: string) => {
     total++;
-    const abs = toAbsolute(val, docUrl);
+    const abs = toAbsolute(decodeHtmlUrlEntities(val), docUrl);
     if (!abs) {
       kept++; // 锚点 / data: / javascript: 等，本就不该动
       return full;
@@ -470,10 +488,10 @@ export function rewriteAnchorHrefs(
     }
     if (sameOrigin) {
       toOrigin++;
-      return `${pre}${sp}${attr}="${abs}"`;
+      return `${pre}${sp}${attr}="${escapeHtmlAttrUrl(abs)}"`;
     }
     kept++;
-    return `${pre}${sp}${attr}="${abs}"`;
+    return `${pre}${sp}${attr}="${escapeHtmlAttrUrl(abs)}"`;
   });
 
   return { text: out, localized, toOrigin, kept, total };
