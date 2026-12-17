@@ -9,20 +9,29 @@ import { isInsideDir } from "../util/pathsafe";
 
 /**
  * 第 122 轮：两次镜像归档的差异对比（站点改版监控 / 回归核对）。
+ * 第 123 轮增强：逐页截图视觉对比、资源忽略规则（滤掉埋点随机 query 噪声）。
  *
  * 只读取两个已完成的归档任务目录（archive.meta.json + site/ + content/ + shots/），
  * 不需要浏览器、不联网：
- * - 页面集合：新增/删除/共同页；共同页比对文字内容快照相似度、标题、HTML 哈希；
+ * - 页面集合：新增/删除/共同页；共同页比对文字内容快照相似度、标题、HTML 哈希、截图视觉相似度；
  * - 资源集合：按 URL 比对新增/删除、状态变化，共同成功资源比对本地文件哈希；
- * - 入口页视觉：若有原站截图（entryShot / shots/1440.png），做原尺寸裁剪 + 宽高惩罚像素相似度。
+ * - 视觉：共同页截图（pages[].shot / entryShot）做原尺寸裁剪 + 宽高惩罚像素相似度。
  */
 
-export interface ArchiveEntryVisualDiff {
+export interface ArchiveVisualDiff {
   a: { width: number; height: number };
   b: { width: number; height: number };
   diffPixels: number;
   totalPixels: number;
   similarity: number;
+}
+
+/** 第 122 轮导出名，保留为别名兼容 */
+export type ArchiveEntryVisualDiff = ArchiveVisualDiff;
+
+export interface ArchiveDiffOptions {
+  /** 第 123 轮：忽略匹配这些正则（不区分大小写）的资源 URL，不计入新增/删除/改/状态变化 */
+  ignoreAssetPatterns?: string[];
 }
 
 export interface ArchiveDiffPage {
@@ -36,6 +45,10 @@ export interface ArchiveDiffPage {
   textSimilarity?: number | null;
   missingSamples?: string[];
   htmlChanged?: boolean;
+  /** 第 123 轮：该页原站截图对比（两侧都有 shot 时才有） */
+  visual?: ArchiveVisualDiff;
+  /** 第 123 轮：视觉相似度低于 99.9（会同时使页面 status=changed） */
+  visualChanged?: boolean;
 }
 
 export interface ArchiveDiffReport {
@@ -49,13 +62,17 @@ export interface ArchiveDiffReport {
     pagesAdded: string[];
     pagesRemoved: string[];
     pagesChanged: string[];
+    /** 第 123 轮：有截图对比且视觉相似度 < 99.9 的页面 URL */
+    pagesVisualChanged: string[];
     entryTextSimilarity: number | null;
     entryMissingSamples: string[];
-    entryVisual: ArchiveEntryVisualDiff | null;
+    entryVisual: ArchiveVisualDiff | null;
     assetsAdded: string[];
     assetsRemoved: string[];
     assetsChanged: string[];
     assetStatusChanged: string[];
+    /** 第 123 轮：命中 ignoreAssetPatterns 被忽略的资源 URL 数 */
+    assetsIgnored: number;
   };
   pages: ArchiveDiffPage[];
 }
@@ -116,9 +133,14 @@ async function fileSha1Cached(abs: string, cache: Map<string, string | null>): P
   return h;
 }
 
-async function entryVisualDiff(dirA: string, metaA: ArchiveMetaFile, dirB: string, metaB: ArchiveMetaFile): Promise<ArchiveEntryVisualDiff | null> {
-  const shotA = path.join(dirA, typeof metaA.entryShot === "string" && metaA.entryShot ? metaA.entryShot : "shots/1440.png");
-  const shotB = path.join(dirB, typeof metaB.entryShot === "string" && metaB.entryShot ? metaB.entryShot : "shots/1440.png");
+async function visualDiff(
+  dirA: string,
+  relA: string,
+  dirB: string,
+  relB: string,
+): Promise<ArchiveVisualDiff | null> {
+  const shotA = path.join(dirA, relA);
+  const shotB = path.join(dirB, relB);
   if (!isInsideDir(dirA, shotA) || !isInsideDir(dirB, shotB)) return null;
   if (!(await stat(shotA).catch(() => null)) || !(await stat(shotB).catch(() => null))) return null;
   try {
@@ -146,7 +168,20 @@ async function entryVisualDiff(dirA: string, metaA: ArchiveMetaFile, dirB: strin
   }
 }
 
-export async function diffArchives(dirAInput: string, dirBInput: string): Promise<ArchiveDiffReport> {
+export async function diffArchives(
+  dirAInput: string,
+  dirBInput: string,
+  options: ArchiveDiffOptions = {},
+): Promise<ArchiveDiffReport> {
+  const ignorePatterns: RegExp[] = [];
+  for (const p of options.ignoreAssetPatterns ?? []) {
+    try {
+      ignorePatterns.push(new RegExp(p, "i"));
+    } catch (e) {
+      throw new Error(`ignoreAssetPatterns 正则非法：${e instanceof Error ? e.message : "未知错误"}`);
+    }
+  }
+  const isIgnoredAsset = (url: string): boolean => ignorePatterns.some((re) => re.test(url));
   const dirA = path.resolve(dirAInput);
   const dirB = path.resolve(dirBInput);
   const [metaA, metaB] = await Promise.all([readMeta(dirA), readMeta(dirB)]);
@@ -179,8 +214,10 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
   const pagesAdded: string[] = [];
   const pagesRemoved: string[] = [];
   const pagesChanged: string[] = [];
+  const pagesVisualChanged: string[] = [];
   let entryTextSimilarity: number | null = null;
   let entryMissingSamples: string[] = [];
+  let entryVisual: ArchiveVisualDiff | null = null;
   const entryKey = metaA.pages[0] ? pageKeyOf(metaA.pages[0]) : "";
 
   for (const [key, pa] of pagesA) {
@@ -212,8 +249,13 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
     ]);
     const htmlChanged = hashA !== hashB;
     const titleChanged = pa.title !== pb.title;
-    const changed = titleChanged || (textSimilarity !== null ? textSimilarity < 99.9 : htmlChanged);
+    const shotA = pa.shot ?? (pa.htmlRel === metaA.htmlRel ? metaA.entryShot : null);
+    const shotB = pb.shot ?? (pb.htmlRel === metaB.htmlRel ? metaB.entryShot : null);
+    const visual = shotA && shotB ? await visualDiff(dirA, shotA, dirB, shotB) : null;
+    const visualChanged = visual !== null && visual.similarity < 99.9;
+    const changed = titleChanged || visualChanged || (textSimilarity !== null ? textSimilarity < 99.9 : htmlChanged);
     if (changed) pagesChanged.push(key);
+    if (visualChanged) pagesVisualChanged.push(key);
     diffPages.push({
       key,
       htmlRel: pb.htmlRel,
@@ -225,10 +267,13 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
       textSimilarity,
       ...(missingSamples.length > 0 ? { missingSamples } : {}),
       htmlChanged,
+      ...(visual ? { visual } : {}),
+      ...(visualChanged ? { visualChanged: true } : {}),
     });
     if (key === entryKey) {
       entryTextSimilarity = textSimilarity;
       entryMissingSamples = missingSamples;
+      entryVisual = visual;
     }
   }
   // 若入口 key 没有命中（例如 B 侧入口换了 URL），用 htmlRel 对齐再算一次
@@ -246,11 +291,20 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
   const assetsB = new Map<string, { status: string; localPath?: string }>();
   for (const a of metaA.assets ?? []) assetsA.set(a.url, a);
   for (const a of metaB.assets ?? []) assetsB.set(a.url, a);
-  const assetsAdded = [...assetsB.keys()].filter((u) => !assetsA.has(u)).sort();
-  const assetsRemoved = [...assetsA.keys()].filter((u) => !assetsB.has(u)).sort();
+  const ignoredAssetUrls = new Set<string>();
+  for (const u of new Set([...assetsA.keys(), ...assetsB.keys()])) {
+    if (isIgnoredAsset(u)) ignoredAssetUrls.add(u);
+  }
+  const assetsAdded = [...assetsB.keys()]
+    .filter((u) => !assetsA.has(u) && !ignoredAssetUrls.has(u))
+    .sort();
+  const assetsRemoved = [...assetsA.keys()]
+    .filter((u) => !assetsB.has(u) && !ignoredAssetUrls.has(u))
+    .sort();
   const assetsChanged: string[] = [];
   const assetStatusChanged: string[] = [];
   for (const [url, a] of assetsA) {
+    if (ignoredAssetUrls.has(url)) continue;
     const b = assetsB.get(url);
     if (!b) continue;
     if (a.status !== b.status) assetStatusChanged.push(url);
@@ -265,13 +319,19 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
   assetsChanged.sort();
   assetStatusChanged.sort();
 
-  const entryVisual = await entryVisualDiff(dirA, metaA, dirB, metaB);
+  // 入口换了 URL 时上面按 entryKey 没命中：回退直接比较 entryShot 截图
+  if (entryVisual === null) {
+    const shotA = metaA.entryShot || "shots/1440.png";
+    const shotB = metaB.entryShot || "shots/1440.png";
+    entryVisual = await visualDiff(dirA, shotA, dirB, shotB);
+  }
 
   const changed =
     !sameSite ||
     pagesAdded.length > 0 ||
     pagesRemoved.length > 0 ||
     pagesChanged.length > 0 ||
+    pagesVisualChanged.length > 0 ||
     assetsAdded.length > 0 ||
     assetsRemoved.length > 0 ||
     assetsChanged.length > 0 ||
@@ -301,6 +361,7 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
       pagesAdded,
       pagesRemoved,
       pagesChanged,
+      pagesVisualChanged,
       entryTextSimilarity,
       entryMissingSamples,
       entryVisual,
@@ -308,6 +369,7 @@ export async function diffArchives(dirAInput: string, dirBInput: string): Promis
       assetsRemoved,
       assetsChanged,
       assetStatusChanged,
+      assetsIgnored: ignoredAssetUrls.size,
     },
     pages: diffPages,
   };

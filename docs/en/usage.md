@@ -60,6 +60,7 @@ npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected
 | `--verify-viewports <list\|off>` | Round 120: extra verification viewport widths, comma-separated (default `375`); `off`/`none` disables; `--no-verify` also skips extra viewports |
 | `--content-threshold <0-100>` | Round 120: mirror text content similarity threshold, default 95 |
 | `--no-verify` | Skip original screenshot + local mirror visual verification |
+| `--ignore-asset <regex>` | Round 123: for `kage compare` only; ignore asset URLs matching this case-insensitive regex for added/removed/changed/status comparison (`a\|b` combines patterns), counted in `summary.assetsIgnored` (e.g. `"hm\\.gif\|cdnversion="` suppresses dynamic beacon/version params) |
 | `--settle <ms>` | Stable-wait floor in ms, default 700 |
 
 > `www.baidu.com`-style bare domains are normalized to `https://` across CLI, Web and library `checkCaptureUrl`. The protocol allowlist is unchanged: `file://`, `javascript:`, `ftp:`, `ws:` etc. are rejected.
@@ -119,7 +120,7 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 | Failed resources contain `v.gif?...` empty responses | Since round 116 the network listener skips 204 or 2xx responses with `Content-Length: 0` tracking pixels; if still failing, check whether HTML explicitly references a broken asset |
 | Only the entry page is archived; internal links still point to the origin | Default `--pages 1` / Web 6 pages; raise `--pages N` or `KAGE_ARCHIVE_MAX_PAGES`; unarchived same-origin pages are linked back to the origin by design with a warning |
 | Only `list?page=1` is archived, `?page=2` is missing | Default still dedupes by `origin+pathname`; add `--keep-query` (`ArchiveOptions.keepQuery: true`) to key pages by `origin+pathname+search` and localize query links exactly; `crawl.keepQuery` records the mode; still bounded by `--pages` and asset limits, query parameters are not reordered |
-| How do I see what changed between two archives? | Round 122 `kage compare <jobA> <jobB> [--json]`: local-only diff of pages added/removed/changed, entry text similarity + missing samples, asset added/removed/changed/status changes, entry screenshot visual similarity and `summary.changed`; old archives without `content/page-N.json` report text as not comparable; random beacon query URLs may appear as asset noise; exit code stays 0 even when changed |
+| How do I see what changed between two archives? | Round 122 `kage compare <jobA> <jobB> [--json]`: local-only diff of pages added/removed/changed, entry text similarity + missing samples, asset added/removed/changed/status changes, entry screenshot visual similarity and `summary.changed`; round 123 also compares each common page's main-viewport screenshot (`pages[].visual`, `visualChanged`, `summary.pagesVisualChanged`), and `--ignore-asset <regex>` ignores matching asset URLs (counted in `assetsIgnored`, e.g. `"hm\\.gif\|cdnversion="` for dynamic beacon/version query noise); old archives without `content/page-N.json` report text as not comparable; exit code stays 0 even when changed |
 | Similarity is 98% but the gate fails? | Default pixel threshold is 90 and text content threshold is 95; read `failures`: text may be missing (content similarity < 95) or `remoteDeps` may list unlocalized remote URLs; dynamic time/carousel/Canvas/WebGL may differ — rerun or tune `--settle` / `--content-threshold` |
 | Mobile styles fail? | Since round 120 the default also captures and verifies a 375 mobile viewport (`pages[].extraViewports` / `mirror/viewports/375/...`); look for failures starting with `子视口 375px`; use `--verify-viewports 375,768` to add viewports or `off` to disable |
 | Web Components / Shadow DOM sites? | Round 120 captures open Shadow DOM and `adoptedStyleSheets` as Declarative Shadow DOM templates (works with frozen scripts); closed shadow roots are not accessible to browsers, so they cannot be captured |
@@ -140,6 +141,6 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 ## 8. Authoritative references
 
 - Patterns / limits master list (Chinese): [docs/22](../22-已知限制清单.md) · English summary: [limitations.md](limitations.md)
-- Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md)
+- Archive diff & query multi-page (Chinese): [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md)
 - Real-site test (Chinese): [docs/114](../114-第116轮真实站点落地实测与百度修复.md)
 - Architecture overview: [architecture.md](architecture.md)

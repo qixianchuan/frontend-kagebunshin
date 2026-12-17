@@ -12,6 +12,8 @@ interface JobPage {
   htmlRel: string;
   title: string;
   text: string;
+  /** 第 123 轮：给子页写独立截图（shots/pages/page-N.png）并写入 pages[].shot */
+  shotColor?: [number, number, number];
 }
 
 function makePng(width: number, height: number, color: [number, number, number]): Buffer {
@@ -66,6 +68,12 @@ async function writeJob(
         extractedAt: "2026-12-17T00:00:00.000Z",
       }),
     );
+    await mkdir(path.join(dir, "shots", "pages"), { recursive: true });
+    let pageShot: string | undefined;
+    if (p.shotColor) {
+      pageShot = `shots/pages/page-${i + 1}.png`;
+      await writeFile(path.join(dir, pageShot), makePng(20, 10, p.shotColor));
+    }
     (meta.pages as unknown[]).push({
       requestedUrl: p.url,
       finalUrl: p.url,
@@ -73,6 +81,7 @@ async function writeJob(
       title: p.title,
       httpStatus: 200,
       content: contentRel,
+      ...(pageShot ? { shot: pageShot } : {}),
     });
   }
   for (const a of spec.assets) {
@@ -188,6 +197,66 @@ describe("第 122 轮：diffArchives 两次镜像归档对比（改版监控）"
     expect(r.summary.changed).toBe(true);
     const viaPublic = await diffFromPublicIndex(aDir, aDir);
     expect(viaPublic.summary.changed).toBe(false);
+  });
+
+  it("第 123 轮：子页截图视觉对比——正文/HTML/标题不变仅截图变化时标记 visualChanged 与 pagesChanged", async () => {
+    const mk = (name: string, subColor: [number, number, number]) =>
+      writeJob(root, name, {
+        title: "站点",
+        shotColor: [255, 255, 255],
+        pages: [
+          { url: "https://site.test/", htmlRel: "index.html", title: "首页", text: "相同的首页内容" },
+          { url: "https://site.test/sub", htmlRel: "sub.html", title: "子页", text: "相同的子页内容", shotColor: subColor },
+        ],
+        assets: [],
+      });
+    const ja = await mk("sub-a", [255, 255, 255]);
+    const jb = await mk("sub-b", [0, 0, 0]);
+    const r = await diffArchives(ja, jb);
+    expect(r.summary.changed).toBe(true);
+    expect(r.summary.pagesChanged).toEqual(["https://site.test/sub"]);
+    expect(r.summary.pagesVisualChanged).toEqual(["https://site.test/sub"]);
+    const entry = r.pages.find((p) => p.key === "https://site.test/");
+    expect(entry?.status).toBe("unchanged");
+    expect(entry?.visual?.similarity).toBe(100);
+    const sub = r.pages.find((p) => p.key === "https://site.test/sub");
+    expect(sub?.status).toBe("changed");
+    expect(sub?.textSimilarity).toBe(100);
+    expect(sub?.htmlChanged).toBe(false);
+    expect(sub?.visualChanged).toBe(true);
+    expect(sub?.visual?.similarity).toBe(0);
+    expect(sub?.visual?.diffPixels).toBe(200);
+  });
+
+  it("第 123 轮：ignoreAssetPatterns 忽略埋点噪声（assetsIgnored 计数）且非法正则报错", async () => {
+    const mk = (name: string, rnd: string) =>
+      writeJob(root, name, {
+        title: "站点",
+        shotColor: [255, 255, 255],
+        pages: [{ url: "https://site.test/", htmlRel: "index.html", title: "首页", text: "相同的首页内容" }],
+        assets: [
+          { url: `https://site.test/hm.gif?rnd=${rnd}`, status: "ok", localPath: `assets/hm-${rnd}.gif`, content: "gif" },
+          { url: "https://site.test/app.css", status: "ok", localPath: "assets/app.css", content: "a{}" },
+        ],
+      });
+    const ja = await mk("beacon-a", "1");
+    const jb = await mk("beacon-b", "2");
+    const raw = await diffArchives(ja, jb);
+    expect(raw.summary.changed).toBe(true);
+    expect(raw.summary.assetsAdded).toHaveLength(1);
+    expect(raw.summary.assetsRemoved).toHaveLength(1);
+    expect(raw.summary.assetsIgnored).toBe(0);
+
+    const ignored = await diffArchives(ja, jb, { ignoreAssetPatterns: ["hm\\.gif"] });
+    expect(ignored.summary.changed).toBe(false);
+    expect(ignored.summary.assetsAdded).toEqual([]);
+    expect(ignored.summary.assetsRemoved).toEqual([]);
+    expect(ignored.summary.assetsChanged).toEqual([]);
+    expect(ignored.summary.assetStatusChanged).toEqual([]);
+    expect(ignored.summary.assetsIgnored).toBe(2);
+    expect(ignored.summary.pagesVisualChanged).toEqual([]);
+
+    await expect(diffArchives(ja, jb, { ignoreAssetPatterns: ["("] })).rejects.toThrow(/ignoreAssetPatterns 正则非法/);
   });
 
   it("缺少 archive.meta.json 时给出中文错误", async () => {

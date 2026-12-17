@@ -192,6 +192,20 @@ function parsePathPattern(value: string | undefined, flag: string): string[] | u
   return [value];
 }
 
+/** 第 123 轮：解析 --ignore-asset（compare 忽略匹配的资源 URL 正则） */
+function parseIgnoreAsset(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--ignore-asset 需要一个资源 URL 正则，例如 --ignore-asset \"hm\\.gif|analytics\"");
+  }
+  try {
+    new RegExp(value, "i");
+  } catch (e) {
+    throw new Error(`--ignore-asset 正则非法：${e instanceof Error ? e.message : "未知错误"}`);
+  }
+  return [value];
+}
+
 /** 第 120 轮：解析 --content-threshold（0~100） */
 function parseContentThreshold(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
@@ -326,6 +340,7 @@ kage — 前端影分身之术 CLI
   --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --json             compare 以 JSON 输出完整对比报告（含逐页/逐资源增删改）
+  --ignore-asset <regex> compare 忽略匹配的资源 URL（不区分大小写；滤掉 hm.gif?rnd= 等埋点噪声，可多选写 a|b）
   --verify-viewports <list> archive 额外校验视口宽度（逗号分隔，默认 375；off/none 关闭多视口）
   --content-threshold <n>   archive 镜像文字内容相似度阈值（0~100，默认 95）
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
@@ -424,6 +439,7 @@ function printArchiveDiff(r: ArchiveDiffReport): void {
   if (s.pagesAdded.length) console.log(`    新增：${list(s.pagesAdded)}`);
   if (s.pagesRemoved.length) console.log(`    删除：${list(s.pagesRemoved)}`);
   if (s.pagesChanged.length) console.log(`    变化：${list(s.pagesChanged)}`);
+  if (s.pagesVisualChanged.length) console.log(`    视觉变化：${list(s.pagesVisualChanged)}`);
   console.log(`  入口文字相似度 ${pct(s.entryTextSimilarity)}`);
   if (s.entryMissingSamples.length) {
     console.log(`    新版缺失示例：${s.entryMissingSamples.slice(0, 3).map((x) => `「${x}」`).join(" ")}`);
@@ -442,6 +458,7 @@ function printArchiveDiff(r: ArchiveDiffReport): void {
   if (s.assetsAdded.length) console.log(`    新增资源：${list(s.assetsAdded, 3)}`);
   if (s.assetsRemoved.length) console.log(`    删除资源：${list(s.assetsRemoved, 3)}`);
   if (s.assetsChanged.length) console.log(`    内容变化资源：${list(s.assetsChanged, 3)}`);
+  if (s.assetsIgnored > 0) console.log(`    已忽略资源（--ignore-asset）：${s.assetsIgnored} 项`);
 }
 
 async function main(): Promise<void> {
@@ -586,7 +603,12 @@ async function main(): Promise<void> {
       resolveJobDir(aArg, outRoot, "archive.meta.json"),
       resolveJobDir(bArg, outRoot, "archive.meta.json"),
     ]);
-    const report = await diffArchives(dirA, dirB);
+    const ignorePatterns = parseIgnoreAsset(flags["ignore-asset"]);
+    const report = await diffArchives(
+      dirA,
+      dirB,
+      ignorePatterns === undefined ? {} : { ignoreAssetPatterns: ignorePatterns },
+    );
     if (flags.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {

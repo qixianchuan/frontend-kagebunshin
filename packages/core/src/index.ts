@@ -38,7 +38,13 @@ export {
 export { archive, type ArchiveOptions, type ArchiveResult } from "./capture/archive";
 export { verifyMirror } from "./verify/mirror-verify";
 export { diffArchives } from "./verify/archive-diff";
-export type { ArchiveDiffReport, ArchiveDiffPage, ArchiveEntryVisualDiff } from "./verify/archive-diff";
+export type {
+  ArchiveDiffReport,
+  ArchiveDiffPage,
+  ArchiveDiffOptions,
+  ArchiveVisualDiff,
+  ArchiveEntryVisualDiff,
+} from "./verify/archive-diff";
 export { preflight, detectChallenge, type PreflightResult, type PreflightBlock } from "./capture/preflight";
 export { discoverSitemapUrls, parseSitemapXml, looksLikeHtmlPageUrl } from "./capture/sitemap";
 export { abortError, throwIfAborted, isAbortError } from "./util/abort";

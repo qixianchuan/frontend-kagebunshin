@@ -5,6 +5,15 @@
 
 ---
 
+## 第 123 轮：归档对比增强——逐页截图视觉对比与资源忽略规则（--ignore-asset）
+
+- 背景：第 122 轮 `kage compare` 上线后，真实百度两次归档对比暴露两处不足：只比入口截图（子页画面变化可能漏报）；`hm.gif?rnd=`、`passport.baidu.com/v2/api/?tt=`、`base.css?cdnversion=`、`mkd.css?_=` 等动态埋点/版本参数 URL 制造资源增删噪声，`summary.changed` 长期为 true。用户说「继续」后本轮针对这两点增强。
+- 逐页截图视觉对比：`packages/core/src/verify/archive-diff.ts` 对共同页（finalUrl 对齐）取 `pages[].shot`（入口页可回退 `entryShot`）两侧都有文件时复用 pixelmatch（裁剪最小宽高 + 宽高比例惩罚）；新增 `ArchiveVisualDiff`（原 `ArchiveEntryVisualDiff` 保留为别名）、`ArchiveDiffOptions`、`pages[].visual`/`visualChanged`、`summary.pagesVisualChanged`；`visualChanged`（相似度 <99.9）会使页面 `status=changed` 并计入 `summary.changed`；入口 URL 改变未命中共同页时仍回退直接比较两侧 `entryShot`；`@kage/core` 公共入口导出新类型。
+- 资源忽略规则：`diffArchives(dirA, dirB, { ignoreAssetPatterns })` + CLI `kage compare ... --ignore-asset <regex>`（不区分大小写，完整资源 URL 匹配，可用 `a|b` 组合）；命中资源不参与 `assetsAdded/Removed/Changed/StatusChanged` 也不读文件哈希；`summary.assetsIgnored` 记两侧并集命中去重数；非法正则库层/CLI 均抛中文错误；`args.ts` `VALUE_FLAGS`/`KNOWN_FLAGS` 增 `ignore-asset`；CLI 摘要新增“视觉变化”“已忽略资源”行。
+- 真实百度归档验证（r116-baidu2 vs r120-baidu）：原始 changed=true（资源 +19/-19）；`hm\.gif` 忽略 8 项、剩 +15/-15；加 `passport\.baidu\.com/v2/api` 忽略 20 项、剩 +9/-9；加 `cdnversion=` 忽略 32 项、剩 +3/-3；加 `[?&]_=` 忽略 **38 项**、资源 0/0、`changed=false`；页面 1→1、入口画面始终 100%（0/1296000 像素），r116 无内容快照文字仍显示“不可比”。
+- 测试：`archive-diff-r122.test.ts` 4→6 条（新增子页截图变化、资源忽略规则+非法正则）；全量 **1102 条 / 101 文件** 全部通过；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md`（编号文档 120→121 篇）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/docs/en/CHANGELOG。
+
 ## 第 122 轮：两次归档差异对比（改版监控）与查询参数多页（--keep-query）
 
 - 背景：第 121 轮补齐 P1 后，用户说「继续」。P2 里最高频的是「同一 URL 两次归档之间哪里变了」和「带 query 的列表/详情页只能抓到第一条」；本轮两项一起做，默认行为保持兼容。
@@ -560,6 +569,7 @@
 | 121 | `feat(第120轮): 镜像内容一致性+多视口校验+ShadowDOM采集` | 代码+文档 | `118` | 内容门（Dice≥95）、remoteDeps 离线审计、默认 1440/375 多视口校验、open Shadow DOM/adoptedStyleSheets 声明式采集；1078 条/96 文件；文档 118 篇 |
 | 122 | `feat(第121轮): 多页发现增强+Web队列取消+挑战页识别` | 代码+文档 | `119` | sitemap/include-exclude/depth、Web JobQueue 并发上限+取消 API/AbortSignal、preflight challenge 识别；1094 条/99 文件；文档 119 篇 |
 | 123 | `feat(第122轮): 两次归档差异对比+查询参数多页(--keep-query)` | 代码+文档 | `120` | `kage compare` 两次归档差异对比（页面/文字/资源/入口画面，`--json`）、`--keep-query` 按 query 精确多页与导航本地化；1100 条/101 文件；文档 120 篇 |
+| 124 | `feat(第123轮): 归档对比增强（逐页截图视觉+资源忽略规则--ignore-asset）` | 代码+文档 | `121` | `kage compare` 逐页主视口截图视觉 `visual`/`pagesVisualChanged`、`--ignore-asset`/`ignoreAssetPatterns` 过滤埋点噪声与 `assetsIgnored`；1102 条/101 文件；文档 121 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -571,6 +581,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 123 轮（归档对比增强）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1100 条 / 101 文件 | **1102 条 / 101 文件** | `archive-diff-r122.test.ts` 新增子页视觉变化、资源忽略规则+非法正则 2 条；本轮 test 实测 |
+| 编号文档篇数 | 120 篇（01~120） | **121 篇（01~121）** | 新增 `docs/121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md`；README/docs/README 篇数声明同步 |
+| 归档对比视觉 | 仅入口 `entryVisual` | **共同页两侧有 `pages[].shot` 时逐页 `visual`/`visualChanged`/`summary.pagesVisualChanged`；入口未命中仍回退 entryShot** | `verify/archive-diff.ts`；子页仅截图变化用例 |
+| 归档对比资源噪声 | 资源按完整 URL 比对，动态 URL 产生增删噪声 | **`--ignore-asset <regex>` / `ignoreAssetPatterns` 忽略匹配资源；`summary.assetsIgnored` 计数** | 百度两次归档 4 条规则捕获 38 条动态资源后 `changed=false`；`archive-diff-r122.test.ts` |
 
 ### 2026-12-17 · 第 122 轮（归档对比 / keep-query）
 
@@ -1066,4 +1085,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 122 轮（两次归档差异对比、`--keep-query` 查询参数多页）
+> 最后更新：2026-12-17 · 第 123 轮（归档对比逐页截图视觉对比与 `--ignore-asset` 资源忽略规则）
