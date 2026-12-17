@@ -50,6 +50,8 @@ npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected
 | `--viewport <WxH>` | Viewport, default `1440x900` |
 | `--pages <n>` | Same-origin multi-page limit 1–50, default 1 (entry page only) |
 | `--keep-scripts` | Keep original scripts/interactions; default **freezes scripts** (snapshot was already executed; avoids double injection and beacons) |
+| `--verify-viewports <list\|off>` | Round 120: extra verification viewport widths, comma-separated (default `375`); `off`/`none` disables; `--no-verify` also skips extra viewports |
+| `--content-threshold <0-100>` | Round 120: mirror text content similarity threshold, default 95 |
 | `--no-verify` | Skip original screenshot + local mirror visual verification |
 | `--settle <ms>` | Stable-wait floor in ms, default 700 |
 
@@ -63,32 +65,37 @@ Each job lives under `jobs/<timestamp>-<url-hash>/` (or under `--out`):
 site/                         mirror site root (served by `kage serve`)
   index.html                  rendered entry page (scripts frozen, references localized)
   <origin dirs>...            CSS/JS/images/fonts (same-origin keeps paths; cross-origin under _ext/<host>/)
-archive.meta.json             contract: source/final URL, title, HTTP status, pages[], assets[], rewrite, warnings
-shots/<width>.png             original full-page screenshot of entry page (1440 or chosen width)
-shots/pages/page-N.png        original page screenshots for pages 2..N
+archive.meta.json             contract: source/final URL, title, HTTP status, pages[] (shot/extraShots/content), assets[], rewrite, remoteDeps, warnings
+shots/<width>.png             original full-page screenshot of entry page (1440 or chosen width; default also shots/375.png)
+shots/pages/page-N.png        original page screenshots for pages 2..N (extra viewport: page-N-375.png)
+content/page-N.json           original content snapshot (normalized visible text + DOM stats) per page
 mirror/render.png             local mirror full-page render used for verification
 mirror/diff.png               pixel diff heatmap original vs local mirror
-mirror/mirror-report.json     visual report (entry + pages[] per-page details)
+mirror/mirror-report.json     visual/content report (entry + pages[] + extraViewports[] + content/remoteDeps)
 mirror/pages/page-N/...       per-page render/diff for pages 2..N
+mirror/viewports/<width>/page-N/...  extra-viewport render/diff (default 375)
 ```
 
 Key fields in `archive.meta.json`:
 
 - `assets[]`: `url / kind / status(ok|fail|skipped) / localPath / error`;
 - `rewrite`: `totalRefs / failedDownload / htmlRewritten / htmlKeptRemote / cssFilesRewritten / anchors*`;
-- `pages[]`: `url / finalUrl / htmlRel / title / httpStatus / shot`;
+- `remoteDeps`: `{ count, urls }` — unlocalized references still kept as remote URLs (not counted as failedDownload);
+- `pages[]`: `url / finalUrl / htmlRel / title / httpStatus / shot` + `extraShots?: { width, shot }[]` + `content?: "content/page-N.json"`;
 - `warnings[]`: networkidle timeout, unsettled page, no scrollable area, screenshot failures, etc.
 
 Key fields in `mirror/mirror-report.json`:
 
-- Top-level: entry page `verified / pass / pixelSimilarity / images / brokenImages / fontErrors / localFailedRequests / failures`;
-- `pages[]`: per-page `htmlRel / pass / verified / pixelSimilarity / mirrorShotRel / diffRel / failures`;
-- Default threshold 90; a mirror job passes only when **all checked pages have `pass && verified` and there are no failed/skipped resources**.
+- Top-level: entry page `verified / pass / pixelSimilarity / images / brokenImages / fontErrors / localFailedRequests / failures` + `contentThreshold / content / remoteDeps`;
+- `pages[]`: per-page `htmlRel / pass / verified / pixelSimilarity / mirrorShotRel / diffRel / failures / content / extraViewports[]`;
+- `extraViewports[]`: `width / pass / verified / pixelSimilarity / brokenImages / localFailedRequests / failures / mirrorShotRel / diffRel`;
+- `content`: `{ verified, textSimilarity, threshold, originalTextLength, mirrorTextLength, original, mirror, missingSamples }`;
+- Default pixel threshold 90 and text content threshold 95; a mirror job passes only when **all checked pages and viewports have `pass && verified`, there are no failed/skipped resources, and `remoteDeps.count === 0`**.
 
 ## 5. What counts as “landed successfully”
 
-1. `archive.meta.json` has no `fail`/`skipped` assets and `rewrite.failedDownload === 0`;
-2. All top-level and `pages[]` entries in `mirror/mirror-report.json` pass (similarity above threshold, no broken images/font errors/local request failures);
+1. `archive.meta.json` has no `fail`/`skipped` assets, `rewrite.failedDownload === 0`, and `remoteDeps.count === 0`;
+2. All top-level, `pages[]` and `extraViewports[]` entries in `mirror/mirror-report.json` pass (pixel similarity, text content similarity, no broken images/font errors/local request failures);
 3. Opening `kage serve <jobId>` matches `mirror/render.png` in text, layout and images.
 
 The Web task shows success for “resources and visuals complete”; otherwise it shows “Completed, but integrity failed” and lists gate `failures` (missing resources, skipped over limit, similarity below threshold, etc.).
@@ -103,7 +110,9 @@ The Web task shows success for “resources and visuals complete”; otherwise i
 | Search/login/suggestions/carousel do not work | Scripts are frozen by default — only the public static shell is kept; try `--keep-scripts` if original interaction is really needed (may double-inject; remote APIs still unavailable) |
 | Failed resources contain `v.gif?...` empty responses | Since round 116 the network listener skips 204 or 2xx responses with `Content-Length: 0` tracking pixels; if still failing, check whether HTML explicitly references a broken asset |
 | Only the entry page is archived; internal links still point to the origin | Default `--pages 1` / Web 6 pages; raise `--pages N` or `KAGE_ARCHIVE_MAX_PAGES`; unarchived same-origin pages are linked back to the origin by design with a warning |
-| Similarity is 98% but the gate fails? | Default threshold is 90; read `failures` and `mirror/diff.png`; dynamic time/carousel/Canvas/WebGL may differ — rerun or increase `--settle` |
+| Similarity is 98% but the gate fails? | Default pixel threshold is 90 and text content threshold is 95; read `failures`: text may be missing (content similarity < 95) or `remoteDeps` may list unlocalized remote URLs; dynamic time/carousel/Canvas/WebGL may differ — rerun or tune `--settle` / `--content-threshold` |
+| Mobile styles fail? | Since round 120 the default also captures and verifies a 375 mobile viewport (`pages[].extraViewports` / `mirror/viewports/375/...`); look for failures starting with `子视口 375px`; use `--verify-viewports 375,768` to add viewports or `off` to disable |
+| Web Components / Shadow DOM sites? | Round 120 captures open Shadow DOM and `adoptedStyleSheets` as Declarative Shadow DOM templates (works with frozen scripts); closed shadow roots are not accessible to browsers, so they cannot be captured |
 | The page needs login / CAPTCHA / strong anti-bot | Not bypassed or promised; public pages only |
 | Need to edit text/styles for further development | Mirror artifacts are static compressed copies with low editability; use the rebuild route `kage build` for clean editable structure (with some fidelity loss) |
 

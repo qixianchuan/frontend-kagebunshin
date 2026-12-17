@@ -24,6 +24,7 @@ const VALUE_FLAGS = new Set([
   "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
   "name", "css-dir", "layout", "entry", "port", "rebuilt-entry", "base-html",
   "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow", "pages",
+  "verify-viewports", "content-threshold",
 ]);
 
 /**
@@ -46,6 +47,7 @@ export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
   "name", "css", "css-dir", "layout", "entry", "port",
   "rebuilt-entry", "rebuilt-sub", "base-html", "space",
   "threshold", "grid", "rules", "snapshot", "sites", "url", "job", "pages",
+  "verify-viewports", "content-threshold",
 ]);
 
 /**

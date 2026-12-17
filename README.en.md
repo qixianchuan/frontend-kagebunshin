@@ -20,7 +20,7 @@ npm run kage -- serve <job-id> --port 8123      # open http://127.0.0.1:8123/
 - Detailed usage, options, output layout, gate semantics and FAQ: **[docs/en/usage.md](docs/en/usage.md)** (English) · [docs/115 (Chinese)](docs/115-第117轮使用指南-从URL到落地镜像.md)
 - Current module map, data flow and extension rules: **[docs/en/architecture.md](docs/en/architecture.md)** (English) · [docs/116 (Chinese)](docs/116-第117轮架构总览与模块地图.md)
 
-Real test on Baidu's home page (Chrome 1440×900): **142 resources succeeded / 0 failed, 564 references localized, local mirror vs. original pixel similarity 100%** (English: [docs/en/real-site-test.md](docs/en/real-site-test.md) · Chinese: [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)).
+Real test on Baidu's home page (Chrome 1440×900 + mobile 375×812): **142 resources succeeded / 0 failed, 564 references localized, pixel similarity 100%, text content similarity 100%, viewports 2/2 passed** (English: [docs/en/real-site-test.md](docs/en/real-site-test.md) · Chinese: [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md) / [docs/118](docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md)).
 
 ## Current scope (read this first)
 
@@ -43,7 +43,7 @@ This project is deliberately small in surface area: it is a static style/content
 
 ### What the current code can do
 
-- **Mirror route (default)**: given a public URL, save the rendered entry page + same-origin pages (Web default up to 6 pages; CLI `--pages N`, 1–50); localize CSS/JS/images/fonts/text resources (lazy-load attributes `data-src/srcset`, inline `style url()`, SVG `<image>`, Performance resource fallback, recursive `@import` chains); **freeze executable scripts and inline event handlers by default** to avoid double injection into an already-rendered DOM; pass `--keep-scripts` / `ArchiveOptions.keepScripts: true` if original interaction is needed; serve locally over HTTP (`kage serve` or Web preview); links between archived pages are localized; **resource completeness + per-page `verifyMirror` screenshot comparison (pixel similarity, broken images, font errors, local request failures) must pass**; pages over limits are linked back to the origin with explicit warnings.
+- **Mirror route (default)**: given a public URL, save the rendered entry page + same-origin pages (Web default up to 6 pages; CLI `--pages N`, 1–50); localize CSS/JS/images/fonts/text resources (lazy-load attributes `data-src/srcset`, inline `style url()`, SVG `<image>`, Performance resource fallback, recursive `@import` chains; since round 120 also open Shadow DOM and `adoptedStyleSheets` via declarative templates); **freeze executable scripts and inline event handlers by default** to avoid double injection into an already-rendered DOM; pass `--keep-scripts` / `ArchiveOptions.keepScripts: true` if original interaction is needed; serve locally over HTTP (`kage serve` or Web preview); links between archived pages are localized; **hard gates = resource completeness + per-page/per-viewport `verifyMirror`**: pixel similarity (default 90), broken images (including shadow roots), font errors, local request failures, **text content similarity (default 95)**, and **unlocalized remote dependency audit (`remoteDeps` must be 0)**; default verification covers 1440 desktop + 375 mobile (`--verify-viewports`, `--content-threshold`); pages over limits are linked back to the origin with explicit warnings.
 - **Rebuild route**: capture geometry/computedStyle, transpile to static HTML/CSS, score pixel + structure fidelity, and enforce a **content integrity gate** (missing text/images/SVG/pseudo-element icons/references fail even if pixel score is high).
 - **Architecture highlights**: mirror artifacts (`archive.meta.json`, `mirror/mirror-report.json`) have a single contract in `packages/core/src/artifacts/`; Web consumes core only through `@kage/core`; archive resource downloading and page-freeze preparation are extracted into focused testable modules.
 
@@ -51,7 +51,7 @@ This project is deliberately small in surface area: it is a static style/content
 
 - Login, CAPTCHA, payment, search suggestions, anti-bot pages and remote APIs are neither bypassed nor promised; default mirror mode captures public static style/content.
 - Scripts are frozen by default: dynamic interactions are not retained unless `--keep-scripts` is used (which may cause double injection and still cannot replace remote services).
-- Mirror gates: resource failures/skips fail the gate; mirror similarity threshold defaults to 90; multi-page verification covers all archived pages with original screenshots (old jobs without page screenshots only verify the entry page); dynamic time/carousel/Canvas/WebGL may differ slightly.
+- Mirror gates: resource failures/skips fail the gate; mirror pixel similarity threshold defaults to 90 and text content similarity defaults to 95; unlocalized remote dependencies (`remoteDeps`) fail the gate; multi-page verification covers all archived pages with original screenshots and defaults to both main viewport + 375 mobile viewport (old jobs without `extraShots` / `content` only run the legacy checks); only **open** Shadow DOM is captured (closed shadow roots are not exposed by the browser); dynamic time/carousel/Canvas/WebGL may differ slightly.
 - Rebuild route: text inside bitmap images cannot be captured; only explicit `aria-controls` panels are toggleable; SVG shape primitives are supported but SVG text, filters, patterns and CSS transforms are not.
 - Always open artifacts over HTTP (`kage serve` / Web preview), not `file://` (ES module and font CORS restrictions).
 - Full authoritative list (Chinese): [docs/22-已知限制清单.md](docs/22-已知限制清单.md) · English summary: [docs/en/limitations.md](docs/en/limitations.md).
@@ -83,10 +83,12 @@ npm run kage -- health --url https://example.com
 ```
 site/index.html              rendered entry page (scripts frozen by default, references localized)
 site/...                     CSS/JS/images/fonts mirrored in origin directory structure (cross-origin under _ext/<host>/)
-archive.meta.json            contract: source/final URL, pages[], assets[], rewrite stats, warnings
-shots/1440.png               original full-page screenshot (multi-page also has shots/pages/page-N.png)
+archive.meta.json            contract: source/final URL, pages[] (shot/extraShots/content), assets[], rewrite stats, remoteDeps, warnings
+shots/1440.png               original full-page screenshot (multi-page also has shots/pages/page-N.png; default 375 extra shot: shots/375.png)
+content/page-N.json          original content snapshot (visible text + DOM stats) for the content similarity gate
 mirror/render.png            local mirror screenshot; mirror/diff.png = pixel diff heatmap
-mirror/mirror-report.json    visual report (entry + pages[] per-page details; default threshold 90)
+mirror/viewports/<width>/page-N/  extra-viewport render/diff for pages (default 375)
+mirror/mirror-report.json    visual/content report (entry + pages[] + extraViewports[] + content/remoteDeps; default pixel 90 / content 95)
 ```
 
 ### Rebuild job output (`jobs/<timestamp>-<url-hash>/`)
@@ -102,13 +104,13 @@ shots/375.png                original mobile screenshot (when captured)
 capture.json                 capture snapshot (the only input to IR; replayable)
 ```
 
-Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`, `--pages <n>`, `--keep-scripts`, `--no-verify`, `--settle <ms>`, `--css file|inline`, `--name <file>`, `--layout flex|absolute`.
+Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`, `--pages <n>`, `--keep-scripts`, `--verify-viewports 375|off`, `--content-threshold 95`, `--no-verify`, `--settle <ms>`, `--css file|inline`, `--name <file>`, `--layout flex|absolute`.
 
 ## Testing & quality gates
 
 ```bash
 npm run typecheck:all       # strict TypeScript for core + web
-npm test                    # 1067 unit tests / 94 files
+npm test                    # 1078 unit tests / 96 files
 npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
 npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
 npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)

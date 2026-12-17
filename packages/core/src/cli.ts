@@ -144,6 +144,39 @@ function parseLayout(value: string | undefined): "flex" | "absolute" {
   return value;
 }
 
+/** 第 120 轮：解析 --verify-viewports（逗号分隔的额外校验视口宽度；off/none 关闭） */
+function parseVerifyViewports(value: string | undefined): number[] | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--verify-viewports 需要宽度列表，例如 375 或 375,768；关闭请写 off");
+  }
+  if (/^(off|none)$/i.test(value.trim())) return [];
+  const out: number[] = [];
+  for (const part of value.split(",")) {
+    const t = part.trim();
+    if (!/^\d+$/.test(t)) throw new Error(`--verify-viewports 只接受 240~3840 的整数宽度，收到：${part}`);
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 240 || n > 3840) {
+      throw new Error(`--verify-viewports 只接受 240~3840 的整数宽度，收到：${part}`);
+    }
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** 第 120 轮：解析 --content-threshold（0~100） */
+function parseContentThreshold(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--content-threshold 需要 0~100 的数字，例如 95");
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > 100) {
+    throw new Error(`--content-threshold 需要 0~100 的数字，收到：${value}`);
+  }
+  return n;
+}
+
 /**
  * 布局统计行的统一格式（`build` 与 `build-mobile` 共用，避免两处措辞漂移）。
  *
@@ -258,6 +291,8 @@ kage — 前端影分身之术 CLI
   --settle <ms>      稳定等待（默认 700）
   --pages <n>        archive 同域多页抓取上限（1~50 的整数，默认 1 = 只抓入口页）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
+  --verify-viewports <list> archive 额外校验视口宽度（逗号分隔，默认 375；off/none 关闭多视口）
+  --content-threshold <n>   archive 镜像文字内容相似度阈值（0~100，默认 95）
   --css <mode>       样式输出：file（index.html + css/style.css，默认）| inline
   --css-dir <name>   CSS 目录名（默认 css）
   --name <file>      输出文件名，如 aboutus.html（默认按路由：/ → index.html，/about → about.html）
@@ -388,6 +423,11 @@ async function main(): Promise<void> {
       ...(flags["viewport"] === undefined ? {} : { viewport: parseViewport(flags.viewport, { width: 1440, height: 900 }) }),
       maxPages: parsePages(flags.pages),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
+      ...(flags["no-verify"]
+        ? { verifyViewports: [] }
+        : flags["verify-viewports"] === undefined
+          ? {}
+          : { verifyViewports: parseVerifyViewports(flags["verify-viewports"]) }),
       onProgress: (msg) => console.log(`  · ${msg}`),
     });
     // 错误页要在标题行就点破，而不是埋在 warning 列表里（R58）。
@@ -414,14 +454,26 @@ async function main(): Promise<void> {
         : "";
     console.log(`  导航链接 ${rw.anchors} 处 → 产物内可打开 ${rw.anchorsLocalized} / 指回原站 ${rw.anchorsToOrigin}${anchorNote}`);
     if (!flags["no-verify"]) {
-      console.log(`  正在校验本地镜像与原站画面一致性…`);
+      console.log(`  正在校验本地镜像与原站画面/内容一致性…`);
+      const contentThreshold = parseContentThreshold(flags["content-threshold"]);
       const mv = await verifyMirror(out.dir, {
         ...(flags.channel === undefined ? {} : { channel: flags.channel }),
+        ...(contentThreshold === undefined ? {} : { contentThreshold }),
       });
       const mvPages = mv.pages ?? [];
       const mvPageNote = mvPages.length > 1 ? `  页面 ${mvPages.filter((p) => p.pass).length}/${mvPages.length}` : "";
+      const mvContentNote = mv.content ? `  文字相似度 ${mv.content.textSimilarity}%` : "";
+      const viewportTotal = mvPages.reduce((n, p) => n + 1 + (p.extraViewports?.length ?? 0), 0);
+      const viewportPassed = mvPages.reduce(
+        (n, p) =>
+          n +
+          (p.pass && p.verified ? 1 : 0) +
+          (p.extraViewports ?? []).filter((v) => v.pass && v.verified).length,
+        0,
+      );
+      const mvViewportNote = viewportTotal > mvPages.length ? `  视口 ${viewportPassed}/${viewportTotal}` : "";
       console.log(
-        `  镜像校验 ${mv.pass ? "✔ 通过" : "✖ 未通过"}  画面相似度 ${mv.pixelSimilarity}%  破图 ${mv.brokenImages}/${mv.images}  字体失败 ${mv.fontErrors}  本地请求失败 ${mv.localFailedRequests}${mvPageNote}`,
+        `  镜像校验 ${mv.pass ? "✔ 通过" : "✖ 未通过"}  画面相似度 ${mv.pixelSimilarity}%${mvContentNote}${mvViewportNote}  破图 ${mv.brokenImages}/${mv.images}  字体失败 ${mv.fontErrors}  本地请求失败 ${mv.localFailedRequests}${mvPageNote}`,
       );
       if (!mv.pass) {
         for (const f of mv.failures.slice(0, 5)) console.log(`    · ${f}`);

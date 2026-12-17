@@ -37,6 +37,19 @@ export function summarizeArchive(
     if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");
   }
   const mirrorPages = Array.isArray(mirror?.pages) ? mirror.pages : [];
+  const extraViewportsOf = (p: unknown): Array<{ pass?: unknown; verified?: unknown }> => {
+    if (!p || typeof p !== "object") return [];
+    const ev = (p as { extraViewports?: unknown }).extraViewports;
+    return Array.isArray(ev) ? (ev as Array<{ pass?: unknown; verified?: unknown }>) : [];
+  };
+  const viewportsChecked = mirrorPages.reduce((n, p) => n + 1 + extraViewportsOf(p).length, 0);
+  const viewportsPassed = mirrorPages.reduce((n, p) => {
+    const primaryPass = isPassedPage(p) ? 1 : 0;
+    const extraPass = extraViewportsOf(p).filter(
+      (v) => v && typeof v === "object" && v.pass === true && v.verified === true,
+    ).length;
+    return n + primaryPass + extraPass;
+  }, 0);
   return {
     gate: { pass: failures.length === 0, failures },
     archive: {
@@ -64,10 +77,19 @@ export function summarizeArchive(
               failures: mirror.failures.slice(0, 5),
               mirrorShotRel: mirror.mirrorShotRel,
               diffRel: mirror.diffRel,
+              ...(typeof mirror.content?.textSimilarity === "number"
+                ? {
+                    contentSimilarity: mirror.content.textSimilarity,
+                    contentThreshold: mirror.content.threshold,
+                  }
+                : {}),
+              ...(mirror.remoteDeps ? { remoteDeps: mirror.remoteDeps.count } : {}),
               ...(mirrorPages.length > 0
                 ? {
                     pagesChecked: mirrorPages.length,
                     pagesPassed: mirrorPages.filter((p) => isPassedPage(p)).length,
+                    viewportsChecked,
+                    viewportsPassed,
                   }
                 : {}),
             },
@@ -105,6 +127,8 @@ export type ArchiveMirrorEvidence = Pick<
   | "failures"
   | "mirrorShotRel"
   | "diffRel"
+  | "content"
+  | "remoteDeps"
   | "pages"
 >;
 

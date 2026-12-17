@@ -10,6 +10,9 @@ import { errorStatusWarning } from "../util/page-status";
 import { freezePageForScreenshot } from "./page-snapshot";
 import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
 import { downloadArchiveResources, isIgnorableEmptyResponse } from "./archive-resources";
+import { extractPageContent } from "./page-content";
+import { serializeDocumentWithShadowDom } from "./shadow-dom";
+import type { ContentSnapshot } from "../util/content";
 import type { ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
 
@@ -73,6 +76,12 @@ export interface ArchiveOptions {
    * 设为 true 保留原站脚本与交互（主题切换等），但可能出现重复注入。
    */
   keepScripts?: boolean;
+  /**
+   * 第 120 轮：额外校验视口宽度（默认 [375]，即桌面主视口 + 移动 375 两个视口）。
+   * 主视口用 options.viewport；这里列出的每个宽度都会额外抓原站截图并进入镜像校验。
+   * 传 [] 可关闭多视口校验（--no-verify 时 CLI 自动传 []）。
+   */
+  verifyViewports?: number[];
   onProgress?: (msg: string) => void;
 }
 
@@ -115,8 +124,17 @@ export interface ArchiveResult {
   siteDir: string;
   /** HTML 在 siteDir 下的相对路径（入口页 = 第一页） */
   htmlRel: string;
-  /** 本次实际抓到的页面清单（至少 1 个；第 103 轮起可多页；第 108 轮子页带 shot） */
-  pages: Array<{ url: string; finalUrl: string; htmlRel: string; title: string; httpStatus?: number; shot?: string }>;
+  /** 本次实际抓到的页面清单（至少 1 个；第 103 轮起可多页；第 108 轮子页带 shot；第 120 轮带 extraShots/content） */
+  pages: Array<{
+    url: string;
+    finalUrl: string;
+    htmlRel: string;
+    title: string;
+    httpStatus?: number;
+    shot?: string;
+    extraShots?: Array<{ width: number; shot: string }>;
+    content?: string;
+  }>;
   /** 入口页原站截图（相对 jobDir，存在时才填；第 107 轮镜像校验用） */
   entryShot?: string;
   warnings: string[];
@@ -191,6 +209,29 @@ async function warmRouteChunks(page: Page): Promise<void> {
  */
 const COLLECT_RESOURCES_SCRIPT = `(() => {
   const abs = (u) => { if (!u) return null; try { return new URL(u, document.baseURI).href; } catch (e) { return null; } };
+  // 第 120 轮：收集 open Shadow DOM 里的资源引用（document.querySelectorAll 不进 shadow 树）
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++) {
+    const root = roots[i];
+    let els = [];
+    try { els = Array.from(root.querySelectorAll("*")); } catch (e) { els = []; }
+    for (const el of els) {
+      if (el && el.shadowRoot) roots.push(el.shadowRoot);
+    }
+  }
+  const adoptedCss = (sheets) => {
+    const out = [];
+    let list = [];
+    try { list = Array.from(sheets || []); } catch (e) { list = []; }
+    for (const sh of list) {
+      try {
+        const rules = sh && sh.cssRules ? Array.from(sh.cssRules) : [];
+        const text = rules.map((r) => r.cssText).join("\\n");
+        if (text.trim()) out.push(text);
+      } catch (e) {}
+    }
+    return out;
+  };
   const out = [];
   const RES_ATTRS = [
     ["img","src","image"],["img","srcset","image"],["script","src","script"],
@@ -208,16 +249,18 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
   const pushUrl = (u, kind) => { if (u && !u.startsWith("data:") && !u.startsWith("blob:")) out.push({ url: u, kind: kind }); };
   for (const t of RES_ATTRS) {
     const tag=t[0], attr=t[1], kind=t[2];
-    const els = Array.from(document.querySelectorAll(tag));
-    for (const el of els) {
-      const v = el.getAttribute(attr);
-      if (!v) continue;
-      if (attr === "srcset" || attr === "data-srcset") {
-        for (const part of v.split(",")) {
-          pushUrl(abs((part.trim().split(/\\s+/)[0]) || null), kind);
+    for (const root of roots) {
+      const els = Array.from(root.querySelectorAll(tag));
+      for (const el of els) {
+        const v = el.getAttribute(attr);
+        if (!v) continue;
+        if (attr === "srcset" || attr === "data-srcset") {
+          for (const part of v.split(",")) {
+            pushUrl(abs((part.trim().split(/\\s+/)[0]) || null), kind);
+          }
+        } else {
+          pushUrl(abs(v), kind);
         }
-      } else {
-        pushUrl(abs(v), kind);
       }
     }
   }
@@ -228,24 +271,35 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
     styleAttrRe.lastIndex = 0;
     while ((m = styleAttrRe.exec(text))) pushUrl(abs(m[1]), "image");
   };
-  for (const el of Array.from(document.querySelectorAll("[style]"))) {
-    const s = el.getAttribute("style") || "";
-    if (/url\\(/i.test(s)) scanCssText(s);
-  }
-  for (const attr of ["data-bg", "data-background", "data-background-image"]) {
-    for (const el of Array.from(document.querySelectorAll("[" + attr + "]"))) {
-      const v = el.getAttribute(attr) || "";
-      if (/url\\(/i.test(v)) scanCssText(v);
-      else if (v.trim()) pushUrl(abs(v.trim()), "image");
+  for (const root of roots) {
+    for (const el of Array.from(root.querySelectorAll("[style]"))) {
+      const s = el.getAttribute("style") || "";
+      if (/url\\(/i.test(s)) scanCssText(s);
+    }
+    for (const attr of ["data-bg", "data-background", "data-background-image"]) {
+      for (const el of Array.from(root.querySelectorAll("[" + attr + "]"))) {
+        const v = el.getAttribute(attr) || "";
+        if (/url\\(/i.test(v)) scanCssText(v);
+        else if (v.trim()) pushUrl(abs(v.trim()), "image");
+      }
     }
   }
   const cssLinks = [];
-  const links = Array.from(document.querySelectorAll('link[rel~="stylesheet"]'));
-  for (const link of links) {
-    const u = abs(link.getAttribute("href"));
-    if (u) cssLinks.push(u);
+  const inlineStyles = [];
+  for (const root of roots) {
+    const links = Array.from(root.querySelectorAll('link[rel~="stylesheet"]'));
+    for (const link of links) {
+      const u = abs(link.getAttribute("href"));
+      if (u) cssLinks.push(u);
+    }
+    const styles = Array.from(root.querySelectorAll("style")).map((s) => s.textContent || "");
+    for (const st of styles) inlineStyles.push(st);
   }
-  const inlineStyles = Array.from(document.querySelectorAll("style")).map((s) => s.textContent || "");
+  // 第 120 轮：document / shadowRoot 的 adoptedStyleSheets 也作为内联样式参与资源扫描
+  for (const css of adoptedCss(document.adoptedStyleSheets)) inlineStyles.push(css);
+  for (let i = 1; i < roots.length; i++) {
+    for (const css of adoptedCss(roots[i].adoptedStyleSheets)) inlineStyles.push(css);
+  }
   return { out: out, cssLinks: cssLinks, inlineStyles: inlineStyles };
 })()`;
 
@@ -282,18 +336,28 @@ async function collectResources(page: Page): Promise<{
 const COLLECT_LINKS_SCRIPT = `(() => {
   const out = [];
   const seen = new Set();
-  for (const a of document.querySelectorAll("a[href]")) {
-    const raw = a.getAttribute("href") || "";
-    const t = raw.trim();
-    if (!t || t.startsWith("#") || /^(javascript|mailto|tel|data):/i.test(t)) continue;
-    let u;
-    try { u = new URL(t, document.baseURI); } catch (e) { continue; }
-    if (u.protocol !== "http:" && u.protocol !== "https:") continue;
-    u.hash = "";
-    if (u.href === location.href.split("#")[0]) continue;
-    if (seen.has(u.href)) continue;
-    seen.add(u.href);
-    out.push(u.href);
+  // 第 120 轮：遍历 document + open Shadow DOM
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++) {
+    const root = roots[i];
+    let els = [];
+    try { els = Array.from(root.querySelectorAll("*")); } catch (e) { els = []; }
+    for (const el of els) if (el && el.shadowRoot) roots.push(el.shadowRoot);
+  }
+  for (const root of roots) {
+    for (const a of Array.from(root.querySelectorAll("a[href]"))) {
+      const raw = a.getAttribute("href") || "";
+      const t = raw.trim();
+      if (!t || t.startsWith("#") || /^(javascript|mailto|tel|data):/i.test(t)) continue;
+      let u;
+      try { u = new URL(t, document.baseURI); } catch (e) { continue; }
+      if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+      u.hash = "";
+      if (u.href === location.href.split("#")[0]) continue;
+      if (seen.has(u.href)) continue;
+      seen.add(u.href);
+      out.push(u.href);
+    }
   }
   return out;
 })()`;
@@ -324,6 +388,12 @@ interface PageCapture {
   links: string[];
   /** 该页原站截图（相对 jobDir，存在时才填；第 108 轮子页也截图） */
   shotRel?: string;
+  /** 第 120 轮：额外视口原站截图 */
+  extraShots?: Array<{ width: number; shot: string }>;
+  /** 第 120 轮：原站可见文字/DOM 统计快照 */
+  content?: ContentSnapshot;
+  /** 第 120 轮：内容快照落盘相对路径（content/page-N.json） */
+  contentRel?: string;
 }
 
 /** 页面 URL 在产物 site/ 下的 HTML 相对路径（保目录结构；无扩展名补 .html） */
@@ -416,6 +486,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   const settleMs = options.settleMs ?? 900;
   const assetLimit = options.assetLimit ?? 400;
   const maxPages = Math.max(1, Math.min(50, Math.floor(options.maxPages ?? 1)));
+  // 第 120 轮：主视口 + 额外校验视口（默认增加移动 375）；范围校验防止传入异常尺寸
+  const extraWidths = [
+    ...new Set(
+      (options.verifyViewports ?? [375])
+        .map((w) => Math.floor(w))
+        .filter((w) => Number.isFinite(w) && w >= 240 && w <= 3840 && w !== viewport.width),
+    ),
+  ].sort((a, b) => a - b);
 
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -503,14 +581,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         const statusWarn = errorStatusWarning(httpStatus, { tool: "archive", finalUrl });
         if (statusWarn) warnings.push(statusWarn);
       }
-      // 关键：outerHTML（含 doctype 单补齐）就是「浏览器看到的源码」
-      const OUTER_SCRIPT = `(() => {
-        const dt = document.doctype;
-        let dtStr = "<!DOCTYPE html>\\n";
-        if (dt) dtStr = "<!DOCTYPE " + dt.name + (dt.publicId ? ' PUBLIC "' + dt.publicId + '"' : "") + (dt.systemId ? ' "' + dt.systemId + '"' : "") + ">\\n";
-        return dtStr + document.documentElement.outerHTML;
-      })()`;
-      const outer = (await page.evaluate(OUTER_SCRIPT)) as string;
+      // 关键：带 open Shadow DOM / adoptedStyleSheets 的声明式序列化（第 120 轮）；
+      // 普通站点与 document.documentElement.outerHTML + doctype 完全一致。
+      const outer = await serializeDocumentWithShadowDom(page);
       // 收集 HTML 引用必须在「预热前」—— 预热会导航到别的页（实测：预热后再扫，引用全来自错误页）。
       log(isEntry ? "收集资源引用…" : `  收集 ${targetUrl} 的资源引用…`);
       const res0 = await collectResources(page);
@@ -534,11 +607,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         /* performance 不可用时忽略 */
       }
       const links = await collectSameOriginLinks(page);
+      // 第 120 轮：文字/DOM 内容快照（verifyMirror 用来做内容一致性硬门）
+      const contentSnapshot = await extractPageContent(page);
       // 第 107 轮：入口页原站截图；第 108 轮起每个归档页都截图（在 outer/引用收集之后
       // 冻结动画再截，避免注入的 NO_ANIM_CSS <style> 污染 outerHTML）；镜像校验逐页比对。
       const shotRel = pageNo === 1 ? entryShotRel : `shots/pages/page-${pageNo}.png`;
       const shotAbs = pageNo === 1 ? path.join(shotsDir, entryShotFile) : path.join(shotsDir, "pages", `page-${pageNo}.png`);
       let shotSaved = false;
+      const extraShots: Array<{ width: number; shot: string }> = [];
       try {
         // 第 111 轮：冻结样式 → 图片 decode → 两帧 rAF 统一走 page-snapshot.ts
         await freezePageForScreenshot(page);
@@ -548,6 +624,24 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       } catch (e) {
         const who = pageNo === 1 ? "入口页" : `子页 ${targetUrl} `;
         warnings.push(`${who}截图失败（镜像校验将缺少该页原站对照）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
+      }
+      // 第 120 轮：额外视口原站截图（响应式多视口校验用；失败不阻塞主视口）
+      for (const width of extraWidths) {
+        const extraRel = pageNo === 1 ? `shots/${width}.png` : `shots/pages/page-${pageNo}-${width}.png`;
+        const extraAbs = pageNo === 1 ? path.join(shotsDir, `${width}.png`) : path.join(shotsDir, "pages", `page-${pageNo}-${width}.png`);
+        try {
+          const height = width <= 480 ? 812 : 900;
+          await page.setViewportSize({ width, height });
+          await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {});
+          await freezePageForScreenshot(page, { injectStyle: false });
+          await page.screenshot({ path: extraAbs, fullPage: true, timeout: 60_000 });
+          extraShots.push({ width, shot: extraRel });
+        } catch (e) {
+          warnings.push(`额外视口 ${width}px 截图失败（该视口不参与校验）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
+        }
+      }
+      if (extraWidths.length > 0) {
+        await page.setViewportSize(viewport).catch(() => {});
       }
       return {
         requestedUrl: targetUrl,
@@ -560,6 +654,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         inlineStyles: res0.inlineStyles.map((text) => ({ text, baseUrl: finalUrl })),
         links,
         ...(shotSaved ? { shotRel } : {}),
+        ...(extraShots.length > 0 ? { extraShots } : {}),
+        ...(contentSnapshot ? { content: contentSnapshot } : {}),
       };
     };
 
@@ -665,19 +761,16 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     log("重写引用路径（镜像路径 + 相对化）…");
     const assetMap = buildAssetMap(assets);
     // 「本想抓但失败了」的 URL 集合：用于区分「下载失败（会破图）」与「本来就不本地化的外链」
-    const failedUrlSet = new Set(
-      assets
-        .filter((a) => a.status === "fail")
-        .map((a) => {
-          try {
-            const u = new URL(a.url);
-            u.hash = "";
-            return u.href;
-          } catch {
-            return a.url;
-          }
-        }),
-    );
+    const urlKey = (raw: string): string => {
+      try {
+        const u = new URL(raw);
+        u.hash = "";
+        return u.href;
+      } catch {
+        return raw;
+      }
+    };
+    const failedUrlSet = new Set(assets.filter((a) => a.status === "fail").map((a) => urlKey(a.url)));
     let totalRefs = 0;
     let failedDownload = 0;
     // 每页的落盘位置 = 原站路径镜像（第一页=入口）；重名路径由 localRelFor 去重
@@ -733,6 +826,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     if (agg.unresolved.size > 0) {
       warnings.push(`${agg.unresolved.size} 个资源未本地化（保留远程 URL，联网时可加载）`);
     }
+    // 第 120 轮：离线依赖审计——排除已计入 failedDownload 的失败项，只留「保留远程」的 URL
+    const remoteDepUrls = [...new Set([...agg.unresolved].map(urlKey))].filter((u) => !failedUrlSet.has(u));
+    const remoteDeps = { count: remoteDepUrls.length, urls: remoteDepUrls.slice(0, 50) };
 
     log("写出产物…");
     for (const p of pages) {
@@ -740,6 +836,15 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const file = path.join(siteDir, rel);
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, renderedHtml.get(p)!, "utf8");
+    }
+    // 第 120 轮：原站内容快照落盘（content/page-N.json，供离线内容一致性校验比对）
+    const hasContent = pages.some((p) => p.content);
+    if (hasContent) await mkdir(path.join(dir, "content"), { recursive: true });
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i]!;
+      if (!p.content) continue;
+      p.contentRel = `content/page-${i + 1}.json`;
+      await writeFile(path.join(dir, p.contentRel), JSON.stringify(p.content), "utf8");
     }
     const htmlPath = path.join(siteDir, htmlRel);
     const pagesMeta = pages.map((p) => ({
@@ -749,6 +854,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       title: p.title,
       httpStatus: p.httpStatus,
       ...(p.shotRel ? { shot: p.shotRel } : {}),
+      ...(p.extraShots && p.extraShots.length > 0 ? { extraShots: p.extraShots } : {}),
+      ...(p.contentRel ? { content: p.contentRel } : {}),
     }));
     const rewriteSummary = {
       htmlRewritten: agg.rewritten,
@@ -779,8 +886,10 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       assets: assets.map((a) => ({ url: a.url, kind: a.kind, status: a.status, localPath: a.localPath, error: a.error })),
       warnings,
       rewrite: rewriteSummary,
+      remoteDeps,
       note:
-        "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图 + 资源按原站目录结构镜像到 site/ + 引用相对化" +
+        "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图（主视口+额外校验视口）+ 资源按原站目录结构镜像到 site/ + 引用相对化" +
+        " + open Shadow DOM/adoptedStyleSheets 声明式序列化" +
         (options.keepScripts ? " + 保留原站脚本" : " + 冻结可执行脚本（避免二次注入）"),
     };
     await writeArchiveMeta(dir, metaFile);

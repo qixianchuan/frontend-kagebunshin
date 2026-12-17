@@ -59,6 +59,7 @@ describe("第 107 轮：镜像资源补全与画面校验", () => {
         outRoot: path.join(fx.dir, "out"),
         jobId: "20261216130000-abcdef01",
         allowLoopback: true,
+        verifyViewports: [],
         settleMs: 100,
       });
       // 嵌套 @import 的 CSS 必须被下载，且内部 url() 也被下载并重写
@@ -88,6 +89,7 @@ describe("第 107 轮：镜像资源补全与画面校验", () => {
         outRoot: path.join(fx.dir, "out-keep"),
         jobId: "20261216130002-abcdef03",
         allowLoopback: true,
+        verifyViewports: [],
         settleMs: 100,
         keepScripts: true,
       });
@@ -112,6 +114,7 @@ describe("第 107 轮：镜像资源补全与画面校验", () => {
         outRoot,
         jobId: "20261216130001-abcdef02",
         allowLoopback: true,
+        verifyViewports: [],
         settleMs: 100,
       });
       const ok = await verifyMirror(out.dir, { threshold: 90 });

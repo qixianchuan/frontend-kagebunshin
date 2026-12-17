@@ -18,6 +18,53 @@ export interface IntegrityGate {
   failures: string[];
 }
 
+/** 第 120 轮：镜像内容一致性摘要（文字/DOM 统计，原站快照 vs 本地镜像） */
+export interface MirrorContentStats {
+  elements: number;
+  images: number;
+  links: number;
+  shadowRoots: number;
+}
+
+export interface MirrorContentReport {
+  verified: boolean;
+  /** 0~100：归一化可见文字的字符二元组 Dice 相似度 */
+  textSimilarity: number;
+  threshold: number;
+  originalTextLength: number;
+  mirrorTextLength: number;
+  original: MirrorContentStats;
+  mirror: MirrorContentStats;
+  /** 原站有、镜像缺失的文字片段（最多 5 条，供排障） */
+  missingSamples: string[];
+}
+
+/** 第 120 轮：离线依赖审计（归档后仍保留远程 URL 的未本地化引用） */
+export interface MirrorRemoteDepsReport {
+  count: number;
+  urls: string[];
+}
+
+/** 第 120 轮：单个页面的一个视口校验结果（extraViewports 的元素形状） */
+export interface MirrorViewportReport {
+  width: number;
+  pass: boolean;
+  verified: boolean;
+  original: { width: number; height: number };
+  mirror: { width: number; height: number };
+  diffPixels: number;
+  totalPixels: number;
+  pixelSimilarity: number;
+  images: number;
+  brokenImages: number;
+  fontErrors: number;
+  localFailedRequests: number;
+  localFailedUrls: string[];
+  failures: string[];
+  mirrorShotRel: string | null;
+  diffRel: string | null;
+}
+
 /** 镜像模式给界面展示的画面校验摘要（第 107 轮起；旧任务可能没有） */
 export interface ArchiveMirrorSummary {
   verified: boolean;
@@ -34,6 +81,12 @@ export interface ArchiveMirrorSummary {
   /** 第 108 轮：逐页画面校验通过数 / 校验页数（旧任务或单页旧报告可能没有） */
   pagesChecked?: number;
   pagesPassed?: number;
+  /** 第 120 轮：入口页文字内容相似度 / 内容阈值 / 未本地化远程依赖数 / 逐视口校验数 */
+  contentSimilarity?: number;
+  contentThreshold?: number;
+  remoteDeps?: number;
+  viewportsChecked?: number;
+  viewportsPassed?: number;
 }
 
 /** 镜像模式的归档统计（给界面展示用） */
@@ -92,6 +145,10 @@ export interface ArchiveMetaPage {
   httpStatus?: number;
   /** 该页原站截图（相对 jobDir；第 108 轮起子页也有） */
   shot?: string;
+  /** 第 120 轮：额外视口原站截图（响应式校验用，主视口仍在 shot） */
+  extraShots?: Array<{ width: number; shot: string }>;
+  /** 第 120 轮：原站可见文字/DOM 统计快照（相对 jobDir 的 content/*.json） */
+  content?: string;
 }
 
 /** archive.meta.json 的完整磁盘结构（版本字段暂不加，保持向后兼容） */
@@ -112,10 +169,12 @@ export interface ArchiveMetaFile {
   assets: ArchiveMetaAsset[];
   warnings: string[];
   rewrite: ArchiveRewriteSummary;
+  /** 第 120 轮：重写后仍未本地化（保留远程 URL）的引用 URL（最多 50 条） */
+  remoteDeps?: MirrorRemoteDepsReport;
   note: string;
 }
 
-/** 镜像画面校验的单页明细（第 108 轮；顶层仍描述入口页以兼容旧 UI） */
+/** 第 120 轮：单页主视口 + 额外视口校验明细；顶层字段仍描述入口页以兼容旧 UI */
 export interface MirrorPageReport {
   htmlRel: string;
   sourceUrl?: string;
@@ -135,6 +194,10 @@ export interface MirrorPageReport {
   failures: string[];
   mirrorShotRel: string | null;
   diffRel: string | null;
+  /** 第 120 轮：文字内容一致性校验（旧任务无原站内容快照时省略） */
+  content?: MirrorContentReport;
+  /** 第 120 轮：额外视口的画面/资源校验（旧任务或未启用时省略） */
+  extraViewports?: MirrorViewportReport[];
 }
 
 /** mirror/mirror-report.json 的完整结构（version 固定 1） */
@@ -154,6 +217,7 @@ export interface MirrorVerifyReport {
   /** 0~100：min 区域像素相似度 × 宽高比惩罚 */
   pixelSimilarity: number;
   threshold: number;
+  contentThreshold?: number;
   images: number;
   brokenImages: number;
   fontErrors: number;
@@ -162,6 +226,10 @@ export interface MirrorVerifyReport {
   failures: string[];
   mirrorShotRel: string | null;
   diffRel: string | null;
+  /** 第 120 轮：入口页文字内容一致性（旧报告无此字段） */
+  content?: MirrorContentReport;
+  /** 第 120 轮：离线依赖审计（旧报告无此字段） */
+  remoteDeps?: MirrorRemoteDepsReport;
   /** 第 108 轮：逐页校验明细（第 0 项为入口页；旧报告无此字段） */
   pages?: MirrorPageReport[];
 }

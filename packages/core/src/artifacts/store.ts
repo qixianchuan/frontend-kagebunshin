@@ -6,8 +6,12 @@ import { summarizeArchive } from "./summary";
 import type {
   ArchiveMetaFile,
   ArchiveRewriteSummary,
+  MirrorContentReport,
+  MirrorContentStats,
   MirrorPageReport,
+  MirrorRemoteDepsReport,
   MirrorVerifyReport,
+  MirrorViewportReport,
   RestoredArchiveArtifact,
 } from "./types";
 
@@ -55,7 +59,66 @@ function nullableString(v: unknown): string | null {
   return typeof v === "string" ? v : null;
 }
 
+function finiteNum(v: unknown, fallback = 0): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+
+function contentStats(v: unknown): MirrorContentStats {
+  if (!isRecord(v)) return { elements: 0, images: 0, links: 0, shadowRoots: 0 };
+  return {
+    elements: num(v.elements),
+    images: num(v.images),
+    links: num(v.links),
+    shadowRoots: num(v.shadowRoots),
+  };
+}
+
+function parseMirrorContent(v: unknown): MirrorContentReport | undefined {
+  if (!isRecord(v)) return undefined;
+  return {
+    verified: v.verified === true,
+    textSimilarity: finiteNum(v.textSimilarity),
+    threshold: finiteNum(v.threshold, 95),
+    originalTextLength: num(v.originalTextLength),
+    mirrorTextLength: num(v.mirrorTextLength),
+    original: contentStats(v.original),
+    mirror: contentStats(v.mirror),
+    missingSamples: strArray(v.missingSamples),
+  };
+}
+
+function parseRemoteDepsReport(v: unknown): MirrorRemoteDepsReport | undefined {
+  if (!isRecord(v)) return undefined;
+  const urls = strArray(v.urls);
+  return { count: Math.max(num(v.count), urls.length), urls };
+}
+
+function parseViewport(v: Record<string, unknown>): MirrorViewportReport {
+  return {
+    width: num(v.width),
+    pass: v.pass === true,
+    verified: v.verified === true,
+    original: dimension(v.original),
+    mirror: dimension(v.mirror),
+    diffPixels: num(v.diffPixels),
+    totalPixels: num(v.totalPixels),
+    pixelSimilarity: finiteNum(v.pixelSimilarity),
+    images: num(v.images),
+    brokenImages: num(v.brokenImages),
+    fontErrors: num(v.fontErrors),
+    localFailedRequests: num(v.localFailedRequests),
+    localFailedUrls: strArray(v.localFailedUrls),
+    failures: strArray(v.failures),
+    mirrorShotRel: nullableString(v.mirrorShotRel),
+    diffRel: nullableString(v.diffRel),
+  };
+}
+
 function parseMirrorPage(p: Record<string, unknown>, fallbackHtmlRel: string): MirrorPageReport {
+  const content = parseMirrorContent(p.content);
+  const extraViewports = Array.isArray(p.extraViewports)
+    ? p.extraViewports.filter((x): x is Record<string, unknown> => isRecord(x)).map(parseViewport)
+    : undefined;
   return {
     htmlRel: typeof p.htmlRel === "string" ? p.htmlRel : fallbackHtmlRel,
     ...(typeof p.sourceUrl === "string" ? { sourceUrl: p.sourceUrl } : {}),
@@ -65,7 +128,7 @@ function parseMirrorPage(p: Record<string, unknown>, fallbackHtmlRel: string): M
     mirror: dimension(p.mirror),
     diffPixels: num(p.diffPixels),
     totalPixels: num(p.totalPixels),
-    pixelSimilarity: typeof p.pixelSimilarity === "number" && Number.isFinite(p.pixelSimilarity) ? p.pixelSimilarity : 0,
+    pixelSimilarity: finiteNum(p.pixelSimilarity),
     images: num(p.images),
     brokenImages: num(p.brokenImages),
     fontErrors: num(p.fontErrors),
@@ -74,6 +137,8 @@ function parseMirrorPage(p: Record<string, unknown>, fallbackHtmlRel: string): M
     failures: strArray(p.failures),
     mirrorShotRel: nullableString(p.mirrorShotRel),
     diffRel: nullableString(p.diffRel),
+    ...(content ? { content } : {}),
+    ...(extraViewports && extraViewports.length > 0 ? { extraViewports } : {}),
   };
 }
 
@@ -90,6 +155,8 @@ export function parseMirrorReport(
   const pages = Array.isArray(raw.pages)
     ? raw.pages.filter((p): p is Record<string, unknown> => isRecord(p)).map((p) => parseMirrorPage(p, htmlRel))
     : undefined;
+  const content = parseMirrorContent(raw.content);
+  const remoteDeps = parseRemoteDepsReport(raw.remoteDeps);
   return {
     version: 1,
     verified: raw.verified === true,
@@ -103,8 +170,11 @@ export function parseMirrorReport(
     mirror: dimension(raw.mirror),
     diffPixels: num(raw.diffPixels),
     totalPixels: num(raw.totalPixels),
-    pixelSimilarity: typeof raw.pixelSimilarity === "number" && Number.isFinite(raw.pixelSimilarity) ? raw.pixelSimilarity : 0,
-    threshold: typeof raw.threshold === "number" && Number.isFinite(raw.threshold) ? raw.threshold : 90,
+    pixelSimilarity: finiteNum(raw.pixelSimilarity),
+    threshold: finiteNum(raw.threshold, 90),
+    ...(typeof raw.contentThreshold === "number" && Number.isFinite(raw.contentThreshold)
+      ? { contentThreshold: raw.contentThreshold }
+      : {}),
     images: num(raw.images),
     brokenImages: num(raw.brokenImages),
     fontErrors: num(raw.fontErrors),
@@ -113,6 +183,8 @@ export function parseMirrorReport(
     failures: strArray(raw.failures),
     mirrorShotRel: nullableString(raw.mirrorShotRel),
     diffRel: nullableString(raw.diffRel),
+    ...(content ? { content } : {}),
+    ...(remoteDeps ? { remoteDeps } : {}),
     ...(pages ? { pages } : {}),
   };
 }

@@ -42,11 +42,24 @@ const mirrorBase = {
 
 describe("summarizeArchive · 第 107 轮镜像画面校验并入门禁", () => {
   it("资源完整且镜像校验通过 → 门禁通过，archive.mirror 带画面指标", () => {
-    const r = summarizeArchive(baseArchive, mirrorBase);
+    const r = summarizeArchive(baseArchive, {
+      ...mirrorBase,
+      content: { textSimilarity: 99.1, threshold: 95 } as never,
+      remoteDeps: { count: 0, urls: [] } as never,
+      pages: [
+        { htmlRel: "index.html", pass: true, verified: true, extraViewports: [{ pass: true, verified: true }] },
+        { htmlRel: "b.html", pass: true, verified: true },
+      ] as never,
+    });
     expect(r.gate.pass).toBe(true);
     expect(r.archive.mirror).toMatchObject({ verified: true, pass: true, pixelSimilarity: 100, brokenImages: 0 });
     expect(r.archive.mirror?.pagesChecked).toBe(2);
     expect(r.archive.mirror?.pagesPassed).toBe(2);
+    expect(r.archive.mirror?.contentSimilarity).toBe(99.1);
+    expect(r.archive.mirror?.contentThreshold).toBe(95);
+    expect(r.archive.mirror?.remoteDeps).toBe(0);
+    expect(r.archive.mirror?.viewportsChecked).toBe(3);
+    expect(r.archive.mirror?.viewportsPassed).toBe(3);
   });
 
   it("资源完整但镜像校验失败 → 门禁未通过，失败原因写明画面校验", () => {

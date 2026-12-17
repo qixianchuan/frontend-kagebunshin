@@ -5,6 +5,19 @@
 
 ---
 
+## 第 120 轮：镜像内容完整性门、多视口校验与 Shadow DOM 采集
+
+- 背景：第 119 轮后对「程序还需提升么」的评估确认三处直接盲区：像素相似度不证明文字完整、离线副本仍可能保留远程依赖、单视口 + light DOM 覆盖不足；用户要求「按你的思路推进，可以一次性弄完么」，本轮一次性完成 P0 三项。
+- 内容一致性门：新增 `packages/core/src/util/content.ts`（归一化可见文字、字符二元组 Dice 相似度、缺失分句示例、内容快照解析）与 `packages/core/src/capture/page-content.ts`（浏览器内提取文字 + DOM 统计，含 open Shadow DOM 文本）；归档每页写 `content/page-N.json` 并在 `archive.meta.json` 的 `pages[].content` 记录路径；`verifyMirror` 对每页主视口做内容比对，`contentThreshold` 默认 95（`--content-threshold` 可调），低于阈值判失败并列出缺失示例；`mirror-report.json` 新增 `contentThreshold` / `content` / `pages[].content`。
+- 离线依赖审计：归档把重写后仍保留远程 URL 且未计入 failedDownload 的去重引用写入 `archive.meta.json` 的 `remoteDeps: { count, urls }`；`verifyMirror` 对 `remoteDeps.count > 0` 判失败并列出前 3 个 URL（旧任务回退 `rewrite.htmlKeptRemote`）；报告新增 `remoteDeps`。
+- 多视口：`ArchiveOptions.verifyViewports` 默认 `[375]`（`--verify-viewports 375,768|off` 可调/关闭，`--no-verify` 自动关闭）；归档每页额外抓 `shots/<width>.png` / `shots/pages/page-N-<width>.png` 并记入 `pages[].extraShots`；`verifyMirror` 逐页逐视口比对并输出 `pages[].extraViewports[]` 与 `mirror/viewports/<width>/page-N/render.png`/`diff.png`；子视口失败以 `子视口 375px：…` 进入失败列表。
+- Shadow DOM：新增 `packages/core/src/capture/shadow-dom.ts`，序列化克隆树时把 open `shadowRoot` 写成 `<template shadowrootmode="open">`（支持嵌套/`delegatesFocus`），`adoptedStyleSheets` 的 `cssRules` 注入模板内 `<style>`，`document.adoptedStyleSheets` 注入克隆 `<head>`；资源/链接/内容快照遍历 `document + open shadow roots`，破图统计也逐 root 计数；closed shadowRoot 无法采集（保留在 docs/22 限制）。
+- 契约/摘要/UI：`artifacts/types.ts` 扩展 `MirrorContentReport`/`MirrorRemoteDepsReport`/`MirrorViewportReport` 及 `ArchiveMetaPage.extraShots/content`、`ArchiveMetaFile.remoteDeps`、`MirrorVerifyReport.content/remoteDeps/contentThreshold`、`MirrorPageReport.extraViewports`；`artifacts/store.ts` 解析器与 `artifacts/summary.ts` 摘要同步；`web/public/app.js` 摘要卡新增「文字内容相似度 / 视口校验 / 未本地化依赖」。
+- 兼容/导出：`packages/core/src/index.ts` 公共入口保持稳定（内部新模块无需 Web 深层导入）；旧任务无 `content`/`extraShots`/`remoteDeps` 时自动跳过对应新门；旧报告无新字段解析为 undefined。
+- 测试：新增 `packages/core/test/content-similarity.test.ts` 5 条（归一化/相似度/缺失示例/报告字段/快照解析容错）与 `packages/core/test/mirror-r120.test.ts` 4 条（归档 extraShots+content+remoteDeps+声明式 Shadow DOM 模板与镜像校验通过；删文字即使像素阈值 0 内容门仍失败；只改坏移动端媒体查询 → 375 子视口单独失败；meta.remoteDeps 判失败并列出 URL）；扩展 `archive-artifact-contract.test.ts` 解析断言与 `web/test/mirror-summary.test.ts` 摘要字段断言；全量 **1078 条 / 96 文件**，typecheck:all 绿，check-docs **18/18**。
+- 真实站点回归：`npm run kage -- archive www.baidu.com --out .test-tmp/r120-baidu --channel chrome --pages 1` → 资源 142 成功/0 失败、引用 564 全本地化、**画面 100% / 文字 100% / 视口 2/2**、破图 0/1、字体失败 0、本地请求失败 0。
+- 新增文档 `docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md`（编号文档 117→118 篇）；同步 README/docs/README/docs/22/docs/115/docs/116/docs/en（中英文口径与测试数）。
+
 ## 第 119 轮：文档提升二（双语文档门禁与英文补全）
 
 - 背景：第 118 轮补齐中英文双语文档后，`docs/en/*` 未进入 `check-docs` 门禁，链接/语言切换/孤儿文档无人检查；英文侧也缺一份 docs/114 真实站点实测的完整记录。
@@ -524,6 +537,7 @@
 | 118 | `docs(第117轮): 文档提升轮（使用指南+架构总览）` | 文档 | `116` | 新增 docs/115 使用指南、docs/116 架构总览；README 顶部 30 秒上手+百度实测入口；docs/README 阅读路径/维护规则重写；无代码变更 |
 | 119 | `docs(第118轮): 中英文双语文档（GitHub通用做法）` | 文档 | `116` | 新增 README.en.md + docs/en/{README,usage,architecture,limitations}.md；中英文顶部语言切换；历史中文记录不逐轮翻译；无代码变更 |
 | 120 | `docs(第119轮): 文档提升二（双语文档门禁+英文补全）` | 文档 | `117` | check-docs 15→18 项（英文内链/语言切换互链/docs/en 无孤儿）；新增 docs/en/real-site-test.md 与 docs/114 英文切换；文档 117 篇 |
+| 121 | `feat(第120轮): 镜像内容一致性+多视口校验+ShadowDOM采集` | 代码+文档 | `118` | 内容门（Dice≥95）、remoteDeps 离线审计、默认 1440/375 多视口校验、open Shadow DOM/adoptedStyleSheets 声明式采集；1076 条/96 文件；文档 118 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -535,6 +549,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 120 轮（镜像内容完整性/多视口/Shadow DOM）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1067 条 / 94 文件 | **1078 条 / 96 文件** | 新增 `content-similarity.test.ts`（5）与 `mirror-r120.test.ts`（4）；本轮 test 实测 |
+| 编号文档篇数 | 117 篇（01~117） | **118 篇（01~118）** | 新增 `docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md`；README/docs/README 篇数声明同步 |
+| 镜像硬门 | 资源完整 + 逐页像素/破图/字体/本地请求 | **+ 文字内容相似度（默认 95）+ remoteDeps 必须 0 + 默认多视口（1440/375）逐页逐视口** | `verifyMirror` 第 120 轮改动；百度实测文字 100%、视口 2/2 |
+| 归档每页产物 | `shot`（主视口截图） | **+ `extraShots`（默认 375）+ `content`（content/page-N.json）** | `archive.ts` 第 120 轮；旧任务缺字段跳过新门 |
+| 镜像采集范围 | light DOM + 单视口 | **+ open Shadow DOM / adoptedStyleSheets 声明式模板 + 默认 375 额外视口** | `shadow-dom.ts`/`archive.ts`/`mirror-verify.ts`；closed shadowRoot 仍不可采集 |
+| archive.meta 顶层 | 无远程依赖清单 | **+ `remoteDeps: { count, urls }`**；旧任务回退 `rewrite.htmlKeptRemote` | `archive.ts`/`mirror-verify.ts` |
 
 ### 2026-12-17 · 第 119 轮（文档提升二）
 
@@ -999,4 +1024,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 119 轮（文档提升二：双语文档门禁与英文补全）
+> 最后更新：2026-12-17 · 第 120 轮（镜像内容完整性、多视口校验与 Shadow DOM 采集）

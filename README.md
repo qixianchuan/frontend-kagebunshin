@@ -15,7 +15,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 > 裸域名会自动补 `https://`；`file://`、`javascript:`、`ftp:` 等仍会被协议白名单拒绝。详细用法、参数、产物结构、门禁读法与 FAQ 见 **[docs/115 使用指南](docs/115-第117轮使用指南-从URL到落地镜像.md)**；模块与架构见 **[docs/116 架构总览](docs/116-第117轮架构总览与模块地图.md)**。
 
-实测百度首页（Chrome 1440×900）：**142 个资源成功 / 0 失败、564 处引用全部本地化、本地镜像与原站画面相似度 100%**（证据见 [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)）。
+实测百度首页（Chrome 1440×900 + 移动 375×812 双视口）：**142 个资源成功 / 0 失败、564 处引用全部本地化、画面相似度 100%、文字内容相似度 100%、视口 2/2 通过**（证据见 [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md) 与 [docs/118](docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md)）。
 
 ## ⚠️ 当前实现范围（先读这个）
 
@@ -37,13 +37,13 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | **可编辑重建**（几何反推）| `kage build` / `mode=rebuild` | 干净可读的 `index.html` + `css/` | 约 **97%**（flow 默认开）| **高**（可直接改）|
 
 **当前实际能做的**：给一个公开网页 URL →
-- 镜像路线（Web 默认）：保存渲染后的入口页 + 同域多页（Web 默认最多 6 页，CLI `--pages N`，1~50），样式/图片/字体/内容资源本地化（第 107 轮补全懒加载 data-src、内联 style url()、SVG image、Performance 资源兜底，递归下载并重写省略的 `@import` CSS 链）；**默认冻结可执行脚本与内联事件处理器**（快照已执行过，避免本地二次注入导致内容重复），需要原站交互时 CLI `--keep-scripts` / `ArchiveOptions.keepScripts: true` 显式开启；`kage serve` 或 Web 预览本地 HTTP 托管，已抓页面互链本地化、能点静态导航；**资源完整落盘 + `verifyMirror` 逐页原站截图 vs 本地镜像像素/破图/字体/本地请求校验都通过才算通过（第 108 轮起逐页，旧任务无子页截图仍只校验入口页）**；超页数/资源上限的链接指回原站并如实提示
+- 镜像路线（Web 默认）：保存渲染后的入口页 + 同域多页（Web 默认最多 6 页，CLI `--pages N`，1~50），样式/图片/字体/内容资源本地化（第 107 轮补全懒加载 data-src、内联 style url()、SVG image、Performance 资源兜底，递归下载并重写省略的 `@import` CSS 链；第 120 轮采集 open Shadow DOM 与 adoptedStyleSheets 的声明式模板）；**默认冻结可执行脚本与内联事件处理器**（快照已执行过，避免本地二次注入导致内容重复），需要原站交互时 CLI `--keep-scripts` / `ArchiveOptions.keepScripts: true` 显式开启；`kage serve` 或 Web 预览本地 HTTP 托管，已抓页面互链本地化、能点静态导航；**硬门 = 资源完整落盘 + `verifyMirror` 逐页逐视口校验**：原站 vs 本地镜像像素相似度（默认 90）、破图/字体/本地请求失败、**文字内容相似度（默认 95）**、**未本地化远程依赖审计（remoteDeps 必须为 0）**；默认校验 1440 主视口 + 375 移动视口（CLI `--verify-viewports` 可调/关闭，`--content-threshold` 调内容阈值）；超页数/资源上限的链接指回原站并如实提示
 - 重建路线：采成静态 HTML 克隆（结构保真、类名可读、链接可点、文字可改）+ 还原度评分 + **内容完整性硬门**（缺字/缺图/缺 SVG/缺伪元素图标/缺引用 → 判未通过，像素分不能单独作为可交付依据）
 
 **当前主要边界**（不再有「最大缺口」，见 [已知限制清单](docs/22-已知限制清单.md)）：
 - 混排文字已用 **flow（流式容器）** 解决：vuejs 内页文字保留率 **60% → 97%**，全站平均内容保真 **96.8%**
 - 重建路线边界：图片内文字抓不到（位图，apple 保真 90%）、仅显式 `aria-controls` 折叠面板可切换、动态表单不保留；**第 105 轮用当前代码重新直译后，apple（99.7/95.2）、element-plus（99.4/86.1）、vuejs（99.1/98.0）、runoob（99.0/96.7）内容完整性门禁（version 2）全部通过；第 104 轮曾误用早于嵌套修复的旧 `out/` 产物得出 apple 页脚缺失/element-plus 空壳的结论，已更正（见 docs/103）**；第 106 轮补齐 SVG 图形原语（rect/circle/polygon/use/defs/clipPath/渐变/stop，见 docs/104），仍不支持 SVG 文本、滤镜原语与 CSS transform
-- 镜像路线边界：同域多页按页面 `<a href>` 做 BFS（Web 默认 6 页 / 800 资源，可用 `KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT` 调整；CLI 默认 1 页，`--pages N` 开启），按 `origin+pathname` 去重忽略 query，不做 sitemap/无限全站爬取；依赖原站远程接口/登录的功能本地不可用；**默认冻结脚本**（不执行脚本、不下载脚本资源，需要交互用 `--keep-scripts`，可能重复注入）；仍建议通过 HTTP 访问（相对路径/字体 CORS 在 `file://` 下不稳定）；第 108 轮起镜像画面校验逐页比对所有带原站截图的归档页（`pages[]`、子页 render/diff；旧任务无子页截图仍只校验入口页），像素阈值默认 90（动态时间/轮播可能小幅抖动），埋点/xhr/fetch 不纳入资源门禁
+- 镜像路线边界：同域多页按页面 `<a href>` 做 BFS（Web 默认 6 页 / 800 资源，可用 `KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT` 调整；CLI 默认 1 页，`--pages N` 开启），按 `origin+pathname` 去重忽略 query，不做 sitemap/无限全站爬取；依赖原站远程接口/登录的功能本地不可用；**默认冻结脚本**（不执行脚本、不下载脚本资源，需要交互用 `--keep-scripts`，可能重复注入）；仍建议通过 HTTP 访问（相对路径/字体 CORS 在 `file://` 下不稳定）；第 108 轮起镜像画面校验逐页比对所有带原站截图的归档页（`pages[]`、子页 render/diff；旧任务无子页截图仍只校验入口页），第 120 轮起额外默认校验 375 移动视口、文字内容相似度（原站 content/page-N.json 快照 vs 镜像，默认阈值 95）与离线远程依赖（`remoteDeps` 必须 0）；只采集 **open** Shadow DOM（closed shadowRoot 浏览器不暴露，无法采集）；像素阈值默认 90（动态时间/轮播可能小幅抖动），埋点/xhr/fetch 不纳入资源门禁
 
 > **完整限制清单见 [docs/22-已知限制清单.md](docs/22-已知限制清单.md)** ——
 > 遇到问题先查它，那里按「用户最容易踩坑的顺序」排好了。
@@ -62,7 +62,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（117 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（118 篇怎么读）| v1 |
 | [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（usage / architecture / limitations；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
@@ -75,7 +75,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1067**）+ 6 站 E2E + 移动端 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1078**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
@@ -182,6 +182,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/115-第117轮使用指南-从URL到落地镜像.md](docs/115-第117轮使用指南-从URL到落地镜像.md) | 第117轮文档提升：使用指南（30 秒上手、CLI/Web、参数、产物目录、门禁读法、FAQ、边界） | v1 |
 | [docs/116-第117轮架构总览与模块地图.md](docs/116-第117轮架构总览与模块地图.md) | 第117轮文档提升：架构总览（模块地图、镜像数据流、Web 请求流、契约归属、测试地图、扩展规则、架构后续） | v1 |
 | [docs/117-第119轮文档提升二-双语文档门禁与英文补全.md](docs/117-第119轮文档提升二-双语文档门禁与英文补全.md) | 第119轮文档提升二：check-docs 15→18 项（英文内链、语言切换互链、docs/en 无孤儿）；补 docs/en/real-site-test.md 与 docs/114 英文切换 | v1 |
+| [docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md](docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md) | 第120轮：镜像文字内容相似度门（默认 95）、离线依赖审计（remoteDeps）、默认 1440/375 多视口校验、open Shadow DOM/adoptedStyleSheets 声明式采集 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -256,7 +257,7 @@ mirror/mirror-report.json    画面校验报告（入口页 + pages[] 逐页明�
 ## 测试
 
 ```bash
-npm test                    # 1067 个单测（94 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
+npm test                    # 1078 个单测（96 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按 regression.json 匹配布局）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（默认拒绝环回/私网目标）http://127.0.0.1:5173
@@ -320,6 +321,8 @@ packages/
     src/capture/archive.ts    扒源码：渲染后 HTML + 全部资源原样存档
     src/capture/archive-resources.ts 归档资源图下载：external CSS、@import/JS import 递归闭包、并发 worker/重试/写盘容错（第110轮抽出）
     src/capture/page-snapshot.ts 页面冻结快照原语：注入 NO_ANIM_CSS、图片 decode、两帧 rAF（第111轮，归档/镜像校验/重建校验共用）
+    src/capture/page-content.ts 页面内容快照：可见文字（含 open Shadow DOM）+ DOM 统计（第120轮，归档/镜像校验共用）
+    src/capture/shadow-dom.ts  带 open Shadow DOM/adoptedStyleSheets 的声明式文档序列化（第120轮）
     src/capture/rewrite.ts    扒源码的引用重写（镜像原站目录结构）
     src/artifacts/types.ts    镜像归档产物契约：archive.meta/mirror-report/摘要/恢复结果类型（第109轮）
     src/artifacts/summary.ts  镜像门禁与界面摘要唯一实现：资源完整 + 逐页画面校验（core/Web 共用，第109轮）
@@ -333,7 +336,7 @@ packages/
     src/verify/page-checks.ts 静态功能检查：判定页内目标/图片/控件数量，纯函数（R91）
     src/verify/key-text.ts   关键文字存在性检查：h1/h2 是否仍在产物可见文字中（R98）
     src/verify/content-gate.ts 内容完整性硬门（第102轮新增，第104轮校准 version 2）：可见未遮挡文字/图片/SVG（含空壳检测）/伪元素落地计数/引用缺失即判未通过
-    src/verify/mirror-verify.ts 镜像画面校验（第107轮）：原站截图 vs 本地 HTTP 副本像素比对 + 破图/字体/本地请求失败统计
+    src/verify/mirror-verify.ts 镜像画面/内容校验（第107轮起；第120轮补文字相似度+离线依赖+逐页逐视口 375 校验）
     src/codegen/templates.ts  五类模板识别 + 可读类名（btn-docsearch 之类）
     src/codegen/tokenvars.ts  令牌接入：padding-top:16px → var(--space-4)（R4）
     src/distill/color.ts      颜色科学：sRGB↔OKLCH、ΔE 感知距离、色阶生成
@@ -372,6 +375,7 @@ packages/
     src/util/asset-error.ts   素材失败分类：外部 404 vs 我方瞬时（决定是否重试）
     src/util/scroll.ts        滚动触发懒加载（先找「真正在滚的那个容器」）
     src/util/settle.ts        状态化 settle：墙钟地板 + 页面状态签名稳定
+    src/util/content.ts       镜像内容一致性纯函数：文字归一化/Dice 相似度/缺失示例/内容快照解析（第120轮）
     src/pipeline/index.ts     编排层：采集→直译→比对，参数归一化唯一入口
     src/index.ts              公共库入口（供 Web/脚本通过 `@kage/core` 直接 import：管线/归档/镜像校验/产物契约/预检/安全工具）
     src/cli.ts              命令行入口（capture/archive/serve/diff/health/build/build-mobile/tokens/plan/all 共 10 条）
@@ -442,7 +446,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 
 ### 质量保障
 
-- **1067 个单测**（94 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
+- **1078 个单测**（96 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
@@ -461,6 +465,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 - **Web 路由处理独立成模块**（第114轮）——`handleRequest` 与 6 条路由（新建/列表/详情/SSE/产物文件/zip/静态前端）抽到 `web/http-routes.ts`，依赖经 `HttpRouteDeps` 注入（任务表/订阅者/emit/snapshot/运行器启动）；`Job` 完整形状归 `job-runner.ts`；`server.ts` 575→406 行，只做启动/恢复/任务表/SSE 与依赖装配（见 [docs/112](docs/112-第114轮Web路由处理抽取.md)）
 - **core 公共入口与 Web 消费边界收敛**（第115轮）——`packages/core/src/index.ts` 补齐归档/镜像校验/产物契约/预检/URL 与路径工具/MIME 的公共导出；Web `src/` 全部改为从 `@kage/core` 导入，禁止 `../../core/src/*` 深层跨包引用；新增公共入口契约与结构守卫测试（见 [docs/113](docs/113-第115轮core公共入口与Web消费边界.md)）
 - **真实站点可直接落地 · 裸域名 + 空响应埋点修复**（第116轮）——输入 `www.baidu.com` 自动补 `https://` 可直接归档；网络监听跳过 2xx 且 `Content-Length: 0` / 204 的统计像素，避免资源门禁假红。实测百度首页：资源 142 成功 / 0 失败、564 处引用全部本地化、本地镜像画面相似度 **100%**（见 [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)）
+- **镜像内容/多视口/Shadow DOM 三道硬门**（第120轮）——归档每页写 `content/page-N.json`（可见文字+DOM 统计）、额外 375 视口截图（`extraShots`）与未本地化远程依赖（`remoteDeps`）；`verifyMirror` 比对文字 Dice 相似度（默认 95）、远程依赖必须 0，并对 1440/375 逐页逐视口像素/破图/本地请求校验；open Shadow DOM 与 adoptedStyleSheets 以 Declarative Shadow DOM 写入镜像，冻结脚本后仍可还原。百度实测：画面 100%、文字 100%、视口 2/2（见 [docs/118](docs/118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md)）
 - ~~**混排文字不修**~~ —— **已被 R19~R23 推翻**：改用「流式容器（flow）」，容器绝对定位、内部交还浏览器排版，文字从 60%→97%。见 [docs/25](docs/25-R20-flow渲染与GB闸门.md)
 
 ## 下一步
@@ -470,7 +475,8 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 | 1 | **D13 真实用户试用** | 需 3 人独立走通 ≥2 人。这一步无法自动化，是 MVP 之后唯一没做的验收 |
 | 2 | ~~**混排文字**~~ | ✅ **已完成**（R19~R23，文字 60%→97%，flow 默认开）|
 | 3 | **图片内文字识别** | apple 类站点保真 **90%**（R27 时 84%）的剩余缺口是位图文字，需 OCR，非克隆范畴 |
-| 4 | **SPA 采集提速 / 深色 / 多视口** | M2 范围 |
+| 4 | **重建路线 SPA 采集提速 / 深色** | M2 范围（镜像路线第 120 轮已支持 1440/375 双视口校验） |
+| 5 | **镜像路线后续** | 多页发现增强（sitemap/include-exclude/深度预算）、Web 任务队列/并发上限/取消、挑战页识别 |
 
 完整的分期整改记录见 [docs/16](docs/16-CodeReview与分期整改.md)。
 

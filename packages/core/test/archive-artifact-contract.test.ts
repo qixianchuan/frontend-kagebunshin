@@ -138,6 +138,17 @@ describe("镜像归档产物契约（第 109 轮）", () => {
         mirror: null,
         localFailedUrls: ["http://127.0.0.1/a.css", 3],
         failures: ["x", null],
+        content: {
+          verified: true,
+          textSimilarity: 97.5,
+          threshold: 95,
+          originalTextLength: 100,
+          mirrorTextLength: 98,
+          original: { elements: 10, images: 2, links: 1, shadowRoots: 1 },
+          mirror: { elements: 10, images: 2, links: 1, shadowRoots: 1 },
+          missingSamples: ["缺一句"],
+        },
+        remoteDeps: { count: 1, urls: ["https://cdn.example.com/a.css", 3] },
         pages: [
           {
             htmlRel: "b.html",
@@ -147,6 +158,19 @@ describe("镜像归档产物契约（第 109 轮）", () => {
             pixelSimilarity: 98.5,
             localFailedUrls: ["u1", 4],
             mirrorShotRel: 9,
+            extraViewports: [
+              {
+                width: 375,
+                pass: false,
+                verified: true,
+                original: { width: 375, height: 800 },
+                mirror: { width: 375, height: 800 },
+                pixelSimilarity: 60,
+                failures: ["视觉相似度 60 低于阈值 90"],
+                mirrorShotRel: "mirror/viewports/375/page-1/render.png",
+                diffRel: "mirror/viewports/375/page-1/diff.png",
+              },
+            ],
           },
           "bad-page",
         ],
@@ -173,6 +197,16 @@ describe("镜像归档产物契约（第 109 轮）", () => {
       localFailedUrls: ["u1"],
       mirrorShotRel: null,
       diffRel: null,
+    });
+    expect(parsed!.content).toMatchObject({ textSimilarity: 97.5, threshold: 95, missingSamples: ["缺一句"] });
+    expect(parsed!.remoteDeps).toEqual({ count: 1, urls: ["https://cdn.example.com/a.css"] });
+    expect(parsed!.pages![0]!.extraViewports).toHaveLength(1);
+    expect(parsed!.pages![0]!.extraViewports![0]).toMatchObject({
+      width: 375,
+      pass: false,
+      verified: true,
+      pixelSimilarity: 60,
+      failures: ["视觉相似度 60 低于阈值 90"],
     });
   });
 

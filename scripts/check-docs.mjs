@@ -196,7 +196,7 @@ check("文档单测数与实际一致", () => {
   let actual;
   try {
     const raw = execFileSync(process.execPath, [path.join(ROOT, "node_modules/vitest/vitest.mjs"), "run", "--reporter=basic"], {
-      cwd: ROOT, encoding: "utf8", timeout: 300000, maxBuffer: 16 * 1024 * 1024,
+      cwd: ROOT, encoding: "utf8", timeout: 600000, maxBuffer: 16 * 1024 * 1024,
     });
     // 剥离 ANSI 颜色码（vitest 彩色输出会插 \x1b[32m 之类，导致正则匹配不到）
     const out = raw.replace(/\x1b\[[0-9;]*m/g, "");

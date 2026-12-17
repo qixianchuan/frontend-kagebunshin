@@ -19,11 +19,13 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 | Module | File (approx. lines) | Responsibility |
 |---|---|---|
 | Public API | `index.ts` | Stable exports only: pipelines `runCapture/runBuild/runArchive`, `archive`, `verifyMirror`, `verifyJob`, `summarizeArchive`, artifacts store/types, `preflight`, URL/path/mime utilities |
-| Archive orchestration | `capture/archive.ts` (811) | Browser lifecycle, per-page `capturePage` (wait/scroll/settle, outerHTML, reference collection, screenshots), same-origin multi-page BFS, chunk warm-up, resource download/rewrite trigger, write `site/` and `archive.meta.json` |
+| Archive orchestration | `capture/archive.ts` (920) | Browser lifecycle, per-page `capturePage` (wait/scroll/settle, Shadow-DOM-aware serialization, reference/content collection, main + extra viewport screenshots), same-origin multi-page BFS, chunk warm-up, resource download/rewrite trigger, write `site/`/`content/`/`archive.meta.json` |
 | Resource graph | `capture/archive-resources.ts` (400) | External CSS fetch, `@import`/JS `import()` closure, concurrent queue, SSRF checks, transient retry, script freeze/asset limit, write-failure tolerance, empty-beacon detection |
 | Page snapshot primitives | `capture/page-snapshot.ts` (65) | `injectFreezeStyle` / `waitForImagesDecoded` / `waitForPaintFrames` / `freezePageForScreenshot`, shared by archive screenshot, mirror verification and rebuild verification |
-| Artifact contract | `artifacts/types.ts` (184)<br>`artifacts/store.ts` (195)<br>`artifacts/summary.ts` (113) | Single source for `ArchiveMetaFile` / `MirrorVerifyReport` / `ArchiveSummary`; meta/mirror read/write, untrusted JSON normalization, completed-job recovery validation (realpath boundary check); `summarizeArchive` gate aggregation |
-| Mirror verification | `verify/mirror-verify.ts` (403) | Serves `site/` over local HTTP, per-page pixelmatch against original screenshots, diagnostics for broken images/fonts/local failed requests; outputs `mirror/render.png`, `mirror/diff.png`, `mirror-report.json` |
+| Content snapshot | `capture/page-content.ts` (70) | Round 120: visible text (including open Shadow DOM) + DOM stats extraction, shared by archive (`content/page-N.json`) and mirror verification |
+| Shadow DOM serialization | `capture/shadow-dom.ts` (92) | Round 120: clones DOM and emits `<template shadowrootmode="open">` for open `shadowRoot`, injects `adoptedStyleSheets` CSS into template `<style>` / cloned `<head>` |
+| Artifact contract | `artifacts/types.ts` (252)<br>`artifacts/store.ts` (267)<br>`artifacts/summary.ts` (137) | Single source for `ArchiveMetaFile` / `MirrorVerifyReport` / `ArchiveSummary`; meta/mirror read/write, untrusted JSON normalization (incl. content/remoteDeps/extraViewports), completed-job recovery validation (realpath boundary check); `summarizeArchive` gate aggregation |
+| Mirror verification | `verify/mirror-verify.ts` (650) | Serves `site/` over local HTTP, per-page/per-viewport pixelmatch against original screenshots, broken images (including shadow roots)/fonts/local failed request diagnostics, text content similarity gate and remoteDeps audit; outputs `mirror/` renders/diffs and `mirror-report.json` |
 | Rebuild verification | `verify/verify.ts` (621) | Renders rebuilt output, region scoring, structure/content integrity gates, unrecoverable-region exclusion |
 | Capture / transpile / scoring / templates | `capture/`, `codegen/`, `distill/`, `verify/`, `ir/` | Rebuild-route DOM/geometry capture, pruning, layout inference, flow inline text, tokens, SVG primitives, scoring, templates and readable class names |
 | Pipeline & CLI | `pipeline/index.ts`, `cli.ts` | `runCapture/runBuild/runArchive/runAll`; `kage` commands (`capture/archive/serve/build/all/diff/health/plan`, etc.) |
@@ -70,8 +72,9 @@ rewrite: rewriteHtmlRefs (src/href/srcset/style etc.) → rewriteAnchorHrefs (ar
   ▼
 write site/<htmlRel>, archive.meta.json (ArchiveMetaFile contract)
   ▼
-verifyMirror: serve site/ via local HTTP → frozen snapshot → per-page screenshot → pixelmatch vs original
-  → diagnostics for broken images/font/local requests → mirror/render.png, mirror/diff.png, mirror-report.json (pages[])
+verifyMirror: serve site/ via local HTTP → frozen snapshot → per-page main + extra-viewport screenshots → pixelmatch vs original
+  → diagnostics for broken images (incl. shadow roots)/fonts/local requests → mirror content snapshot text similarity (default 95)
+  → remoteDeps check (old jobs fall back to rewrite.htmlKeptRemote) → mirror report
   ▼
 summarizeArchive: resource failures/skips + per-page visual failures → gate.pass/failures + ArchiveSummary
   ▼
@@ -104,10 +107,11 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 
 ## 5. Test and guard map
 
-- **Unit tests**: `npm test` (1067 tests / 94 files). Structure guards include:
+- **Unit tests**: `npm test` (1078 tests / 96 files). Structure guards include:
   - `core-public-api.test.ts`: `@kage/core` exports same references; Web forbids deep core imports; core never references Web;
   - `mirror-summary.test.ts` / `archive-artifact-contract.test.ts`: gate/recovery contracts and Web no longer hand-writes parsing;
   - `archive-resources.test.ts` / `page-snapshot.test.ts`: resource graph boundaries, freeze order/frame count and structure guards;
+  - `content-similarity.test.ts` / `mirror-r120.test.ts`: Round 120 content similarity pure functions and integration guards for content gate, multi-viewport, offline dependencies and Shadow DOM;
   - `http-routes.test.ts` / `http-io.test.ts` / `job-runner.test.ts`: route validation, path boundary, runner state transitions.
 - **Browser integration**: `mirror-r107.test.ts` (resource completion + original/local visual check), `archive-multipage.test.ts` (multi-page BFS), `pipeline-e2e.test.ts` (Web main chain); `npm run e2e` runs six-site regression.
 - **Documentation gates**: `npm run check-docs` has 18 checks (docs index 1:1, stale-value patterns, README directory source coverage, unit counts, CHANGELOG continuity, latest doc registration, document count declarations, handover reading path numbering, no duplicate paragraphs/bloat, plus round-119 English link validity, Chinese/English language switcher links, and no orphan `docs/en` files).

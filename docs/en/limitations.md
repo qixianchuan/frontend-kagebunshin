@@ -17,7 +17,9 @@
 | Pages & crawling | CLI default `--pages 1`, Web default 6 pages; limit 1–50 (`--pages` / `KAGE_ARCHIVE_MAX_PAGES`). Same-origin links discovered via `<a href>` BFS; dedupe by `origin+pathname` (query/hash variants ignored); no sitemap/full-site crawl. Unarchived same-origin links point back to origin with warnings. |
 | Resource limit | CLI default 400 (`--assetLimit` not exposed on archive; see CLI options), Web default 800 assets (`KAGE_ARCHIVE_ASSET_LIMIT`, 1–5000). Resources over limit are marked `skipped` and fail the gate honestly. |
 | Serving | Serve over HTTP (`kage serve` / Web preview). `file://` may break relative/ES module/font CORS behavior. |
-| Visual verification | Pixel comparison threshold defaults to 90. Dynamic time, carousels, random content, Canvas/WebGL may differ slightly. Multi-page verification checks all archived pages with `pages[].shot`; old jobs without page screenshots verify the entry page only. |
+| Visual verification | Pixel comparison threshold defaults to 90. Since round 120 `verifyMirror` also checks text content similarity (default 95, original content/page-N.json snapshot vs local mirror) and unlocalized remote dependencies (`remoteDeps` must be 0). Multi-page verification checks all archived pages with `pages[].shot`; default also captures and verifies a 375 mobile viewport (`extraShots` / `extraViewports`; old jobs without them only run legacy checks). Dynamic time, carousels, random content, Canvas/WebGL may differ slightly. |
+| Shadow DOM | Round 120 captures **open** Shadow DOM and `adoptedStyleSheets` into Declarative Shadow DOM templates (`<template shadowrootmode="open">`) that render even with frozen scripts; nested shadow roots and `delegatesFocus` are preserved. **Closed shadow roots are not exposed by browsers and cannot be captured**; cross-origin stylesheets whose `cssRules` are unreadable are skipped. |
+| Content similarity boundary | Content similarity compares normalized visible text (document + open shadow roots) via character-bigram Dice; it runs on the main viewport only (mobile viewport checks pixels/resources). Dynamic timestamps/random numbers/carousels can lower the score; tune with `--content-threshold`. |
 | Network diagnostics | `xhr/fetch/eventsource/websocket/ping/beacon` and `other`-type requests are excluded from the resource gate; 204 or 2xx responses with `Content-Length: 0` (tracking pixels) are also ignored. 404/5xx and explicit HTML-referenced broken resources remain visible as failures. |
 | Auth/anti-bot | Login, CAPTCHA, payment, search interactions and anti-bot pages are not bypassed or guaranteed. Public static content/styles only. |
 | Snapshot fidelity | Default frozen scripts means dynamic DOM changes after load are not replayed; animations/transitions are frozen before capture; lazy content that only appears after specific interactions may be missed. |
@@ -32,7 +34,7 @@
 ## 4. Scoring & gates
 
 - Rebuild score is visual + structure + region scoring with calibration; **content integrity gate** (version 2: occlusion-aware visible text, `data-pseudo` counted icons, SVG empty-shell detection, reference checks) must pass before a job is considered deliverable.
-- Mirror score: no rebuild pixel score; gate = resource completeness + per-page visual verification (`mirror-report.json`).
+- Mirror score: no rebuild pixel score; gate = resource completeness + per-page/per-viewport visual verification + text content similarity + remote dependency audit (`mirror-report.json`).
 - Unrecoverable regions (cross-origin ads etc.) are excluded from rebuild scoring to avoid coin-flip scores.
 
 ## 5. Security & operational limits

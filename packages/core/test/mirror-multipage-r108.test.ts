@@ -52,6 +52,7 @@ describe("第 108 轮：镜像多页逐页画面校验", () => {
         jobId: "20261217090000-abcdef01",
         allowLoopback: true,
         maxPages: 2,
+        verifyViewports: [],
         settleMs: 100,
       });
       expect(out.pages.length).toBe(2);
@@ -90,6 +91,7 @@ describe("第 108 轮：镜像多页逐页画面校验", () => {
         jobId: "20261217090001-abcdef02",
         allowLoopback: true,
         maxPages: 2,
+        verifyViewports: [],
         settleMs: 100,
       });
       const broken = path.join(fx.dir, "broken-copy");
