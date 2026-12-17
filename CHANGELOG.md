@@ -5,6 +5,14 @@
 
 ---
 
+## 第 115 轮：core 公共入口与 Web 消费边界收敛
+
+- 背景：docs/112 将「补 core 公共入口导出」列为后续项。Web `src/` 仍有 17 处深层导入 `../../core/src/*`，绕过 core 门面，core 内部改名会直接打断 Web；`packages/core/src/index.ts` 缺少本轮主路线（archive/verifyMirror/artifacts/preflight/url/path/mime）出口。
+- `packages/core/src/index.ts` 补全公共 API：`archive`/`ArchiveOptions`/`ArchiveResult`、`runArchive`/`ArchiveRequest`、`verifyMirror`、`preflight`/`PreflightResult`/`PreflightBlock`、`summarizeArchive`、`ARCHIVE_META_FILE`/`MIRROR_REPORT_REL`/`parseMirrorReport`/`readArchiveArtifact`/`writeArchiveMeta`/`writeMirrorReport`、`export * from "./artifacts/types"`、`checkCaptureUrl`/`UrlCheckResult`、`strictRelPath`/`isInsideDir`、`contentTypeFor`。
+- Web 消费边界收敛：`http-io.ts`、`job-runner.ts`、`http-routes.ts`、`server.ts`、`job-state.ts` 全部改从 `@kage/core` 导入；`packages/web/src/*.ts` 中 `../../core/src/` 深层导入清零（17→0），依赖保持单向 Web → core。
+- 测试：新增 `packages/core/test/core-public-api.test.ts` 3 条（`@kage/core` 运行时出口与内部实现同引用；Web 禁止深层导入结构守卫；core 公共入口不引用 web 结构守卫）；同步更新 `mirror-summary.test.ts` 既有守卫为断言 `@kage/core` 导入与无 `core/src/` 深层引用；定向 core+Web 13 条通过；Web HTTP/生命周期/SSE 26 条通过（jobs-lifecycle 首跑遇随机端口 3659 bad port，重跑通过）；全量 **1065 条 / 94 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/113-第115轮core公共入口与Web消费边界.md`。
+- 架构后续（可选）：评估归档/镜像 settle 参数差异（需真实站实测）；配置集中化；见 `docs/113` 第四节。
+
 ## 第 114 轮：Web 路由处理抽取
 
 - 背景：docs/111 将「可拆 server.ts 路由 handle」列为后续项。server.ts 仍把约 170 行路由匹配（新建/列表/详情/SSE/files/download/静态）与任务表/订阅者/恢复逻辑混在一起。
@@ -472,6 +480,7 @@
 | 113 | `refactor(第112轮): Web任务运行器抽取` | 重构 | `110` | `runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 注入；server.ts 837→646 行；1055 单测 |
 | 114 | `refactor(第113轮): Web HTTP I/O原语抽取` | 重构 | `111` | `sendJson`/`readBody`/`safeResolve`/`decodePathComponent`/`serveFile` 抽到 `web/http-io.ts`；server.ts 646→575 行；1059 单测 |
 | 115 | `refactor(第114轮): Web路由处理抽取` | 重构 | `112` | 6 条 HTTP 路由处理抽到 `web/http-routes.ts`（HttpRouteDeps 注入）；Job 形状归 job-runner；server.ts 575→406 行；1062 单测 |
+| 116 | `refactor(第115轮): core公共入口与Web消费边界收敛` | 重构 | `113` | core index 补齐 archive/verifyMirror/artifacts/preflight/url/path/mime 出口；Web src 17 处深层导入改走 `@kage/core`（清零）；1065 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -483,6 +492,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 115 轮（core 公共入口与 Web 消费边界收敛）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| Web 消费 core 方式 | `packages/web/src/*.ts` 17 处深层导入 `../../core/src/*` | 全部改为从 workspace 包名 `@kage/core` 导入，深层导入 0 处 | core `index.ts` 补全出口；结构守卫遍历 web/src 断言 |
+| core 公共 API 面 | 缺 archive/verifyMirror/artifacts/preflight/url/path/mime 出口 | `index.ts` 导出上述能力与类型（含 `export * from "./artifacts/types"`） | `@kage/core` 运行时契约测试通过 |
+| 单测 / 文件数 | 1062 条 / 93 文件 | **1065 条 / 94 文件** | 新增 `core-public-api.test.ts` 3 条（+3） |
+| 文档篇数 | 112 篇（01~112） | **113 篇（01~113）** | 新增 `docs/113-第115轮core公共入口与Web消费边界.md` |
 
 ### 2026-12-17 · 第 114 轮（Web 路由处理抽取）
 
@@ -900,4 +918,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 114 轮（Web 路由处理抽取）
+> 最后更新：2026-12-17 · 第 115 轮（core 公共入口与 Web 消费边界收敛）

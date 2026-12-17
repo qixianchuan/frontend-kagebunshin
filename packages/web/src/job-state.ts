@@ -14,7 +14,7 @@
  * （前端按 `singlePage` 标记决定是否展示那一屏）。
  */
 
-import type { ArchiveSummary, IntegrityGate } from "../../core/src/artifacts/types";
+import type { ArchiveSummary, IntegrityGate } from "@kage/core";
 
 /** 第 109 轮：归档摘要/门禁类型归 core 的 artifacts 契约层，这里复用并保持旧导入路径可用 */
 export type { ArchiveSummary, IntegrityGate };

@@ -2,11 +2,16 @@ import { existsSync, statSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { createServer, type ServerResponse, type Server } from "node:http";
 import { readFile, mkdir, realpath } from "node:fs/promises";
-import { strictRelPath, isInsideDir } from "../../core/src/util/pathsafe";
-import { makeJobId as coreJobId, shortHash } from "../../core/src/util/hash";
-import { gradeOf } from "../../core/src/verify/score";
-import { summarizeArchive } from "../../core/src/artifacts/summary";
-import { readArchiveArtifact, ARCHIVE_META_FILE } from "../../core/src/artifacts/store";
+import {
+  strictRelPath,
+  isInsideDir,
+  makeJobId as coreJobId,
+  shortHash,
+  gradeOf,
+  summarizeArchive,
+  readArchiveArtifact,
+  ARCHIVE_META_FILE,
+} from "@kage/core";
 export { summarizeArchive };
 import { runPipeline, type Job, type JobRunnerConfig } from "./job-runner.js";
 export { artifactRel } from "./job-runner.js";

@@ -71,8 +71,11 @@ describe("summarizeArchive · 第 107 轮镜像画面校验并入门禁", () => 
 
   it("架构守卫：摘要与恢复解析归 core artifacts 层，server 不再手写 mirror-report 解析/摘要聚合", () => {
     const server = readFileSync(path.resolve(__dirname, "../src/server.ts"), "utf8");
-    expect(server).toMatch(/core\/src\/artifacts\/store/);
-    expect(server).toMatch(/core\/src\/artifacts\/summary/);
+    // 第 115 轮：Web 只通过 @kage/core 公共入口消费 core（不再深层导入 core/src/*）
+    expect(server).toMatch(/from "@kage\/core"/);
+    expect(server).toMatch(/summarizeArchive/);
+    expect(server).toMatch(/readArchiveArtifact/);
+    expect(server).not.toMatch(/core\/src\//);
     expect(server).not.toMatch(/mirror-report\.json/);
     expect(server).not.toMatch(/export function summarizeArchive\(/);
   });

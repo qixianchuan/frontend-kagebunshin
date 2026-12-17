@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { contentTypeFor } from "../../core/src/util/mime";
+import { contentTypeFor } from "@kage/core";
 
 /**
  * Web 服务的 HTTP I/O 原语（第 113 轮从 server.ts 抽出）。

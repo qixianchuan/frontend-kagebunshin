@@ -47,7 +47,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（112 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（113 篇怎么读）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |
@@ -59,7 +59,7 @@
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1062**）+ 6 站 E2E + 移动端 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1065**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
@@ -161,6 +161,7 @@
 | [docs/110-第112轮Web任务运行器抽取.md](docs/110-第112轮Web任务运行器抽取.md) | 第112轮架构收敛：Web 任务运行器 runPipeline/artifactRel/readFidelity 抽到 job-runner.ts，配置由 JobRunnerConfig 注入；server.ts 837→646 行，兼容导出不变 | v1 |
 | [docs/111-第113轮WebHTTP原语抽取.md](docs/111-第113轮WebHTTP原语抽取.md) | 第113轮架构收敛：HTTP I/O 原语（JSON 响应/请求体上限/路径越界/URL 解码/静态文件）抽到 http-io.ts；server.ts 646→575 行，安全边界可独立测试 | v1 |
 | [docs/112-第114轮Web路由处理抽取.md](docs/112-第114轮Web路由处理抽取.md) | 第114轮架构收敛：路由处理 handle 抽到 http-routes.ts（HttpRouteDeps 注入任务表/emit/snapshot/运行器启动）；Job 类型归 job-runner；server.ts 575→406 行 | v1 |
+| [docs/113-第115轮core公共入口与Web消费边界.md](docs/113-第115轮core公共入口与Web消费边界.md) | 第115轮架构收敛：core index 补齐 archive/verifyMirror/artifacts/preflight/url/path/mime 公共导出；Web src 全部改从 `@kage/core` 导入，禁止深层跨包引用，补公共入口契约测试 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -218,7 +219,7 @@ capture.json         采集快照（IR 的唯一输入，可落盘、可重放�
 ## 测试
 
 ```bash
-npm test                    # 1062 个单测（93 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
+npm test                    # 1065 个单测（94 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按 regression.json 匹配布局）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（默认拒绝环回/私网目标）http://127.0.0.1:5173
@@ -335,7 +336,7 @@ packages/
     src/util/scroll.ts        滚动触发懒加载（先找「真正在滚的那个容器」）
     src/util/settle.ts        状态化 settle：墙钟地板 + 页面状态签名稳定
     src/pipeline/index.ts     编排层：采集→直译→比对，参数归一化唯一入口
-    src/index.ts              库入口（供 Web/脚本直接 import，绕过 CLI）
+    src/index.ts              公共库入口（供 Web/脚本通过 `@kage/core` 直接 import：管线/归档/镜像校验/产物契约/预检/安全工具）
     src/cli.ts              命令行入口（capture/archive/serve/diff/health/build/build-mobile/tokens/plan/all 共 10 条）
   web/                      D10~D12 Web 工作台（无构建步骤，裸 http）
     src/server.ts           启动/恢复/内存任务表/SSE 订阅与依赖注入（第114轮起 406 行；路由处理在 http-routes.ts）
@@ -404,7 +405,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 
 ### 质量保障
 
-- **1062 个单测**（93 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
+- **1065 个单测**（94 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
@@ -421,6 +422,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 - **Web 任务运行器独立成模块**（第112轮）——`runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 由 server 注入；`server.ts` 837→646 行，只保留 HTTP 路由/SSE/任务表/静态文件，旧导入路径保留兼容（见 [docs/110](docs/110-第112轮Web任务运行器抽取.md)）
 - **Web HTTP I/O 原语独立成模块**（第113轮）——`sendJson`/`readBody`（1MB 上限）/`safeResolve`（任务目录越界检查）/`decodePathComponent`/`serveFile` 抽到 `web/http-io.ts`；`server.ts` 646→575 行，路由仍留在 server，安全边界可独立单测（见 [docs/111](docs/111-第113轮WebHTTP原语抽取.md)）
 - **Web 路由处理独立成模块**（第114轮）——`handleRequest` 与 6 条路由（新建/列表/详情/SSE/产物文件/zip/静态前端）抽到 `web/http-routes.ts`，依赖经 `HttpRouteDeps` 注入（任务表/订阅者/emit/snapshot/运行器启动）；`Job` 完整形状归 `job-runner.ts`；`server.ts` 575→406 行，只做启动/恢复/任务表/SSE 与依赖装配（见 [docs/112](docs/112-第114轮Web路由处理抽取.md)）
+- **core 公共入口与 Web 消费边界收敛**（第115轮）——`packages/core/src/index.ts` 补齐归档/镜像校验/产物契约/预检/URL 与路径工具/MIME 的公共导出；Web `src/` 全部改为从 `@kage/core` 导入，禁止 `../../core/src/*` 深层跨包引用；新增公共入口契约与结构守卫测试（见 [docs/113](docs/113-第115轮core公共入口与Web消费边界.md)）
 - ~~**混排文字不修**~~ —— **已被 R19~R23 推翻**：改用「流式容器（flow）」，容器绝对定位、内部交还浏览器排版，文字从 60%→97%。见 [docs/25](docs/25-R20-flow渲染与GB闸门.md)
 
 ## 下一步

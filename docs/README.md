@@ -1,6 +1,6 @@
 # 文档索引
 
-> **112 篇文档（01~112）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+> **113 篇文档（01~113）+ 本索引**。**先说怎么读，再说每篇讲什么。**
 
 ---
 
@@ -38,7 +38,7 @@
 
 ### 我要接手继续做
 
-> **最新一轮**：[`112-第114轮Web路由处理抽取.md`](112-第114轮Web路由处理抽取.md) —— 架构收敛：6 条 HTTP 路由处理从 `web/server.ts` 抽到 `web/http-routes.ts`，依赖经 `HttpRouteDeps` 注入；`Job` 形状归 `job-runner.ts`；`server.ts` 575→406 行，只做启动/恢复/任务表/SSE 装配
+> **最新一轮**：[`113-第115轮core公共入口与Web消费边界.md`](113-第115轮core公共入口与Web消费边界.md) —— 架构收敛：core 公共入口补齐归档/镜像校验/产物契约/预检/URL 与路径/MIME 导出；Web `src/` 全部改从 `@kage/core` 导入，禁止深层 `../../core/src/*` 引用，补公共入口契约与结构守卫测试
 
 1. [`100-第102轮镜像主路线与内容完整性门禁.md`](100-第102轮镜像主路线与内容完整性门禁.md) —— 第 102 轮：Web 默认改走镜像影分身（archive）、重建退为可编辑备选；新增内容完整性硬门（第一版门禁口径已由 docs/102 校准补注，旧产物复测结论已由 docs/103 更正）
 2. [`99-第101轮文档与实况对齐.md`](99-第101轮文档与实况对齐.md) —— 第 101 轮：文档与实况对齐——折叠面板能力回写当前口径、修失效行号锚点与旧页脚、校验器补轮次逐轮对应
@@ -199,6 +199,7 @@
 | [110](110-第112轮Web任务运行器抽取.md) | 第112轮架构收敛：Web `runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 注入；server.ts 837→646 行，兼容导出不变 |
 | [111](111-第113轮WebHTTP原语抽取.md) | 第113轮架构收敛：HTTP I/O 原语（sendJson/readBody 上限/safeResolve 越界/decodePathComponent/serveFile）抽到 `web/http-io.ts`；server.ts 646→575 行 |
 | [112](112-第114轮Web路由处理抽取.md) | 第114轮架构收敛：6 条 HTTP 路由处理抽到 `web/http-routes.ts`（HttpRouteDeps 注入任务表/SSE/运行器启动）；`Job` 形状归 job-runner；server.ts 575→406 行 |
+| [113](113-第115轮core公共入口与Web消费边界.md) | 第115轮架构收敛：core 公共入口补齐 archive/verifyMirror/artifacts/preflight/url/path/mime 导出；Web src 全部改从 `@kage/core` 导入，禁止深层跨包引用；补公共入口契约测试 |
 
 ### D. 当前口径（**会被信以为真，必须与代码一致**）
 

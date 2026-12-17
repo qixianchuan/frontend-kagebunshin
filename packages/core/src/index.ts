@@ -26,14 +26,32 @@ export { parseColor, rgbToOklch, deltaE, generateScale } from "./distill/color";
 export {
   runBuild,
   runCapture,
+  runArchive,
   runAll,
   toTranspileOptions,
   mobileBuildRequest,
   type BuildRequest,
   type CaptureRequest,
+  type ArchiveRequest,
   type FullRunResult,
 } from "./pipeline";
+export { archive, type ArchiveOptions, type ArchiveResult } from "./capture/archive";
+export { verifyMirror } from "./verify/mirror-verify";
+export { preflight, type PreflightResult, type PreflightBlock } from "./capture/preflight";
+export { summarizeArchive } from "./artifacts/summary";
+export {
+  ARCHIVE_META_FILE,
+  MIRROR_REPORT_REL,
+  parseMirrorReport,
+  readArchiveArtifact,
+  writeArchiveMeta,
+  writeMirrorReport,
+} from "./artifacts/store";
+export * from "./artifacts/types";
 export { checkAssetUrl } from "./util/urlguard";
+export { checkCaptureUrl, type UrlCheckResult } from "./util/url";
+export { strictRelPath, isInsideDir } from "./util/pathsafe";
+export { contentTypeFor } from "./util/mime";
 export { isSafeCssDecl, sanitizeDecls } from "./util/cssguard";
 
 export { planRegions, nodesInRegion, REGION_WEIGHTS, type Region, type RegionKind } from "./verify/regions";

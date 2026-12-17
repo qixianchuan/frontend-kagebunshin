@@ -1,12 +1,16 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { runCapture, runBuild, runArchive } from "../../core/src/pipeline";
-import { preflight } from "../../core/src/capture/preflight";
-import { verifyJob } from "../../core/src/verify/verify";
-import { verifyMirror } from "../../core/src/verify/mirror-verify";
-import type { VerifyReport } from "../../core/src/verify/report";
-import { summarizeArchive } from "../../core/src/artifacts/summary";
-import { ARCHIVE_META_FILE } from "../../core/src/artifacts/store";
+import {
+  runCapture,
+  runBuild,
+  runArchive,
+  preflight,
+  verifyJob,
+  verifyMirror,
+  summarizeArchive,
+  ARCHIVE_META_FILE,
+  type VerifyReport,
+} from "@kage/core";
 import { failureFor, transition, type JobState, type StepRecord } from "./job-state.js";
 
 /**
