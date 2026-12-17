@@ -5,6 +5,14 @@
 
 ---
 
+## 第 112 轮：Web 任务运行器抽取
+
+- 背景：docs/109 将「拆 web/src/server.ts 的 runner 与路由」列为下一优先级。server.ts 同时管 HTTP/SSE/任务表/恢复/静态文件与整条 runPipeline（预检→archive/capture→verifyMirror/verifyJob→S1~S4/FAILED），且运行器直接依赖模块级环境常量。
+- 新增 `packages/web/src/job-runner.ts`（242 行）：迁入 `runPipeline` / `artifactRel` / `readFidelity`；新增 `JobRunnerConfig`（jobsRoot/outDirName/allowLoopback/archiveMaxPages/archiveAssetLimit）与 `RunnableJob` 形状；`runPipeline(job, cfg, emit)` 不再 import `node:http` 或读 server 常量（`KAGE_CHANNEL`/`KAGE_FLOW` 逻辑保持原样）。
+- `packages/web/src/server.ts`（837→646 行）：新增 `RUNNER_CONFIG` 集中读取环境变量并调用 `runPipeline(job, RUNNER_CONFIG, emit)`；删除本地运行器/路径工具实现；保留 `export { artifactRel } from "./job-runner.js"` 兼容旧导入；清理未用 imports；HTTP 路由/SSE/任务表/恢复/静态服务不动。
+- 测试：新增 `packages/web/test/job-runner.test.ts` 3 条（预检拦截非法地址的真实 S1→FAILED 推进；running=true 防重入；兼容导出 + 结构守卫）；定向 3 文件 10 条通过；Web HTTP/生命周期/SSE/状态机 4 文件 44 条通过；全量 **1055 条 / 91 文件**、typecheck:all 绿、check-docs 15/15；新增 `docs/110-第112轮Web任务运行器抽取.md`。
+- 架构后续（本轮未做）：可继续拆 server 路由层；评估归档/镜像 settle 参数差异；补 core 公共入口导出；见 `docs/110` 第四节。
+
 ## 第 111 轮：页面冻结快照原语统一
 
 - 背景：docs/107/108 后继续架构收敛。同一套「截图前准备」散落三处：`capture/archive.ts`（注入 NO_ANIM_CSS + 图片 decode + 两帧 rAF）、`verify/mirror-verify.ts`（注入 NO_ANIM_CSS + 图片 decode，**缺两帧 rAF**）、`verify/verify.ts`（注入 NO_ANIM_CSS + 图片 decode 接 settle）。任何一处顺序/步数漂移都会制造像素假差异。
@@ -444,6 +452,7 @@
 | 110 | `refactor(第109轮): 镜像产物契约与架构边界收敛` | 重构 | `107` | core `artifacts` 层收口产物类型/门禁摘要/读写与恢复校验；Web server 1005→837 行；补契约与结构守卫测试；1044 单测 |
 | 111 | `refactor(第110轮): 归档资源图下载模块抽取` | 重构 | `108` | 资源图下载（CSS @import/JS import 递归/并发/冻结/上限/写盘容错）抽到 `capture/archive-resources.ts`；archive.ts 1071→812 行；1048 单测 |
 | 112 | `refactor(第111轮): 页面冻结快照原语统一` | 重构 | `109` | NO_ANIM_CSS/图片 decode/两帧 rAF 抽到 `capture/page-snapshot.ts`；归档/镜像校验/重建校验共用；镜像校验补齐两帧等待；1052 单测 |
+| 113 | `refactor(第112轮): Web任务运行器抽取` | 重构 | `110` | `runPipeline`/`artifactRel`/`readFidelity` 抽到 `web/job-runner.ts`，配置经 `JobRunnerConfig` 注入；server.ts 837→646 行；1055 单测 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -455,6 +464,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-17 · 第 112 轮（Web 任务运行器抽取）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 运行器归属 | `runPipeline` / `artifactRel` / `readFidelity` 内联在 `web/server.ts`，读取模块级常量 | 抽到 `web/job-runner.ts`；配置经 `JobRunnerConfig` 由 server 注入；server 保留 `artifactRel` 兼容导出 | server.ts 837→646 行、job-runner.ts 242 行；typecheck:all 通过 |
+| 测试形态 | 运行器行为只能通过 HTTP 服务/源码断言验证 | 新增 `job-runner.test.ts` 3 条：真实走预检失败的 S1→FAILED 推进、防重入、兼容导出与结构守卫 | 定向 10 条通过；Web HTTP/生命周期/SSE/状态机 44 条回归通过 |
+| 单测 / 文件数 | 1052 条 / 90 文件 | **1055 条 / 91 文件** | 新增 `job-runner.test.ts` 3 条（+3） |
+| 文档篇数 | 109 篇（01~109） | **110 篇（01~110）** | 新增 `docs/110-第112轮Web任务运行器抽取.md` |
 
 ### 2026-12-17 · 第 111 轮（页面冻结快照原语统一）
 
@@ -844,4 +862,4 @@
 - 正文分三段：`改了什么 / 为什么 / 验证`
 - 口径变更必须在**本文件**记一笔（旧值 → 新值 + 依据）
 
-> 最后更新：2026-12-17 · 第 111 轮（页面冻结快照原语统一）
+> 最后更新：2026-12-17 · 第 112 轮（Web 任务运行器抽取）
