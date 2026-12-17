@@ -1,0 +1,123 @@
+# Usage Guide: From a URL to a Local Website Mirror
+
+> **English** | [简体中文](../115-第117轮使用指南-从URL到落地镜像.md)
+> Goal: given only a URL (for example `www.baidu.com`), save the public **style and content shell** and open it locally or package it for others. The default route is the **mirror shadow clone (`archive`)**: no rebuild, no distillation, no text loss — it stores the browser-rendered DOM and localized resources.
+
+## 1. 30-second quick start (CLI)
+
+Requirements: Node.js (the repo uses Node 24 / TS + tsx), local Chrome or Edge. If missing the browser binary: `npx playwright install chromium`.
+
+```powershell
+# 0) Install dependencies (repo root)
+npm install
+
+# 1) Archive a site (a bare domain is fine; https:// is added automatically)
+npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
+
+# 2) Serve locally with the printed job id (ES modules require HTTP; do not double-click file://)
+npm run kage -- serve 20261217021314-4b826844 --port 8123
+# Open http://127.0.0.1:8123/
+```
+
+Measured output (Baidu home page, Chrome 1440×900):
+
+- Title “百度一下，你就知道”, HTTP 200, HTML 15 KB;
+- Resources **142 succeeded / 0 failed / 0 skipped**; `site/` has 143 files, 1.19 MB;
+- Reference rewrite: **564 references, all localized** (including 82 recursively rewritten CSS files);
+- Pixel comparison original vs. local mirror: **100%** (0 diff pixels, 0 broken images out of 1, 0 font errors, 0 local failed requests);
+- Evidence and fixes: [docs/114 (Chinese)](../114-第116轮真实站点落地实测与百度修复.md).
+
+## 2. Web workbench
+
+```powershell
+npm install
+npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected by default
+```
+
+- New jobs default to `mode=archive` (mirror); optionally choose `rebuild` (editable rebuild route).
+- The input accepts `www.baidu.com` or a full URL.
+- Progress is pushed over SSE: preflight → capture → resource download → mirror verification → done.
+- The result shows “resource completeness + visual pages checked/passed”; you can preview and download a zip.
+- Web mirror defaults: up to **6 pages / 800 assets**, configurable via `KAGE_ARCHIVE_MAX_PAGES` (1–50) and `KAGE_ARCHIVE_ASSET_LIMIT` (1–5000).
+- Authorized local trial: `npm run trial:r84` + `npm run web:trial` (only loopback is additionally allowed; other private/metadata addresses remain blocked).
+
+## 3. Common CLI options
+
+| Option | Meaning |
+|---|---|
+| `--out <dir>` | Job root directory (jobs land in `<dir>/<id>/`; default `jobs`) |
+| `--channel chrome\|msedge` | Use local browser; leave empty to use bundled chromium |
+| `--viewport <WxH>` | Viewport, default `1440x900` |
+| `--pages <n>` | Same-origin multi-page limit 1–50, default 1 (entry page only) |
+| `--keep-scripts` | Keep original scripts/interactions; default **freezes scripts** (snapshot was already executed; avoids double injection and beacons) |
+| `--no-verify` | Skip original screenshot + local mirror visual verification |
+| `--settle <ms>` | Stable-wait floor in ms, default 700 |
+
+> `www.baidu.com`-style bare domains are normalized to `https://` across CLI, Web and library `checkCaptureUrl`. The protocol allowlist is unchanged: `file://`, `javascript:`, `ftp:`, `ws:` etc. are rejected.
+
+## 4. Artifact directory layout
+
+Each job lives under `jobs/<timestamp>-<url-hash>/` (or under `--out`):
+
+```
+site/                         mirror site root (served by `kage serve`)
+  index.html                  rendered entry page (scripts frozen, references localized)
+  <origin dirs>...            CSS/JS/images/fonts (same-origin keeps paths; cross-origin under _ext/<host>/)
+archive.meta.json             contract: source/final URL, title, HTTP status, pages[], assets[], rewrite, warnings
+shots/<width>.png             original full-page screenshot of entry page (1440 or chosen width)
+shots/pages/page-N.png        original page screenshots for pages 2..N
+mirror/render.png             local mirror full-page render used for verification
+mirror/diff.png               pixel diff heatmap original vs local mirror
+mirror/mirror-report.json     visual report (entry + pages[] per-page details)
+mirror/pages/page-N/...       per-page render/diff for pages 2..N
+```
+
+Key fields in `archive.meta.json`:
+
+- `assets[]`: `url / kind / status(ok|fail|skipped) / localPath / error`;
+- `rewrite`: `totalRefs / failedDownload / htmlRewritten / htmlKeptRemote / cssFilesRewritten / anchors*`;
+- `pages[]`: `url / finalUrl / htmlRel / title / httpStatus / shot`;
+- `warnings[]`: networkidle timeout, unsettled page, no scrollable area, screenshot failures, etc.
+
+Key fields in `mirror/mirror-report.json`:
+
+- Top-level: entry page `verified / pass / pixelSimilarity / images / brokenImages / fontErrors / localFailedRequests / failures`;
+- `pages[]`: per-page `htmlRel / pass / verified / pixelSimilarity / mirrorShotRel / diffRel / failures`;
+- Default threshold 90; a mirror job passes only when **all checked pages have `pass && verified` and there are no failed/skipped resources**.
+
+## 5. What counts as “landed successfully”
+
+1. `archive.meta.json` has no `fail`/`skipped` assets and `rewrite.failedDownload === 0`;
+2. All top-level and `pages[]` entries in `mirror/mirror-report.json` pass (similarity above threshold, no broken images/font errors/local request failures);
+3. Opening `kage serve <jobId>` matches `mirror/render.png` in text, layout and images.
+
+The Web task shows success for “resources and visuals complete”; otherwise it shows “Completed, but integrity failed” and lists gate `failures` (missing resources, skipped over limit, similarity below threshold, etc.).
+
+## 6. FAQ
+
+| Symptom / question | Reason and handling |
+|---|---|
+| Is `www.baidu.com` rejected? | No. Since round 116 bare domains get `https://`; `file://`, `javascript:`, `ftp:` etc. remain rejected by the allowlist |
+| Why is `not-a-url` rejected? | A string without a dot that is not `localhost`/IP is not guessed as a domain; provide a real domain or full URL |
+| `site/index.html` is blank or mis-styled when opened directly | Mirror artifacts rely on relative paths/font CORS; serve over HTTP with `kage serve <jobId>` or a local HTTP server, not `file://` |
+| Search/login/suggestions/carousel do not work | Scripts are frozen by default — only the public static shell is kept; try `--keep-scripts` if original interaction is really needed (may double-inject; remote APIs still unavailable) |
+| Failed resources contain `v.gif?...` empty responses | Since round 116 the network listener skips 204 or 2xx responses with `Content-Length: 0` tracking pixels; if still failing, check whether HTML explicitly references a broken asset |
+| Only the entry page is archived; internal links still point to the origin | Default `--pages 1` / Web 6 pages; raise `--pages N` or `KAGE_ARCHIVE_MAX_PAGES`; unarchived same-origin pages are linked back to the origin by design with a warning |
+| Similarity is 98% but the gate fails? | Default threshold is 90; read `failures` and `mirror/diff.png`; dynamic time/carousel/Canvas/WebGL may differ — rerun or increase `--settle` |
+| The page needs login / CAPTCHA / strong anti-bot | Not bypassed or promised; public pages only |
+| Need to edit text/styles for further development | Mirror artifacts are static compressed copies with low editability; use the rebuild route `kage build` for clean editable structure (with some fidelity loss) |
+
+## 7. Choosing a route
+
+| | Mirror shadow clone (default) | Editable rebuild |
+|---|---|---|
+| Command | `kage archive <url>` / Web `mode=archive` | `kage all <url>` / `kage build` / Web `mode=rebuild` |
+| Artifact | `site/` as-is copy with localized resources | `out/index.html` + CSS (clean structure, readable classes) |
+| Style/content | Original DOM+CSS kept, text 100% | Geometry-inferred, text ~97%, high editability |
+| Best for | “Peel the site's visual shell” for local viewing / archiving / style-content delivery | Later text/style edits and componentization |
+
+## 8. Authoritative references
+
+- Boundaries master list (Chinese): [docs/22](../22-已知限制清单.md) · English summary: [limitations.md](limitations.md)
+- Real-site test (Chinese): [docs/114](../114-第116轮真实站点落地实测与百度修复.md)
+- Architecture overview: [architecture.md](architecture.md)

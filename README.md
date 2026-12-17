@@ -1,5 +1,7 @@
 # 前端影分身之术 · frontend-kagebunshin
 
+> **简体中文** | [English](README.en.md)
+
 > 把任意公开网页的「样式与内容外衣」原样扒下来，并在本机落地运行。
 
 ## 30 秒上手（镜像路线，默认）
@@ -61,6 +63,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
 | **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（116 篇怎么读）| v1 |
+| [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（usage / architecture / limitations；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
 | [docs/01-产品与技术规划.md](docs/01-产品与技术规划.md) | 定位、场景、功能、交互、架构、IR、路线图、风险、待决策项 | v0.1 待评审 |

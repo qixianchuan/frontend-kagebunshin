@@ -1,0 +1,59 @@
+# Limitations & Boundaries (English Summary)
+
+> **English** | [简体中文](../22-已知限制清单.md)
+> This is a concise English companion to the full Chinese master list [docs/22](../22-已知限制清单.md). If anything differs, the Chinese master list and current code/tests are authoritative.
+
+## 1. What the project guarantees
+
+- Given a **publicly reachable** URL, the default mirror route (`kage archive`) saves the rendered HTML, same-origin pages (within limits), CSS/images/fonts/JS resources, localized references and per-page visual verification artifacts.
+- A mirror job passes only when **resource completeness + per-page visual verification** both pass (resources not failed/skipped, `failedDownload === 0`, every archived page with a source screenshot passes pixel similarity / broken-image / font / local request checks).
+- Input accepts bare domains such as `www.baidu.com` (auto-prefixed with `https://`); protocol allowlist still rejects `file://`, `javascript:`, `ftp:`, `ws:` etc.
+
+## 2. Mirror route boundaries
+
+| Area | Current behavior / limit |
+|---|---|
+| Scripts & interaction | Executable scripts and inline `on*` handlers are **frozen by default** (the DOM snapshot was already rendered). `--keep-scripts` keeps them, but may double-inject and cannot replace remote APIs/login. |
+| Pages & crawling | CLI default `--pages 1`, Web default 6 pages; limit 1–50 (`--pages` / `KAGE_ARCHIVE_MAX_PAGES`). Same-origin links discovered via `<a href>` BFS; dedupe by `origin+pathname` (query/hash variants ignored); no sitemap/full-site crawl. Unarchived same-origin links point back to origin with warnings. |
+| Resource limit | CLI default 400 (`--assetLimit` not exposed on archive; see CLI options), Web default 800 assets (`KAGE_ARCHIVE_ASSET_LIMIT`, 1–5000). Resources over limit are marked `skipped` and fail the gate honestly. |
+| Serving | Serve over HTTP (`kage serve` / Web preview). `file://` may break relative/ES module/font CORS behavior. |
+| Visual verification | Pixel comparison threshold defaults to 90. Dynamic time, carousels, random content, Canvas/WebGL may differ slightly. Multi-page verification checks all archived pages with `pages[].shot`; old jobs without page screenshots verify the entry page only. |
+| Network diagnostics | `xhr/fetch/eventsource/websocket/ping/beacon` and `other`-type requests are excluded from the resource gate; 204 or 2xx responses with `Content-Length: 0` (tracking pixels) are also ignored. 404/5xx and explicit HTML-referenced broken resources remain visible as failures. |
+| Auth/anti-bot | Login, CAPTCHA, payment, search interactions and anti-bot pages are not bypassed or guaranteed. Public static content/styles only. |
+| Snapshot fidelity | Default frozen scripts means dynamic DOM changes after load are not replayed; animations/transitions are frozen before capture; lazy content that only appears after specific interactions may be missed. |
+
+## 3. Rebuild route boundaries
+
+- Output is clean editable static HTML + CSS (`out/`), text fidelity ~97% with flow enabled; pixel score is not a sole deliverability proof — the **content integrity gate** requires text/images/SVG/pseudo-element icons/references to be complete.
+- Text baked into bitmap images cannot be captured; only explicit `aria-controls` collapse panels are captured/toggleable; hover/Tab/forms/interaction states are not captured.
+- SVG shape primitives are supported (rect/circle/polygon/use/defs/clipPath/gradients/stop); SVG text, filters, patterns, `foreignObject` and CSS transforms remain unsupported/limited.
+- Layout inference is heuristic (flex/absolute fallback); complex layouts may still differ, and absolute layout is an A/B control arm rather than a safe fallback.
+
+## 4. Scoring & gates
+
+- Rebuild score is visual + structure + region scoring with calibration; **content integrity gate** (version 2: occlusion-aware visible text, `data-pseudo` counted icons, SVG empty-shell detection, reference checks) must pass before a job is considered deliverable.
+- Mirror score: no rebuild pixel score; gate = resource completeness + per-page visual verification (`mirror-report.json`).
+- Unrecoverable regions (cross-origin ads etc.) are excluded from rebuild scoring to avoid coin-flip scores.
+
+## 5. Security & operational limits
+
+- SSRF protection: `checkAssetUrl` rejects private/loopback/metadata addresses by default; explicit trial mode (`KAGE_TRIAL_ALLOW_LOOPBACK=1` / `npm run web:trial`) only allows loopback, still blocking other private/metadata addresses.
+- Web server: loopback bind by default; `/files/:id/*` strictly resolves inside the job directory; request body limited to 1 MB; job table LRU capped at 100 terminal jobs.
+- Tool directory/path safety: writes sanitize Windows-invalid characters/device names/long paths; archive writes and reference rewrites enforce path boundaries.
+- Browser: local Chrome/Edge required (`npx playwright install chromium` if missing).
+
+## 6. FAQ
+
+- **Bare domain rejected?** Check for whitespace or unsupported protocol; `www.baidu.com`, `example.com/path`, `localhost:3000` are accepted since round 116; `not-a-url` is intentionally rejected.
+- **Blank page when double-clicking `site/index.html`?** Use `kage serve <jobId>` / local HTTP.
+- **Tracking pixels failing the gate?** 2xx `Content-Length: 0` / 204 responses are ignored since round 116; real 404/5xx failures still fail.
+- **Need more pages?** Use `--pages N` (CLI) or `KAGE_ARCHIVE_MAX_PAGES` (Web).
+- **Need editable output?** Use rebuild route (`kage all` / `kage build` / Web `mode=rebuild`), accepting lower fidelity and rebuild boundaries.
+- **Need original interactions?** Try `--keep-scripts`, understanding double-injection and remote API limitations.
+
+## 7. Full references
+
+- Chinese master list: [docs/22-已知限制清单.md](../22-已知限制清单.md)
+- Current scope table in project README: [README.en.md](../../README.en.md)
+- Real-site verification and fixes: [docs/114 (Chinese)](../114-第116轮真实站点落地实测与百度修复.md)
+- Usage details & FAQ: [usage.md](usage.md)

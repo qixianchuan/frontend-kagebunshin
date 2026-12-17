@@ -1,0 +1,158 @@
+# frontend-kagebunshin · Front-end Shadow Clone
+
+> **简体中文** | **English**
+> Also see the Chinese README: [README.md](README.md) · Chinese docs index: [docs/README.md](docs/README.md)
+
+> Peel the **public visual shell** (DOM, CSS, images, fonts and text) off any public website from a single URL, then run it locally as a static mirror.
+
+## 30-second quick start (mirror route, default)
+
+Requirements: Node.js, local Chrome or Edge. If the browser binary is missing, run `npx playwright install chromium` once.
+
+```powershell
+npm install
+npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
+npm run kage -- serve <job-id> --port 8123      # open http://127.0.0.1:8123/
+# Or use the Web workbench (accepts a bare domain like www.baidu.com): npm run web
+```
+
+- Bare domains such as `www.baidu.com` are normalized to `https://www.baidu.com/` automatically. `file://`, `javascript:`, `ftp:`, `ws:` and similar schemes are still rejected by the protocol allowlist.
+- Detailed usage, options, output layout, gate semantics and FAQ: **[docs/en/usage.md](docs/en/usage.md)** (English) · [docs/115 (Chinese)](docs/115-第117轮使用指南-从URL到落地镜像.md)
+- Current module map, data flow and extension rules: **[docs/en/architecture.md](docs/en/architecture.md)** (English) · [docs/116 (Chinese)](docs/116-第117轮架构总览与模块地图.md)
+
+Real test on Baidu's home page (Chrome 1440×900): **142 resources succeeded / 0 failed, 564 references localized, local mirror vs. original pixel similarity 100%** (see [docs/114](docs/114-第116轮真实站点落地实测与百度修复.md)).
+
+## Current scope (read this first)
+
+This project is deliberately small in surface area: it is a static style/content mirror first, with an optional editable rebuild route. It is not a full web scraper, login automation tool or front-end framework generator.
+
+| Capability from the original vision | Current status |
+|---|---|
+| Capture 4 viewports + light/dark modes | ❌ Only 2 viewports (1440 desktop / 375 mobile), light mode only |
+| Capture interaction states | Mirror route: original scripts can be kept on demand (remote APIs/login still unavailable); rebuild route: only explicit `aria-controls` collapse panels (hidden panel captured + click toggle); hover / Tab / forms are not captured |
+| Generate H5 / React / Vue3 / mini-program / design docs / prompt pack | ⚠️ Only static HTML (`out/`) or an as-is mirror copy (`site/`) |
+| Auto-fix diffs up to 3 rounds | ❌ Not implemented (scoring and integrity gates only) |
+| Incremental recompute | ❌ Not implemented |
+
+### Two complementary routes (Web defaults to mirror)
+
+| Route | Command / Web mode | Artifact | Text integrity | Editability |
+|---|---|---|---|---|
+| **Mirror shadow clone** (style/content snapshot, default) | `kage archive` / `mode=archive` | `site/` mirror copy + localized resources (scripts frozen by default to avoid double execution) | **100%** (no rebuild) | Low (static compressed copy; CSS is editable) |
+| **Editable rebuild** (geometry inference) | `kage all` / `kage build` / `mode=rebuild` | Clean readable `index.html` + `css/` | ~**97%** (flow enabled by default) | **High** |
+
+### What the current code can do
+
+- **Mirror route (default)**: given a public URL, save the rendered entry page + same-origin pages (Web default up to 6 pages; CLI `--pages N`, 1–50); localize CSS/JS/images/fonts/text resources (lazy-load attributes `data-src/srcset`, inline `style url()`, SVG `<image>`, Performance resource fallback, recursive `@import` chains); **freeze executable scripts and inline event handlers by default** to avoid double injection into an already-rendered DOM; pass `--keep-scripts` / `ArchiveOptions.keepScripts: true` if original interaction is needed; serve locally over HTTP (`kage serve` or Web preview); links between archived pages are localized; **resource completeness + per-page `verifyMirror` screenshot comparison (pixel similarity, broken images, font errors, local request failures) must pass**; pages over limits are linked back to the origin with explicit warnings.
+- **Rebuild route**: capture geometry/computedStyle, transpile to static HTML/CSS, score pixel + structure fidelity, and enforce a **content integrity gate** (missing text/images/SVG/pseudo-element icons/references fail even if pixel score is high).
+- **Architecture highlights**: mirror artifacts (`archive.meta.json`, `mirror/mirror-report.json`) have a single contract in `packages/core/src/artifacts/`; Web consumes core only through `@kage/core`; archive resource downloading and page-freeze preparation are extracted into focused testable modules.
+
+### Main boundaries
+
+- Login, CAPTCHA, payment, search suggestions, anti-bot pages and remote APIs are neither bypassed nor promised; default mirror mode captures public static style/content.
+- Scripts are frozen by default: dynamic interactions are not retained unless `--keep-scripts` is used (which may cause double injection and still cannot replace remote services).
+- Mirror gates: resource failures/skips fail the gate; mirror similarity threshold defaults to 90; multi-page verification covers all archived pages with original screenshots (old jobs without page screenshots only verify the entry page); dynamic time/carousel/Canvas/WebGL may differ slightly.
+- Rebuild route: text inside bitmap images cannot be captured; only explicit `aria-controls` panels are toggleable; SVG shape primitives are supported but SVG text, filters, patterns and CSS transforms are not.
+- Always open artifacts over HTTP (`kage serve` / Web preview), not `file://` (ES module and font CORS restrictions).
+- Full authoritative list (Chinese): [docs/22-已知限制清单.md](docs/22-已知限制清单.md) · English summary: [docs/en/limitations.md](docs/en/limitations.md).
+
+## Quick start (more commands)
+
+```bash
+npm install
+
+# Mirror route (recommended for “peel the visual shell”)
+npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
+npm run kage -- serve <job-id> --port 8123
+
+# Web workbench (default mode=archive; optional mode=rebuild)
+npm run web                 # http://127.0.0.1:5173 (blocks loopback/private targets by default)
+
+# Editable rebuild route (capture -> transpile -> compare)
+npm run kage -- all https://cn.vuejs.org/
+
+# Full-site quality checks
+npm run kage -- health
+npm run kage -- health --url https://example.com
+```
+
+> Chrome or Edge is required. If the browser binary is missing: `npx playwright install chromium`.
+
+### Mirror job output (`<out>/<timestamp>-<url-hash>/`)
+
+```
+site/index.html              rendered entry page (scripts frozen by default, references localized)
+site/...                     CSS/JS/images/fonts mirrored in origin directory structure (cross-origin under _ext/<host>/)
+archive.meta.json            contract: source/final URL, pages[], assets[], rewrite stats, warnings
+shots/1440.png               original full-page screenshot (multi-page also has shots/pages/page-N.png)
+mirror/render.png            local mirror screenshot; mirror/diff.png = pixel diff heatmap
+mirror/mirror-report.json    visual report (entry + pages[] per-page details; default threshold 90)
+```
+
+### Rebuild job output (`jobs/<timestamp>-<url-hash>/`)
+
+```
+out/index.html               transpiled entry
+out/css/style.css            styles (inline with --css inline)
+out/render.png               rebuilt screenshot
+out/diff.png                 diff heatmap vs original
+assets/                      downloaded assets (hash named)
+shots/1440.png               original desktop screenshot
+shots/375.png                original mobile screenshot (when captured)
+capture.json                 capture snapshot (the only input to IR; replayable)
+```
+
+Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`, `--pages <n>`, `--keep-scripts`, `--no-verify`, `--settle <ms>`, `--css file|inline`, `--name <file>`, `--layout flex|absolute`.
+
+## Testing & quality gates
+
+```bash
+npm run typecheck:all       # strict TypeScript for core + web
+npm test                    # 1067 unit tests / 94 files
+npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
+npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
+npm run check-docs          # 15 documentation consistency checks
+npm run check               # typecheck + unit tests + docs checks
+```
+
+See the test map and structure guards in [docs/en/architecture.md](docs/en/architecture.md) §5.
+
+## Repository layout (high level)
+
+```
+packages/core/src/
+  capture/archive.ts          mirror orchestration: browser capture, multi-page BFS, screenshots, write site/
+  capture/archive-resources.ts resource graph: CSS/JS recursion, concurrency, retries, freeze/limit, safe writes
+  capture/page-snapshot.ts    shared freeze primitives (NO_ANIM_CSS, image decode, 2× rAF)
+  artifacts/                  single source of truth for mirror meta/report/contract types + recovery validation
+  verify/mirror-verify.ts     local-HTTP mirror vs original screenshot comparison (per page)
+  verify/verify.ts            rebuild verification, scoring and content integrity gate
+  cli.ts, pipeline/           CLI commands and pipeline orchestration
+  index.ts                    public API (`@kage/core`)
+packages/web/src/
+  server.ts                   startup, in-memory job table, SSE subscriptions, restore, dependency wiring
+  http-routes.ts              six HTTP routes (jobs/SSE/files/download/static)
+  http-io.ts                  sendJson/readBody(1 MB)/safeResolve/decodePathComponent/serveFile
+  job-runner.ts               runPipeline + artifactRel + Job/RunnableJob shapes
+  job-state.ts                S0–S4/FAILED state machine
+  public/                     vanilla JS workbench UI
+docs/                         numbered Chinese engineering records (01–116) + index
+docs/en/                      maintained English current docs (hub, usage, architecture, limitations)
+```
+
+## Documentation languages
+
+Following common GitHub practice for bilingual projects:
+
+- The default `README.md` stays in the primary project language (Chinese) with a language switcher at the top; `README.en.md` is the English sibling entry and both link to each other.
+- Maintained **current** English docs live under `docs/en/` and mirror the key Chinese current docs:
+  - [docs/en/README.md](docs/en/README.md) — English docs hub + bilingual strategy
+  - [docs/en/usage.md](docs/en/usage.md) — usage guide (translation of docs/115)
+  - [docs/en/architecture.md](docs/en/architecture.md) — architecture overview (translation of docs/116)
+  - [docs/en/limitations.md](docs/en/limitations.md) — boundaries & FAQ summary (English companion to docs/22)
+- Historical engineering logs (`docs/01–116`) remain in Chinese as immutable decision records; translations are not duplicated for every historical round to keep maintenance cost sane.
+- Commands, paths, identifiers and code blocks stay identical across languages.
+
+## Boundaries
+
+This repository prioritizes **fidelity of public style and content** over interactive functionality. If you need authenticated content, dynamic workflows or a clean editable component library, evaluate whether the mirror route or rebuild route fits first, and read [docs/en/limitations.md](docs/en/limitations.md) before use.
