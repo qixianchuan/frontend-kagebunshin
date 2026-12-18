@@ -42,6 +42,7 @@ Normalized by `artifacts/store.ts` on read. Key fields:
 | `rewrite` | Counters: `totalRefs`, `failedDownload`, `htmlRewritten`, `htmlKeptRemote`, `cssFilesRewritten`, `anchors`, `anchorsLocalized`, `anchorsToOrigin`, `anchorsInjected` |
 | `remoteDeps?` | `{ count, urls }` — remote URLs still referenced after rewriting (audited by the gate; URLs truncated to 50) |
 | `crawl?` | Multi-page summary: `maxDepth` (`null` = unlimited), `sitemapSeeds`, `filterSkipped`, `depthSkipped`, `remaining`, `keepQuery?`, and `ignoredQueryParams?` (round 130; only written when `keepQuery` is true and the ignore pattern list is non-empty) |
+| `byteBudget?` | Round 133: only present when `maxArchiveBytes` / `--max-archive-bytes` is set — `{ limit, usedBytes, skippedShots, skippedPages, skippedResources }`. `usedBytes` covers screenshots + page HTML + content snapshots + resources (with CSS-rewrite adjustment); it can exceed `limit` only when entry-page required bytes are force-preserved (accompanied by a warning). `skippedPages` equals the links left unarchived by the budget stop |
 | `warnings[]` | Non-fatal issues (networkidle timeouts, unsettled page, screenshot failures, skipped filter/depth counts, over-budget CSS skips, …) |
 | `cssLinks[]`, `inlineStyleCount`, `siteRoot: "site"`, `note` | Bookkeeping fields written by the archive writer |
 

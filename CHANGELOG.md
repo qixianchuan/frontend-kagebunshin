@@ -5,6 +5,13 @@
 
 ---
 
+## 第 133 轮：整站归档总字节预算（maxArchiveBytes / --max-archive-bytes）
+
+- 背景：第 124 轮 `--max-bytes` / `maxTotalBytes` 只限制 CSS + 资源写盘，不覆盖截图、内容快照和页面 HTML；`docs/116` 后续项列着「整站（含页面 HTML/截图）总字节预算」。
+- 源码：新增 `util/bytes.ts`（76 行，`createByteBudget` / `ByteBudget`：`tryReserve` 超限拒绝、`reserveForced` 入口必需字节可超限、`settle/release/add/adjust` 与非负有限校验）；`capture/archive.ts`（1016→1134 行）新增 `ArchiveOptions.maxArchiveBytes`（≥1 安全整数，先于 mkdir 校验）、`ArchiveResult.byteBudget`：每页先预占 outer+content JSON 字节（入口页强制保留、子页不足停止 BFS），主/额外视口截图改 Buffer 后按预算写盘跳过并告警，资源额度取 `min(maxTotalBytes, 剩余)` 并 `add(resourceResult.totalBytes)`，CSS 重写按字节差调整，HTML/内容快照写盘后 settle 实际字节；`archive.meta.json` 写可选 `byteBudget:{limit,usedBytes,skippedShots,skippedPages,skippedResources}`；`pipeline/index.ts`（234→237 行）`ArchiveRequest.maxArchiveBytes` 透传；`artifacts/types.ts`（272→288 行）新增 `ArchiveByteBudgetSummary`；`util/args.ts` 登记 `max-archive-bytes`；`cli.ts`（1021→1033 行）新增 `--max-archive-bytes <size>`（复用字节解析，先于网络预检）与成功输出摘要行、帮助说明。
+- 测试：新增 `packages/core/test/archive-byte-budget-r133.test.ts` 5 条（`createByteBudget` 纯单测；非法 `maxArchiveBytes` 不创建目录 + CLI 非法/缺值快速失败/帮助含参数；预算 1 字节时入口页仍写出、截图跳过、资源 skipped、`byteBudget` 与 warning；多页预算不足停止 BFS 且 `crawl.remaining=skippedPages=1`；预算充足时 `usedBytes` 与 `shots/ + content/ + site/` 实际文件字节总和逐字节相等）；定向回归 `args` 17 + 6 个归档/入口测试文件 21 条通过；全量 **1131 条 / 107 文件**；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/131-第133轮整站归档总字节预算-max-archive-bytes.md`（编号文档 130→131 篇，源文件 83→84 个，README 目录新增 `util/bytes.ts`）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 对应页（README/usage/cli-reference/artifacts/limitations/architecture/development/real-site-test/release-history/troubleshooting）。
+
 ## 第 132 轮：统一页面身份键 + 多页 BFS 队列抽离 + sitemap 查询去重
 
 - 背景：`docs/116` 架构后续项列出「sitemap 候选在 `keepQuery` 下的去重联动」未做；同时第 131 轮指出 `capture/archive.ts`（1054 行）仍最大、多页 BFS 去重/过滤/深度计数内联难单测。本轮合并处理：统一页面身份键、抽离多页队列模块，并让 sitemap 发现阶段支持同键查询去重。
@@ -655,6 +662,7 @@
 | 131 | `feat(第130轮): 查询参数规范化+忽略规则(--ignore-query-params)+HTML属性&amp;修复` | 代码+文档 | `128` | `util/query.ts` 参数按名排序规范化与精确/末尾 `*` 通配忽略模式；`keepQuery` 去重键/别名/导航本地化联动；`crawl.ignoredQueryParams`；修复 DOM 序列化 `&amp;` 导致多参数链接/资源匹配失败；1119 条/104 文件；文档 128 篇 |
 | 132 | `fix(第131轮): code review 修复（删除死类型+参数校验先于mkdir/preflight+ignoreQueryParams必须keepQuery）` | 代码+文档 | `129` | 删除未使用 `NormalizeQueryOptions`；`archive()` 参数校验先于建任务目录；`ignoreQueryParams`/`--ignore-query-params` 必须配 `keepQuery`/`--keep-query` 否则报错；CLI archive 本地参数校验提前到网络预检前；1121 条/105 文件；文档 129 篇 |
 | 133 | `feat(第132轮): 统一页面身份键+多页BFS抽离page-frontier+sitemap查询去重` | 代码+文档 | `130` | 新增 `pageIdentityKey`（公共导出）；`capture/page-frontier.ts` 抽离多页队列/去重/过滤/深度计数；`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams` 同键去重；`archive.ts` 1054→1016 行；1126 条/106 文件；文档 130 篇 |
+| 134 | `feat(第133轮): 整站归档总字节预算(maxArchiveBytes/--max-archive-bytes)+byteBudget摘要` | 代码+文档 | `131` | 新增 `util/bytes.ts` 预算追踪器；archive 覆盖截图/内容快照/HTML/资源总预算（入口页优先）；CLI `--max-archive-bytes` 与 `archive.meta.json`/返回值 `byteBudget`；`archive.ts` 1016→1134 行；1131 条/107 文件；文档 131 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -666,6 +674,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-18 · 第 133 轮（整站归档总字节预算）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1126 条 / 106 文件 | **1131 条 / 107 文件** | 新增 `archive-byte-budget-r133.test.ts` 5 条；新增测试文件 1 个；定向与全量实测 |
+| 编号文档篇数 | 130 篇（01~130） | **131 篇（01~131）** | 新增 `docs/131-第133轮整站归档总字节预算-max-archive-bytes.md`；README/docs/README 篇数声明同步 |
+| 源文件数 | 83 个 | **84 个** | 新增 `packages/core/src/util/bytes.ts`；README 目录登记同步 |
+| 整站总字节预算 | 只有 `--max-bytes` / `maxTotalBytes` 限制资源，无整站总预算 | **新增 `--max-archive-bytes <size>` / `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes`（≥1 安全整数）：覆盖 `shots/ + content/ + site/`，入口页 HTML/内容快照强制保留，截图/子页/资源按剩余预算跳过，meta 与返回值 `byteBudget` 汇总** | `capture/archive.ts`、`util/bytes.ts`、`archive-byte-budget-r133.test.ts` 第 2~5 条 |
+| 架构总览架构基线 | 第132轮 / 代码基线 `82900c5` / `docs/01–130`；archive.ts 1016 行、cli.ts 1021 行、types.ts 272 行、pipeline 234 行 | **第133轮 / 代码基线 `3f8f0d2` / `docs/01–131`；archive.ts 1134 行、utils/bytes.ts 76 行、cli.ts 1033 行、types.ts 288 行、pipeline 237 行** | 代码实测行数 + `git log` |
 
 ### 2026-12-18 · 第 132 轮（统一页面身份键 + 多页队列抽离 + sitemap 查询去重）
 

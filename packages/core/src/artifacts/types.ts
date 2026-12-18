@@ -173,7 +173,23 @@ export interface ArchiveMetaFile {
   remoteDeps?: MirrorRemoteDepsReport;
   /** 第 121 轮：多页发现摘要（旧任务或单页归档可能没有） */
   crawl?: ArchiveCrawlSummary;
+  /** 第 133 轮：设置 maxArchiveBytes 时的整站总字节预算摘要（不设置则无此字段） */
+  byteBudget?: ArchiveByteBudgetSummary;
   note: string;
+}
+
+/** 第 133 轮：整站归档总字节预算摘要（覆盖 shots/ + content/ + site/，不含 archive.meta.json 等报告） */
+export interface ArchiveByteBudgetSummary {
+  /** 调用方设定的总预算（字节） */
+  limit: number;
+  /** 实际计入预算的字节数（截图 + 页面 HTML + 内容快照 + 资源；入口页必需字节可能使其超过 limit） */
+  usedBytes: number;
+  /** 因预算不足跳过的截图张数（主视口/额外视口） */
+  skippedShots: number;
+  /** 因预算不足停止抓取时未归档的站内子页数（与 crawl.remaining 中因预算停止的部分一致） */
+  skippedPages: number;
+  /** 因总字节预算被标记为 skipped 的资源数（含 --max-bytes 与整站预算导致的跳过） */
+  skippedResources: number;
 }
 
 /** 第 121 轮：多页发现/过滤摘要（第 122 轮增 keepQuery） */

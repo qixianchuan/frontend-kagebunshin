@@ -16,8 +16,9 @@ import { discoverSitemapUrls } from "./sitemap";
 import { createPageFrontier } from "./page-frontier";
 import { isAbortError, throwIfAborted } from "../util/abort";
 import { canonicalUrlWithNormalizedQuery, normalizeQueryParamPatterns } from "../util/query";
+import { createByteBudget } from "../util/bytes";
 import type { ContentSnapshot } from "../util/content";
-import type { ArchiveMetaFile } from "../artifacts/types";
+import type { ArchiveByteBudgetSummary, ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
 
 // 兼容旧导入路径：这两个函数已迁到 archive-resources.ts（第 110 轮），测试与调用方无需改 import。
@@ -69,6 +70,12 @@ export interface ArchiveOptions {
   assetLimit?: number;
   /** 第 124 轮：CSS + 资源写盘总字节预算（不传 = 不限；超出记 skipped = 超过总字节预算） */
   maxTotalBytes?: number;
+  /**
+   * 第 133 轮：整站归档总字节预算（≥1 的安全整数；不传 = 不限）。
+   * 覆盖 shots/ 截图、content/ 内容快照与 site/ 页面 HTML + 下载资源（不含 archive.meta.json 等报告）；
+   * 优先保证入口页 HTML/内容快照写出，其余可选内容（截图/子页/资源）按剩余预算写入，预算不足跳过并告警。
+   */
+  maxArchiveBytes?: number;
   /**
    * 同域多页抓取上限（第 103 轮）。默认 1 = 只抓入口页（保持旧行为）；
    * >1 时按页面里的同源 <a href> 做广度优先，最多抓 maxPages 个 HTML 页面，
@@ -122,6 +129,8 @@ export interface ArchiveResult {
   assets: Array<{ url: string; kind: string; status: "ok" | "fail" | "skipped"; localPath?: string; bytes?: number; error?: string }>;
   /** 页面元信息 */
   meta: { url: string; finalUrl: string; title: string; httpStatus?: number; htmlBytes: number };
+  /** 第 133 轮：设置 maxArchiveBytes 时的整站总字节预算摘要 */
+  byteBudget?: ArchiveByteBudgetSummary;
   /**
    * 引用路径重写统计。
    *
@@ -418,6 +427,8 @@ interface PageCapture {
   content?: ContentSnapshot;
   /** 第 120 轮：内容快照落盘相对路径（content/page-N.json） */
   contentRel?: string;
+  /** 第 133 轮：整站总字节预算中为 HTML + 内容快照预占的字节数（写盘后 settle 为实际大小） */
+  budgetReserved?: number;
 }
 
 /** 页面 URL 在产物 site/ 下的 HTML 相对路径（保目录结构；无扩展名补 .html） */
@@ -534,6 +545,18 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
   if (!keepQuery && ignoreQueryParams.length > 0) {
     throw new Error("ignoreQueryParams 需要 keepQuery=true 才生效（未启用 keepQuery 时所有 query 均被忽略）");
   }
+  // 第 133 轮：整站总字节预算（参数校验先于目录创建；非法值直接报错）
+  let maxArchiveBytes: number | undefined;
+  if (options.maxArchiveBytes !== undefined) {
+    if (!Number.isSafeInteger(options.maxArchiveBytes) || options.maxArchiveBytes < 1) {
+      throw new Error(`maxArchiveBytes 必须是 ≥1 的安全整数（字节）：${String(options.maxArchiveBytes)}`);
+    }
+    maxArchiveBytes = options.maxArchiveBytes;
+  }
+  const budget = createByteBudget(maxArchiveBytes);
+  let budgetSkippedShots = 0;
+  let budgetSkippedPages = 0;
+  let pageBudgetExceeded = false;
   const signal = options.signal;
   throwIfAborted(signal);
   // 第 120 轮：主视口 + 额外校验视口（默认增加移动 375）；范围校验防止传入异常尺寸
@@ -667,18 +690,49 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const links = await collectSameOriginLinks(page);
       // 第 120 轮：文字/DOM 内容快照（verifyMirror 用来做内容一致性硬门）
       const contentSnapshot = await extractPageContent(page);
+      // 第 133 轮：先预占页面 HTML（原始 outer 为上界）+ 内容快照字节，再给截图/资源分剩余预算；
+      // 入口页必需字节强制保留（即使超出预算也保证入口页可打开），子页预占失败则停止后续 BFS。
+      const contentJson = contentSnapshot ? JSON.stringify(contentSnapshot) : null;
+      const contentReserveBytes = contentJson ? Buffer.byteLength(contentJson, "utf8") : 0;
+      const pageReserveBytes = Buffer.byteLength(outer, "utf8") + contentReserveBytes;
+      let budgetReserved: number | undefined;
+      if (isEntry) {
+        budget.reserveForced(pageReserveBytes);
+        budgetReserved = pageReserveBytes;
+      } else if (budget.tryReserve(pageReserveBytes)) {
+        budgetReserved = pageReserveBytes;
+      } else {
+        pageBudgetExceeded = true;
+        return null;
+      }
       // 第 107 轮：入口页原站截图；第 108 轮起每个归档页都截图（在 outer/引用收集之后
       // 冻结动画再截，避免注入的 NO_ANIM_CSS <style> 污染 outerHTML）；镜像校验逐页比对。
       const shotRel = pageNo === 1 ? entryShotRel : `shots/pages/page-${pageNo}.png`;
       const shotAbs = pageNo === 1 ? path.join(shotsDir, entryShotFile) : path.join(shotsDir, "pages", `page-${pageNo}.png`);
       let shotSaved = false;
       const extraShots: Array<{ width: number; shot: string }> = [];
+      const saveShot = async (abs: string, buf: Buffer, label: string): Promise<boolean> => {
+        if (!budget.tryReserve(buf.length)) {
+          budgetSkippedShots++;
+          warnings.push(`${label}截图跳过：达到归档总字节预算（${budget.limit} B）`);
+          return false;
+        }
+        try {
+          await writeFile(abs, buf);
+          return true;
+        } catch (e) {
+          budget.release(buf.length);
+          throw e;
+        }
+      };
       try {
         // 第 111 轮：冻结样式 → 图片 decode → 两帧 rAF 统一走 page-snapshot.ts
         await freezePageForScreenshot(page);
-        await page.screenshot({ path: shotAbs, fullPage: true, timeout: 60_000 });
-        shotSaved = true;
-        if (pageNo === 1) entryShotSaved = true;
+        const buf = await page.screenshot({ fullPage: true, timeout: 60_000 });
+        if (await saveShot(shotAbs, buf, pageNo === 1 ? "入口页" : `子页 ${targetUrl} `)) {
+          shotSaved = true;
+          if (pageNo === 1) entryShotSaved = true;
+        }
       } catch (e) {
         const who = pageNo === 1 ? "入口页" : `子页 ${targetUrl} `;
         warnings.push(`${who}截图失败（镜像校验将缺少该页原站对照）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
@@ -692,8 +746,10 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           await page.setViewportSize({ width, height });
           await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {});
           await freezePageForScreenshot(page, { injectStyle: false });
-          await page.screenshot({ path: extraAbs, fullPage: true, timeout: 60_000 });
-          extraShots.push({ width, shot: extraRel });
+          const buf = await page.screenshot({ fullPage: true, timeout: 60_000 });
+          if (await saveShot(extraAbs, buf, `额外视口 ${width}px（${targetUrl}）`)) {
+            extraShots.push({ width, shot: extraRel });
+          }
         } catch (e) {
           warnings.push(`额外视口 ${width}px 截图失败（该视口不参与校验）：${e instanceof Error ? e.message.slice(0, 80) : "未知错误"}`);
         }
@@ -714,6 +770,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         ...(shotSaved ? { shotRel } : {}),
         ...(extraShots.length > 0 ? { extraShots } : {}),
         ...(contentSnapshot ? { content: contentSnapshot } : {}),
+        ...(budgetReserved === undefined ? {} : { budgetReserved }),
       };
     };
 
@@ -788,11 +845,23 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         }
       }
       let failures = 0;
+      let budgetStopped = false;
+      let budgetSkippedCurrent = 0;
       while (pages.length < maxPages && frontier.size > 0) {
         throwIfAborted(signal);
+        if (budget.limit !== undefined && budget.remaining <= 0) {
+          budgetStopped = true;
+          break;
+        }
         const next = frontier.shift()!;
+        pageBudgetExceeded = false;
         try {
           const snap = await capturePage(next.url, false, pages.length + 1);
+          if (pageBudgetExceeded) {
+            budgetSkippedCurrent = 1;
+            budgetStopped = true;
+            break;
+          }
           if (snap) {
             pages.push(snap);
             enqueueLinks(snap.links, next.depth);
@@ -805,9 +874,17 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       }
       crawlSummary.filterSkipped = frontier.filterSkipped;
       crawlSummary.depthSkipped = frontier.depthSkipped;
-      crawlSummary.remaining = frontier.size;
-      if (frontier.size > 0) {
-        warnings.push(`达到页数上限 ${maxPages}，还有 ${frontier.size} 个站内链接未抓取（指向它们的链接会保留原站 URL）`);
+      const leftoverLinks = frontier.size + budgetSkippedCurrent;
+      crawlSummary.remaining = leftoverLinks;
+      if (leftoverLinks > 0 && pages.length >= maxPages) {
+        warnings.push(`达到页数上限 ${maxPages}，还有 ${leftoverLinks} 个站内链接未抓取（指向它们的链接会保留原站 URL）`);
+      }
+      if (budgetStopped) {
+        budgetSkippedPages = leftoverLinks;
+        warnings.push(
+          `达到归档总字节预算 ${budget.limit} B，停止继续抓取子页（${budgetSkippedPages} 个站内链接因预算未归档）` +
+            (frontier.size > 0 ? `，队列剩 ${frontier.size} 个链接` : ""),
+        );
       }
       if (frontier.filterSkipped > 0) {
         warnings.push(`include/exclude 规则过滤掉 ${frontier.filterSkipped} 个同源链接`);
@@ -816,7 +893,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         warnings.push(`超过最大深度 ${depthLimit} 跳过 ${frontier.depthSkipped} 个链接`);
       }
       log(
-        `  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${frontier.size}` +
+        `  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${leftoverLinks}` +
           (crawlSummary.sitemapSeeds > 0 ? `，sitemap 入队 ${crawlSummary.sitemapSeeds}` : ""),
       );
     }
@@ -833,13 +910,20 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
 
     throwIfAborted(signal);
     // ---- 资源图下载（external CSS + 递归依赖队列；第 110 轮抽到 archive-resources.ts）----
+    // 第 133 轮：若设了整站总字节预算，资源只能使用页面/截图预占后的剩余额度，且同时受 --max-bytes 约束
+    const assetBudget =
+      maxArchiveBytes === undefined
+        ? options.maxTotalBytes
+        : options.maxTotalBytes === undefined
+          ? Math.floor(budget.remaining)
+          : Math.min(options.maxTotalBytes, Math.floor(budget.remaining));
     const resourceResult = await downloadArchiveResources({
       siteDir,
       finalUrl,
       userAgent: ua,
       allowLoopback,
       assetLimit,
-      ...(options.maxTotalBytes === undefined ? {} : { maxTotalBytes: options.maxTotalBytes }),
+      ...(assetBudget === undefined ? {} : { maxTotalBytes: assetBudget }),
       keepScripts: options.keepScripts === true,
       cssLinks,
       inlineStyles,
@@ -852,6 +936,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const assets = resourceResult.assets;
     const cssLocalMap = resourceResult.cssLocalMap;
     const cssCount = resourceResult.cssDownloaded;
+    budget.add(resourceResult.totalBytes);
 
     log("重写引用路径（镜像路径 + 相对化）…");
     const assetMap = buildAssetMap(assets);
@@ -907,6 +992,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const full = path.join(siteDir, cssRel);
       const text = await readFile(full, "utf8").catch(() => "");
       if (!text) continue;
+      const beforeCssBytes = Buffer.byteLength(text, "utf8");
       const cr = rewriteCssText(text, cssUrl, cssRel, assetMap, failedUrlSet);
       // ⚠ 必须把 CSS 的 rewritten/keptRemote 也累加进去 —— 否则 totalRefs 含 CSS 的引用，
       // 而报告的 htmlRewritten 只有 HTML 的，会出现口径漏洞。
@@ -916,6 +1002,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       agg.keptRemote += cr.keptRemote;
       for (const u of cr.unresolved) agg.unresolved.add(u);
       await writeFile(full, cr.text, "utf8");
+      budget.adjust(Buffer.byteLength(cr.text, "utf8") - beforeCssBytes);
       cssFilesRewritten++;
     }
     if (agg.unresolved.size > 0) {
@@ -926,11 +1013,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const remoteDeps = { count: remoteDepUrls.length, urls: remoteDepUrls.slice(0, 50) };
 
     log("写出产物…");
+    const writtenPageBytes = new Map<PageCapture, number>();
     for (const p of pages) {
       const rel = pageRelMap.get(p)!;
       const file = path.join(siteDir, rel);
+      const htmlText = renderedHtml.get(p)!;
       await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, renderedHtml.get(p)!, "utf8");
+      await writeFile(file, htmlText, "utf8");
+      writtenPageBytes.set(p, Buffer.byteLength(htmlText, "utf8"));
     }
     // 第 120 轮：原站内容快照落盘（content/page-N.json，供离线内容一致性校验比对）
     const hasContent = pages.some((p) => p.content);
@@ -939,7 +1029,13 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const p = pages[i]!;
       if (!p.content) continue;
       p.contentRel = `content/page-${i + 1}.json`;
-      await writeFile(path.join(dir, p.contentRel), JSON.stringify(p.content), "utf8");
+      const contentJson = JSON.stringify(p.content);
+      await writeFile(path.join(dir, p.contentRel), contentJson, "utf8");
+      writtenPageBytes.set(p, (writtenPageBytes.get(p) ?? 0) + Buffer.byteLength(contentJson, "utf8"));
+    }
+    // 第 133 轮：页面 HTML/内容快照实际写盘后，把原始大小预占结算为实际字节
+    for (const p of pages) {
+      if (p.budgetReserved !== undefined) budget.settle(p.budgetReserved, writtenPageBytes.get(p) ?? 0);
     }
     const htmlPath = path.join(siteDir, htmlRel);
     const pagesMeta = pages.map((p) => ({
@@ -963,6 +1059,26 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       anchorsToOrigin: anchors.toOrigin,
     };
 
+    const skippedResourcesByBudget = assets.filter((a) => a.status === "skipped" && a.error === "超过总字节预算").length;
+    const byteBudget =
+      maxArchiveBytes === undefined
+        ? undefined
+        : {
+            limit: maxArchiveBytes,
+            usedBytes: budget.used,
+            skippedShots: budgetSkippedShots,
+            skippedPages: budgetSkippedPages,
+            skippedResources: skippedResourcesByBudget,
+          };
+    if (byteBudget) {
+      if (skippedResourcesByBudget > 0) {
+        warnings.push(`总字节预算不足：${skippedResourcesByBudget} 个资源未下载`);
+      }
+      if (budget.used > maxArchiveBytes!) {
+        warnings.push(`归档总字节预算 ${maxArchiveBytes} B 已超出：实际 ${budget.used} B（入口页必需内容优先保证）`);
+      }
+    }
+
     // 附加信息（Web 恢复 / 镜像校验 / serve 都要用；结构归 artifacts/types.ts 管，第 109 轮）
     const metaFile: ArchiveMetaFile = {
       sourceUrl: checked.href,
@@ -983,6 +1099,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       rewrite: rewriteSummary,
       remoteDeps,
       crawl: crawlSummary,
+      ...(byteBudget ? { byteBudget } : {}),
       note:
         "outerHTML（渲染后）+ 同域多页（maxPages>1 时）+ 每页原站截图（主视口+额外校验视口）+ 资源按原站目录结构镜像到 site/ + 引用相对化" +
         " + open Shadow DOM/adoptedStyleSheets 声明式序列化" +
@@ -1005,6 +1122,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       htmlRel,
       pages: pagesMeta,
       ...(entryShotSaved ? { entryShot: entryShotRel } : {}),
+      ...(byteBudget ? { byteBudget } : {}),
       warnings,
     };
   } finally {

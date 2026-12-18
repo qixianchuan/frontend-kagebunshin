@@ -133,6 +133,8 @@ export interface ArchiveRequest {
   assetLimit?: number;
   /** 第 124 轮：归档资源总字节预算（CSS+资源写盘总大小） */
   maxTotalBytes?: number;
+  /** 第 133 轮：整站归档总字节预算（覆盖截图/内容快照/页面 HTML/资源） */
+  maxArchiveBytes?: number;
   /** 同域多页抓取上限（默认 1 = 只抓入口页；第 103 轮） */
   maxPages?: number;
   /** 第 121 轮：include/exclude 路径正则、最大深度、sitemap 候选、取消信号 */
@@ -167,6 +169,7 @@ export async function runArchive(req: ArchiveRequest): Promise<ArchiveResult> {
     ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
     ...(req.assetLimit === undefined ? {} : { assetLimit: req.assetLimit }),
     ...(req.maxTotalBytes === undefined ? {} : { maxTotalBytes: req.maxTotalBytes }),
+    ...(req.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: req.maxArchiveBytes }),
     ...(req.maxPages === undefined ? {} : { maxPages: req.maxPages }),
     ...(req.includePaths === undefined ? {} : { includePaths: req.includePaths }),
     ...(req.excludePaths === undefined ? {} : { excludePaths: req.excludePaths }),

@@ -49,6 +49,7 @@ npm run kage -- archive <url> [options]
 | `--keep-query` | off | Dedupe/navigation-localization distinguishes query strings (`origin+pathname+search`); since round 130 parameters are sorted by name (stable for duplicate keys) before comparison, and since round 132 sitemap candidates use the same page identity key for query-aware dedupe. Default dedupes by `origin+pathname` and ignores query |
 | `--ignore-query-params <names>` | — | Round 130: under `--keep-query`, ignore comma-separated query parameter names before identity comparison and navigation localization; exact names or trailing-`*` prefix patterns (`utm_*,spm`); each ≤100 chars, max 50 patterns; no lone `*` or inner wildcard; recorded in `archive.meta.json` → `crawl.ignoredQueryParams`. Round 131: requires `--keep-query`; passing it alone exits 1 with `--ignore-query-params 需要与 --keep-query 一起使用` before any preflight request |
 | `--max-bytes <size>` | unlimited | Total **written** bytes budget for CSS + resources (`10MB`, `512KB`, `1048576`; 1024-based, decimal floor). Overflow resources become `skipped` / `超过总字节预算` and fail the resource gate |
+| `--max-archive-bytes <size>` | unlimited | Round 133: whole-archive written-bytes budget covering `shots/ + content/ + site/` (screenshots, content snapshots, page HTML, CSS/resources; excludes `archive.meta.json` and verify reports). Positive integer bytes (`50MB`, `2GB`, `1048576`; 1024-based). Entry-page HTML/content are always preserved; optional output is skipped by remaining budget with warnings and `byteBudget` metadata (`limit`, `usedBytes`, `skippedShots`, `skippedPages`, `skippedResources`). With `--max-bytes` both caps apply to resources |
 | `--keep-scripts` | off (scripts frozen) | Keep original `<script>` and inline `on*` handlers. May double-inject; remote APIs/login still do not work |
 | `--verify-viewports <list\|off>` | `375` | Extra viewport widths captured and verified for every archived page, comma-separated (e.g. `375,768`); `off`/`none` disables |
 | `--content-threshold <0-100>` | `95` | Visible-text similarity threshold for the mirror content gate |
@@ -112,6 +113,9 @@ npm run kage -- archive https://docs.example.com/ --pages 10 --include "^/guide/
 
 # Resource budget and stricter text threshold
 npm run kage -- archive https://example.com/ --max-bytes 20MB --content-threshold 97 --verify-viewports 375,768
+
+# Whole-archive budget: cap screenshots + content + HTML + resources
+npm run kage -- archive https://example.com/ --pages 5 --max-archive-bytes 50MB
 
 # Compare two runs and ignore beacon/version query noise
 npm run kage -- compare job-a job-b --ignore-asset "hm\.gif|cdnversion=" --json

@@ -209,18 +209,18 @@ function parseIgnoreQueryParams(value: string): string[] {
   }
 }
 
-/** 第 124 轮：解析 --max-bytes（字节预算，支持 B/KB/MB/GB 后缀，按 1024 进制） */
-function parseMaxBytes(value: string): number {
+/** 解析字节预算（支持 B/KB/MB/GB 后缀，按 1024 进制）；flag 用于报错与示例 */
+function parseMaxBytes(value: string, flag = "--max-bytes"): number {
   if (value === "true" || value.trim() === "") {
-    throw new Error("--max-bytes 需要字节大小，例如 10MB / 512KB / 1048576");
+    throw new Error(`${flag} 需要字节大小，例如 10MB / 512KB / 1048576`);
   }
   const m = /^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i.exec(value.trim());
-  if (!m?.[1]) throw new Error(`--max-bytes 格式错误：${value}（示例：10MB / 512KB / 1048576）`);
+  if (!m?.[1]) throw new Error(`${flag} 格式错误：${value}（示例：10MB / 512KB / 1048576）`);
   const unit = (m[2] ?? "B").toUpperCase();
   const mult = unit === "GB" ? 1024 ** 3 : unit === "MB" ? 1024 ** 2 : unit === "KB" ? 1024 : 1;
   const bytes = Math.floor(Number(m[1]) * mult);
   if (!Number.isSafeInteger(bytes) || bytes <= 0) {
-    throw new Error(`--max-bytes 必须为正整数且不超过安全整数：${value}`);
+    throw new Error(`${flag} 必须为正整数且不超过安全整数：${value}`);
   }
   return bytes;
 }
@@ -373,6 +373,7 @@ kage — 前端影分身之术 CLI
   --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query；keepQuery 下参数按名排序比较）
   --ignore-query-params <names>  keepQuery 下忽略的 query 参数（逗号分隔，精确名或末尾 * 通配，如 utm_*,spm）
   --max-bytes <size> archive 资源总字节预算（CSS+资源写盘总大小，如 10MB / 512KB；超出记 skipped=超过总字节预算）
+  --max-archive-bytes <size> archive 整站归档总字节预算（截图+内容快照+页面 HTML+资源，如 50MB / 2GB；入口页必需内容优先，超出跳过可选内容并告警）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --json             compare 以 JSON 输出完整对比报告（含逐页/逐资源增删改）
   --ignore-asset <regex> compare 忽略匹配的资源 URL（不区分大小写；滤掉 hm.gif?rnd= 等埋点噪声，可多选写 a|b）
@@ -557,6 +558,10 @@ async function main(): Promise<void> {
       throw new Error("--ignore-query-params 需要与 --keep-query 一起使用");
     }
     const maxBytesArg = flags["max-bytes"] === undefined ? undefined : parseMaxBytes(flags["max-bytes"]);
+    const maxArchiveBytesArg =
+      flags["max-archive-bytes"] === undefined
+        ? undefined
+        : parseMaxBytes(flags["max-archive-bytes"], "--max-archive-bytes");
     const verifyViewportsArg = flags["no-verify"]
       ? []
       : flags["verify-viewports"] === undefined
@@ -580,6 +585,7 @@ async function main(): Promise<void> {
       ...(flags["keep-query"] ? { keepQuery: true } : {}),
       ...(ignoreQueryParamsArg === undefined ? {} : { ignoreQueryParams: ignoreQueryParamsArg }),
       ...(maxBytesArg === undefined ? {} : { maxTotalBytes: maxBytesArg }),
+      ...(maxArchiveBytesArg === undefined ? {} : { maxArchiveBytes: maxArchiveBytesArg }),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       ...(verifyViewportsArg === undefined ? {} : { verifyViewports: verifyViewportsArg }),
       onProgress: (msg) => console.log(`  · ${msg}`),
@@ -595,6 +601,12 @@ async function main(): Promise<void> {
     const okA = out.assets.filter((a) => a.status === "ok").length;
     const failA = out.assets.filter((a) => a.status === "fail").length;
     console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);
+    if (out.byteBudget) {
+      const bb = out.byteBudget;
+      console.log(
+        `  总字节预算 ${bb.limit} B：已用 ${bb.usedBytes} B，跳过截图 ${bb.skippedShots} 张 / 子页 ${bb.skippedPages} 页 / 资源 ${bb.skippedResources} 个`,
+      );
+    }
     // 必须报「一共扫了多少」+「其中多少是本想抓但抓失败的」：
     // 只报「本地化 / 保留远程」时，0/0 与 30/0 看不出区别（gate-case-design §3.1）。
     const rw = out.rewrite;
