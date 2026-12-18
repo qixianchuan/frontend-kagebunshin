@@ -73,6 +73,23 @@
     </form>
 
     <div class="error-box" id="url-error" role="alert" hidden></div>
+    <!-- 第 137 轮：任务级预算（可选）。留空 = 用服务端配置；填 0 也等同于不覆盖，
+         避免用户误以为「0 = 不限制」而把整次归档写成空站点。 -->
+    <details class="adv" id="adv-box">
+      <summary>高级选项（预算，可选）</summary>
+      <div class="adv-grid">
+        <label class="adv-field" for="budget-total">
+          <span>整站预算（MB）</span>
+          <input id="budget-total" type="number" min="0" step="1" inputmode="numeric" placeholder="不限">
+          <small>页面 HTML/截图/内容快照/资源都算在内</small>
+        </label>
+        <label class="adv-field" for="budget-assets">
+          <span>资源预算（MB）</span>
+          <input id="budget-assets" type="number" min="0" step="1" inputmode="numeric" placeholder="不限">
+          <small>只算 CSS/图片/字体等资源写盘体积</small>
+        </label>
+      </div>
+    </details>
     <div class="tips">
       <div><span class="yes" aria-hidden="true">✓</span> 适合文档、文章和官网展示页</div>
       <div><span class="no" aria-hidden="true">—</span> 不保留登录、支付和表单后端</div>

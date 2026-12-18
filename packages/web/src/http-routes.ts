@@ -37,6 +37,25 @@ export interface HttpRouteDeps {
   writeSse: (res: ServerResponse, seq: number, payload: unknown) => void;
 }
 
+/**
+ * 第 137 轮：解析任务级预算字段（字节）。
+ *
+ * 口径与 CLI 对齐：只接受整数，范围 0~MAX_SAFE_INTEGER；`0`/缺省/null 都表示
+ * 「不覆盖服务端配置」（而不是把预算设成 0 —— 那会让整次归档什么都不写）。
+ * 传 `"1024"` 这样的数字字符串也接受，方便调用方从表单/查询串直接透传。
+ */
+function parseBudgetField(
+  raw: unknown,
+  name: string,
+): { ok: true; value?: number } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true };
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > Number.MAX_SAFE_INTEGER) {
+    return { ok: false, error: `${name} 必须是 0 或正整数（字节）` };
+  }
+  return { ok: true, ...(n > 0 ? { value: n } : {}) };
+}
+
 export async function handleRequest(req: IncomingMessage, res: ServerResponse, deps: HttpRouteDeps): Promise<void> {
   const { jobs, subscribers, jobsRoot, outDirName, emit, snapshot, makeJobId, resolveJobDir, evictOldJobs, startPipeline, writeSse } = deps;
 
@@ -52,9 +71,9 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
   // ---- POST /api/jobs 新建任务并启动 ----
   if (req.method === "POST" && p === "/api/jobs") {
     const rawBody = await readBody(req);
-    let body: { url?: string; mode?: string };
+    let body: { url?: string; mode?: string; maxArchiveBytes?: unknown; maxTotalBytes?: unknown };
     try {
-      body = JSON.parse(rawBody || "{}") as { url?: string; mode?: string };
+      body = JSON.parse(rawBody || "{}") as typeof body;
     } catch {
       return sendJson(res, 400, { error: "请求体不是合法 JSON" });
     }
@@ -62,6 +81,11 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     if (body.mode !== undefined && body.mode !== "archive" && body.mode !== "rebuild") {
       return sendJson(res, 400, { error: "mode 只接受 archive 或 rebuild" });
     }
+    // 第 137 轮：任务级预算（0/缺省 = 用服务端配置），非法值必须在建任务之前挡下
+    const budgetArchive = parseBudgetField(body.maxArchiveBytes, "maxArchiveBytes");
+    if (!budgetArchive.ok) return sendJson(res, 400, { error: budgetArchive.error });
+    const budgetTotal = parseBudgetField(body.maxTotalBytes, "maxTotalBytes");
+    if (!budgetTotal.ok) return sendJson(res, 400, { error: budgetTotal.error });
     const mode: JobMode = body.mode === "rebuild" ? "rebuild" : "archive";
     const url = (body.url ?? "").trim();
     if (!url) return sendJson(res, 400, { error: "缺少 url" });
@@ -70,14 +94,27 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     if (!checked.ok) return sendJson(res, 400, { error: checked.reason ?? "URL 不可用" });
 
     const id = makeJobId(checked.href);
-    const job: Job = { ...createJob(id, checked.href), mode, events: [], running: false };
+    const job: Job = {
+      ...createJob(id, checked.href),
+      mode,
+      events: [],
+      running: false,
+      ...(budgetArchive.value === undefined ? {} : { maxArchiveBytes: budgetArchive.value }),
+      ...(budgetTotal.value === undefined ? {} : { maxTotalBytes: budgetTotal.value }),
+    };
     job.jobDir = path.join(jobsRoot, id);
     jobs.set(id, job);
     evictOldJobs();
     emit(job);
     // 异步启动，不阻塞响应
     startPipeline(job);
-    return sendJson(res, 201, { id, status: job.status, mode });
+    return sendJson(res, 201, {
+      id,
+      status: job.status,
+      mode,
+      ...(job.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: job.maxArchiveBytes }),
+      ...(job.maxTotalBytes === undefined ? {} : { maxTotalBytes: job.maxTotalBytes }),
+    });
   }
 
   // ---- GET /api/jobs 列表 ----

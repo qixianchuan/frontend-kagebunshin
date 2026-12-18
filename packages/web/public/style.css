@@ -555,6 +555,25 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   font-size: 12.5px;
 }
 .tips > div { display: flex; align-items: baseline; gap: 8px; }
+
+/* 第 137 轮：任务级预算（可选）。默认折叠，避免首屏多出四个数字框。 */
+.adv { margin-top: 14px; color: var(--muted); font-size: 12.5px; }
+.adv > summary { cursor: pointer; user-select: none; width: fit-content; }
+.adv > summary:hover { color: var(--text); }
+.adv-grid { display: grid; gap: 10px; margin-top: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.adv-field { display: grid; gap: 4px; }
+.adv-field > span { color: var(--text); font-size: 12.5px; }
+.adv-field > small { line-height: 1.5; }
+.adv-field > input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, .03);
+  color: var(--text);
+  font: inherit;
+}
+.adv-field > input:focus { outline: none; border-color: var(--jade); box-shadow: 0 0 0 3px var(--jade-dim); }
+.adv-field > input:disabled { opacity: .55; cursor: not-allowed; }
 .yes { color: var(--jade); font-weight: 700; }
 .no { color: #7c8794; font-weight: 700; }
 

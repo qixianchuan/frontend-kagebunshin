@@ -44,6 +44,13 @@ export interface JobState {
   url: string;
   /** 缺省视为 rebuild（兼容旧任务与旧调用方）；第 102 轮起 Web 新建默认 archive */
   mode?: JobMode;
+  /**
+   * 第 137 轮：任务级整站总字节预算（字节，缺省 = 用服务端配置；对应 core `archive.maxArchiveBytes`）。
+   * 只接受正整数：0 与缺省等价，都表示「不覆盖服务端配置」。
+   */
+  maxArchiveBytes?: number;
+  /** 第 137 轮：任务级资源总字节预算（字节，缺省 = 用服务端配置；对应 core `archive.maxTotalBytes`） */
+  maxTotalBytes?: number;
   status: JobStatus;
   /** 单调递增，SSE 用它做断线重连后的增量拉取（Last-Event-ID） */
   seq: number;

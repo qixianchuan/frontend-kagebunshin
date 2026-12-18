@@ -492,7 +492,23 @@
     $("start-btn").disabled = $("use-example").disabled = pending;
     $("act-retry").disabled = $("act-fallback").disabled = pending;
     $("url-input").readOnly = pending;
+    var budgetTotal = $("budget-total");
+    var budgetAssets = $("budget-assets");
+    if (budgetTotal) budgetTotal.disabled = pending;
+    if (budgetAssets) budgetAssets.disabled = pending;
     Array.prototype.forEach.call(document.querySelectorAll('input[name="job-mode"]'), function (r) { r.disabled = pending; });
+  }
+
+  /** 第 137 轮：把「MB」输入框读成字节；空/0/非法都返回 undefined（= 用服务端配置） */
+  function budgetBytes(id) {
+    var el = $(id);
+    if (!el) return undefined;
+    var raw = String(el.value || "").trim();
+    if (!raw) return undefined;
+    var mb = Number(raw);
+    if (!isFinite(mb) || mb <= 0) return undefined;
+    var bytes = Math.round(mb * 1024 * 1024);
+    return bytes > 0 ? bytes : undefined;
   }
 
   /** 提交任务（表单与「重试」共用） */
@@ -506,10 +522,15 @@
     var picked = document.querySelector('input[name="job-mode"]:checked');
     var chosen = mode || (picked && picked.value) || "archive";
     var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
+    var budgetArchive = budgetBytes("budget-total");
+    var budgetAssets = budgetBytes("budget-assets");
+    var payload = { url: url, mode: chosen };
+    if (budgetArchive !== undefined) payload.maxArchiveBytes = budgetArchive;
+    if (budgetAssets !== undefined) payload.maxTotalBytes = budgetAssets;
     return fetch("/api/jobs", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: url, mode: chosen }),
+      body: JSON.stringify(payload),
       signal: signal,
     })
       .then(function (res) {

@@ -1,3 +1,4 @@
+import { classifyAssetError } from "../util/asset-error";
 import type { ArchiveByteBudgetSummary, ArchiveGateSummary, MirrorVerifyReport } from "./types";
 
 /**
@@ -14,7 +15,7 @@ import type { ArchiveByteBudgetSummary, ArchiveGateSummary, MirrorVerifyReport }
 export function summarizeArchive(
   res: {
     htmlRel: string;
-    assets: ReadonlyArray<{ status: string }>;
+    assets: ReadonlyArray<{ status: string; url?: string; error?: string }>;
     rewrite: ArchiveSummaryInput["rewrite"];
     warnings: readonly string[];
     pages?: readonly unknown[];
@@ -27,10 +28,16 @@ export function summarizeArchive(
   const assetsOk = res.assets.filter((a) => a.status === "ok").length;
   const assetsFail = res.assets.filter((a) => a.status === "fail").length;
   const assetsSkipped = res.assets.filter((a) => a.status === "skipped").length;
+  // 第 137 轮：浏览器自动请求的 /favicon.ico 遇到源站 404/403，不能把整站判成「副本不完整」。
+  // 实测一个只有 h1 + 一段文字的最小站点，HTML/CSS/画面全部正常，门禁却红在 favicon 上；
+  // 大量真实站点（尤其内网文档站）本来就没有站点图标，这种误报会让门禁彻底失去信号。
+  // 只放行「外部失败（4xx，除 408/429）+ URL 路径就是 /favicon.ico」，其余失败照旧判红。
+  const autoFaviconFails = res.assets.filter(isAutoFaviconFailure).length;
+  const gateAssetFails = Math.max(0, assetsFail - autoFaviconFails);
   const failures: string[] = [];
-  if (assetsFail > 0 || res.rewrite.failedDownload > 0) {
+  if (gateAssetFails > 0 || res.rewrite.failedDownload > 0) {
     failures.push(
-      `资源下载失败：${Math.max(assetsFail, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`,
+      `资源下载失败：${Math.max(gateAssetFails, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`,
     );
   }
   if (assetsSkipped > 0) failures.push(`超过资源上限被跳过：${assetsSkipped} 个，副本不完整`);
@@ -98,9 +105,25 @@ export function summarizeArchive(
           }
         : {}),
       ...(res.byteBudget ? { byteBudget: res.byteBudget } : {}),
-      warnings: res.warnings.slice(0, 20),
+      warnings: [
+        ...res.warnings,
+        ...(autoFaviconFails > 0
+          ? [`源站缺少 favicon（${autoFaviconFails} 个 4xx），未计入完整性门禁`]
+          : []),
+      ].slice(0, 20),
     },
   };
+}
+
+/** 自动化请求的站点图标失败（浏览器默认请求 /favicon.ico，页面通常没有显式引用） */
+function isAutoFaviconFailure(a: { status: string; url?: string; error?: string }): boolean {
+  if (a.status !== "fail" || !a.url) return false;
+  if (classifyAssetError(a.error) !== "external") return false;
+  try {
+    return /\/favicon\.ico$/i.test(new URL(a.url).pathname);
+  } catch {
+    return false;
+  }
 }
 
 interface ArchiveSummaryInput {

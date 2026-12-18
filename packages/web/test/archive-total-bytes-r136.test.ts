@@ -13,8 +13,11 @@ describe("第 136 轮：Web 整站预算透传到归档请求", () => {
   it("job-runner 把 archiveMaxArchiveBytes 透传为 maxArchiveBytes（未配置时不传）", () => {
     const src = readFileSync(path.resolve(__dirname, "../src/job-runner.ts"), "utf8");
     expect(src).toMatch(/archiveMaxArchiveBytes\?: number/);
+    // 第 137 轮起改由 resolveArchiveBudgets 统一做「任务级 > 服务端配置」的回落，
+    // 这里改为守住「请求参数确实来自预算解析结果」而不是原来的内联三元表达式。
+    expect(src).toMatch(/export function resolveArchiveBudgets\(/);
     expect(src).toMatch(
-      /\.\.\.\(cfg\.archiveMaxArchiveBytes === undefined \? \{\} : \{ maxArchiveBytes: cfg\.archiveMaxArchiveBytes \}\)/,
+      /\.\.\.\(budgets\.maxArchiveBytes === undefined \? \{\} : \{ maxArchiveBytes: budgets\.maxArchiveBytes \}\)/,
     );
   });
 

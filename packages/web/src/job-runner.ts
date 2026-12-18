@@ -79,6 +79,24 @@ export function artifactRel(jobDir: string, filePath: string): string {
   return path.relative(jobDir, filePath).replace(/\\/g, "/");
 }
 
+/**
+ * 第 137 轮：预算优先级 = 任务级参数 > 服务端配置 > 不限。
+ *
+ * 任务级只存正整数（0 在路由层就折成「未设置」），所以这里用 `??` 而不是 `||`：
+ * 后者会把「配置里明确写了 0」和「没写」混为一谈。
+ */
+export function resolveArchiveBudgets(
+  job: Pick<RunnableJob, "maxArchiveBytes" | "maxTotalBytes">,
+  cfg: Pick<JobRunnerConfig, "archiveMaxArchiveBytes" | "archiveMaxTotalBytes">,
+): { maxArchiveBytes?: number; maxTotalBytes?: number } {
+  const maxArchiveBytes = job.maxArchiveBytes ?? cfg.archiveMaxArchiveBytes;
+  const maxTotalBytes = job.maxTotalBytes ?? cfg.archiveMaxTotalBytes;
+  return {
+    ...(maxArchiveBytes === undefined ? {} : { maxArchiveBytes }),
+    ...(maxTotalBytes === undefined ? {} : { maxTotalBytes }),
+  };
+}
+
 /** 从 report.json 里读保真度（d5 之后才有，可能不存在） */
 async function readFidelity(jobDir: string, outDirName: string): Promise<number | null> {
   try {
@@ -148,6 +166,8 @@ export async function runPipeline<J extends RunnableJob>(
     // 原样存档原站渲染后的 DOM + CSS/JS/资源，不重建、不蒸馏；适合「一个 URL 拿下来就能用」。
     if (archiveMode) {
       let lastProgress = "";
+      // 第 137 轮：预算优先级 = 任务级参数 > 服务端配置 > 不限（见 resolveArchiveBudgets）。
+      const budgets = resolveArchiveBudgets(job, cfg);
       const arc = await runArchive({
         url: job.url,
         outRoot: cfg.jobsRoot,
@@ -156,8 +176,8 @@ export async function runPipeline<J extends RunnableJob>(
         allowLoopback: cfg.allowLoopback,
         maxPages: cfg.archiveMaxPages,
         assetLimit: cfg.archiveAssetLimit,
-        ...(cfg.archiveMaxTotalBytes === undefined ? {} : { maxTotalBytes: cfg.archiveMaxTotalBytes }),
-      ...(cfg.archiveMaxArchiveBytes === undefined ? {} : { maxArchiveBytes: cfg.archiveMaxArchiveBytes }),
+        ...(budgets.maxTotalBytes === undefined ? {} : { maxTotalBytes: budgets.maxTotalBytes }),
+        ...(budgets.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: budgets.maxArchiveBytes }),
         signal,
         onProgress: (msg) => {
           const clean = msg.replace(/\s+/g, " ").trim().slice(0, 120);

@@ -279,6 +279,52 @@ async function fetchOne(
 }
 
 /**
+ * 单次抓取 external CSS（第 137 轮从 downloadArchiveResources 内联块抽出）。
+ *
+ * 计时器覆盖「响应头 + 响应体」，在 finally 里清理；`signal` 被外部取消时抛 `abortError()`，
+ * 其余失败（超时/连接重置/HTTP 状态/预算）都收敛成结果对象，交给调用方决定是否重试。
+ * 预算不足（`skipped`）不是失败，调用方要记 skipped 而不是 fail。
+ */
+async function fetchCssAttempt(
+  href: string,
+  referer: string,
+  ua: string,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  maxBytes: number | undefined,
+): Promise<{ ok: true; text: string } | { ok: false; error: string; skipped?: boolean }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onAbort = (): void => ctrl.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const res = await fetch(href, { headers: { "User-Agent": ua, Referer: referer }, signal: ctrl.signal });
+    if (signal?.aborted) throw abortError();
+    if (!res.ok) {
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* 忽略 */
+      }
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
+    const read = await readResponseWithLimit(res, maxBytes);
+    if (signal?.aborted) throw abortError();
+    if (!read.ok) {
+      if (read.budgetExceeded) return { ok: false, skipped: true, error: "超过总字节预算" };
+      return { ok: false, error: read.error };
+    }
+    return { ok: true, text: read.buf.toString("utf8") };
+  } catch (e) {
+    if (signal?.aborted) throw abortError();
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 120) : String(e) };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
  * 把素材写到 `siteDir/rel`，**失败不抛**（返回结果对象）。
  *
  * 为什么单独抽出来：一个素材的写盘失败（路径过长、权限、盘满）不该让整次归档中断 ——
@@ -312,6 +358,7 @@ export async function writeAssetSafely(
  *
  * 行为与第 107 轮一致：
  * - CSS 先单独抓取并写盘（失败/空响应记 fail + warning），其内部 url()/@import 进入队列；
+ *   第 137 轮起 CSS 抓取也最多瞬时重试 1 次（只对超时/连接重置/5xx/408/429）；
  * - 队列按 URL 去重；默认冻结脚本时跳过 `kind === "script"`；
  * - 每资源最多瞬时重试 1 次；单素材写盘失败不中断整次归档；
  * - 超过 assetLimit 的任务记 skipped（门禁会判副本不完整）；
@@ -365,64 +412,61 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
       continue;
     }
-    const ctrl = new AbortController();
-    // 第 134 轮起该计时器覆盖「响应头 + 响应体」（finally 才清理），慢链路的大体积 CSS 可能新出现超时；
-    // 第 136 轮确认保留该语义：CSS 路径不做瞬时重试，超时按 fail 记录（边界见 docs/132）。
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    const onAbort = (): void => ctrl.abort();
-    signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-      const res = await fetch(href, { headers: { "User-Agent": ua, Referer: finalUrl }, signal: ctrl.signal });
-      if (signal?.aborted) throw abortError();
-      if (!res.ok) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          /* 忽略 */
-        }
-        warnings.push(`CSS 抓取失败 HTTP ${res.status}：${href}`);
-        assets.push({ url: href, kind: "style", status: "fail", error: `HTTP ${res.status}` });
-        continue;
-      }
-      const read = await readResponseWithLimit(res, remaining);
-      if (signal?.aborted) throw abortError();
-      if (!read.ok) {
-        if (read.budgetExceeded) {
-          warnings.push(`CSS 跳过（超出${budgetNote}）：${href}`);
-          assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
-          continue;
-        }
-        throw new Error(read.error);
-      }
-      const text = read.buf.toString("utf8");
-      if (!text) {
-        // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
-        warnings.push(`CSS 空响应，跳过：${href}`);
-        assets.push({ url: href, kind: "style", status: "fail", error: "空响应" });
-        continue;
-      }
-      const cssBytes = Buffer.byteLength(text, "utf8");
-      if (maxTotalBytes !== undefined && totalBytes + cssBytes > maxTotalBytes) {
+    // 第 137 轮：CSS 抓取补一次瞬时重试（与资源下载 `fetchOne` 同一套分类）。
+    // 起因（第 136 轮评审 R134-3）：第 134 轮起计时器覆盖「响应头 + 响应体」，慢链路上的大体积 CSS
+    // 比过去更容易撞 15s 上限，而 CSS 路径原本没有重试 —— 一次网络抖动就固化成「整站样式全丢」。
+    // 只重试瞬时失败（超时/连接重置/5xx/408/429）；404/403、策略拒绝与预算跳过都不重试。
+    let css: { ok: true; text: string } | { ok: false; error: string; skipped?: boolean } = { ok: false, error: "未执行" };
+    const cssAttempts = 2;
+    for (let attempt = 1; attempt <= cssAttempts; attempt++) {
+      throwIfAborted(signal);
+      css = await fetchCssAttempt(href, finalUrl, ua, 15000, signal, remaining);
+      if (css.ok || css.skipped) break;
+      if (!isRetryableAssetError(css.error)) break;
+      if (attempt < cssAttempts) await new Promise((res) => setTimeout(res, 300 * attempt));
+    }
+    if (!css.ok) {
+      if (css.skipped) {
         warnings.push(`CSS 跳过（超出${budgetNote}）：${href}`);
         assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
-        continue;
+      } else if (css.error.startsWith("HTTP ")) {
+        // 文案保持第 124 轮起的「CSS 抓取失败 HTTP 404：href」格式（测试与文档按此检索）
+        warnings.push(`CSS 抓取失败 ${css.error}：${href}`);
+        assets.push({ url: href, kind: "style", status: "fail", error: css.error });
+      } else {
+        warnings.push(`CSS 抓取异常（${href}）：${css.error}`);
+        assets.push({ url: href, kind: "style", status: "fail", error: css.error });
       }
-      cssDownloaded++;
-      cssExtraRefs.push(...cssResourceRefs(text, href));
-      const rel = localRelFor(href);
-      cssLocalMap[href] = rel;
+      continue;
+    }
+    const text = css.text;
+    if (!text) {
+      // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
+      warnings.push(`CSS 空响应，跳过：${href}`);
+      assets.push({ url: href, kind: "style", status: "fail", error: "空响应" });
+      continue;
+    }
+    const cssBytes = Buffer.byteLength(text, "utf8");
+    if (maxTotalBytes !== undefined && totalBytes + cssBytes > maxTotalBytes) {
+      warnings.push(`CSS 跳过（超出${budgetNote}）：${href}`);
+      assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
+      continue;
+    }
+    cssDownloaded++;
+    cssExtraRefs.push(...cssResourceRefs(text, href));
+    const rel = localRelFor(href);
+    cssLocalMap[href] = rel;
+    try {
       await mkdir(path.dirname(path.join(siteDir, rel)), { recursive: true });
       await writeFile(path.join(siteDir, rel), text, "utf8");
-      totalBytes += cssBytes;
-      assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: cssBytes });
     } catch (e) {
       if (signal?.aborted) throw abortError();
       warnings.push(`CSS 抓取异常（${href}）：${e instanceof Error ? e.message.slice(0, 80) : ""}`);
       assets.push({ url: href, kind: "style", status: "fail", error: e instanceof Error ? e.message.slice(0, 80) : "异常" });
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      continue;
     }
+    totalBytes += cssBytes;
+    assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: cssBytes });
   }
 
   // inline <style> 里的 url() 也要下（每段用所在页面 URL 作 base）
