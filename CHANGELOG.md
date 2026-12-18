@@ -5,6 +5,13 @@
 
 ---
 
+## 第 134 轮：归档资源预算流式早停与 Content-Length 预判
+
+- 背景：第 124 轮 `--max-bytes` 与第 133 轮 `--max-archive-bytes` 虽限制了写盘字节，但 `capture/archive-resources.ts` 在判断单资源是否超预算前仍先 `res.arrayBuffer()`/`res.text()` 读完整个响应体，预算剩几 KB 时遇到大文件也会整包下载进内存；external CSS 在拿到响应头后即清理超时定时器；`fetchAttempt`/CSS catch 把 `isAbortError(e)` 一律 `throw abortError()`，本机 15s 超时触发的 AbortError 会误当协作取消中断整次归档。
+- 源码：`capture/archive-resources.ts`（451→542 行）新增导出 `LimitedReadResult` 与 `readResponseWithLimit(res, maxBytes?)`：`Content-Length` 声明超预算时不触碰 body 返回 `{ ok:false, budgetExceeded:true, declaredBytes }`；无长度或偏小时用 `res.body.getReader()` 分块累计，超限立即 `await reader.cancel()`；恰好等于预算允许，未设预算退回完整读取，无 body 时兼容 arrayBuffer；`fetchAttempt`/`fetchOne` 新增 `maxBytes?`，预算不足映射为 `skipped:true`/`超过总字节预算` 且不重试；资源 worker 每次按 `max(0, maxTotalBytes - totalBytes)` 传单次上限，`r.skipped` 直接记 skipped 不写盘；external CSS 抓取前计算剩余预算（≤0 直接跳过不发请求），响应体改走 `readResponseWithLimit`，超时定时器延后到 `finally` 覆盖 body 读取；catch 只在外部 `signal?.aborted` 时 `throw abortError()`，本机超时/流 AbortError 按普通错误记录并继续既有瞬时重试规则。
+- 测试：新增 `packages/core/test/archive-stream-abort-r134.test.ts` 4 条（`readResponseWithLimit` Content-Length 预检不读 body / 分块超限 cancel / 恰好等于预算 / 无预算；本地 serve 64KB `big.png` 在预算 4 下 skipped 不写盘而 4B `small.png` 成功；external CSS 超预算 skipped+warning 不写盘；无 Content-Length mock 40B 流预算 8 下 cancel 且不重试、持续 AbortError 记 fail 不抛取消）；定向 `archive-stream-abort-r134.test.ts` 4 + `archive-resources.test.ts` 7 通过；`typecheck:all` 绿；全量 **1135 条 / 108 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/132-第134轮归档资源预算流式早停与Content-Length预判.md`（编号文档 131→132 篇，源文件 84 个不变）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 对应页（README/usage/cli-reference/artifacts/limitations/architecture/development/real-site-test/release-history/troubleshooting）。
+
 ## 第 133 轮：整站归档总字节预算（maxArchiveBytes / --max-archive-bytes）
 
 - 背景：第 124 轮 `--max-bytes` / `maxTotalBytes` 只限制 CSS + 资源写盘，不覆盖截图、内容快照和页面 HTML；`docs/116` 后续项列着「整站（含页面 HTML/截图）总字节预算」。
@@ -663,6 +670,7 @@
 | 132 | `fix(第131轮): code review 修复（删除死类型+参数校验先于mkdir/preflight+ignoreQueryParams必须keepQuery）` | 代码+文档 | `129` | 删除未使用 `NormalizeQueryOptions`；`archive()` 参数校验先于建任务目录；`ignoreQueryParams`/`--ignore-query-params` 必须配 `keepQuery`/`--keep-query` 否则报错；CLI archive 本地参数校验提前到网络预检前；1121 条/105 文件；文档 129 篇 |
 | 133 | `feat(第132轮): 统一页面身份键+多页BFS抽离page-frontier+sitemap查询去重` | 代码+文档 | `130` | 新增 `pageIdentityKey`（公共导出）；`capture/page-frontier.ts` 抽离多页队列/去重/过滤/深度计数；`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams` 同键去重；`archive.ts` 1054→1016 行；1126 条/106 文件；文档 130 篇 |
 | 134 | `feat(第133轮): 整站归档总字节预算(maxArchiveBytes/--max-archive-bytes)+byteBudget摘要` | 代码+文档 | `131` | 新增 `util/bytes.ts` 预算追踪器；archive 覆盖截图/内容快照/HTML/资源总预算（入口页优先）；CLI `--max-archive-bytes` 与 `archive.meta.json`/返回值 `byteBudget`；`archive.ts` 1016→1134 行；1131 条/107 文件；文档 131 篇 |
+| 135 | `feat(第134轮): 归档资源预算流式早停(Content-Length预判+流式cancel)+超时AbortError语义修复` | 代码+文档 | `132` | `readResponseWithLimit` 按剩余预算 Content-Length 预检与分块 cancel，资源队列/external CSS 接入；超时 AbortError 不再误当协作取消；`archive-resources.ts` 451→542 行；1135 条/108 文件；文档 132 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -674,6 +682,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-18 · 第 134 轮（归档资源预算流式早停）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1131 条 / 107 文件 | **1135 条 / 108 文件** | 新增 `archive-stream-abort-r134.test.ts` 4 条；新增测试文件 1 个；定向与全量实测 |
+| 编号文档篇数 | 131 篇（01~131） | **132 篇（01~132）** | 新增 `docs/132-第134轮归档资源预算流式早停与Content-Length预判.md`；README/docs/README 篇数声明同步 |
+| 归档资源预算读取 | 判断单资源是否超预算前仍 `arrayBuffer()`/`text()` 读完整个响应体；CSS 拿头后即清超时定时器 | **`readResponseWithLimit` 按剩余预算做 `Content-Length` 预检（超限不读 body）与分块累计（超限立即 `reader.cancel()`）；资源队列与 external CSS 均按剩余预算传单次上限，超预算 skipped 不重试；CSS 超时覆盖 body 读取** | `capture/archive-resources.ts` 451→542 行、`archive-stream-abort-r134.test.ts` |
+| 超时 AbortError 语义 | `fetchAttempt`/CSS catch 中 `isAbortError(e)` 一律 `throw abortError()`，本机超时会表现为任务取消 | **仅外部 `signal?.aborted` 抛 `abortError()`；本机超时/流 AbortError 按普通错误返回并走瞬时失败重试规则** | `capture/archive-resources.ts`、`archive-stream-abort-r134.test.ts` 第 4 条 |
+| 架构总览架构基线 | 第133轮 / 代码基线 `3f8f0d2` / `docs/01–131`；archive-resources.ts 451 行 | **第134轮 / 代码基线 `68b3a55` / `docs/01–132`；archive-resources.ts 542 行（新增 `readResponseWithLimit`）** | 代码实测行数 + `git log` |
 
 ### 2026-12-18 · 第 133 轮（整站归档总字节预算）
 

@@ -48,7 +48,7 @@ Normalized by `artifacts/store.ts` on read. Key fields:
 
 Gate-relevant meanings:
 
-- `status="fail"` or `"skipped"` in `assets[]` fails the resource completeness gate; a skipped resource is either beyond the resource count limit (`超过资源上限`) or beyond `maxTotalBytes` (`超过总字节预算`).
+- `status="fail"` or `"skipped"` in `assets[]` fails the resource completeness gate; a skipped resource is either beyond the resource count limit (`超过资源上限`) or beyond `maxTotalBytes` (`超过总字节预算`). Since round 134 the budget check happens while reading the response (Content-Length precheck / streaming cancel with `readResponseWithLimit`), so over-budget resources are not downloaded in full nor retried; concurrent workers still use the remaining quota at request start, while synchronous write reservation guarantees written bytes stay within budget.
 - `rewrite.failedDownload` counts references whose download failed and would break the page;
 - `remoteDeps.count > 0` fails the offline dependency audit: any reference left pointing at a remote URL after rewriting is a gate failure; legacy archives without `remoteDeps` fall back to `rewrite.htmlKeptRemote`.
 - `crawl.keepQuery` records whether query strings were treated as part of page identity (round 122). Under `keepQuery`, query parameters are sorted by name (stable for duplicate keys) and patterns listed in `ignoreQueryParams` are dropped before comparison (round 130); `crawl.ignoredQueryParams` records those patterns when present.
