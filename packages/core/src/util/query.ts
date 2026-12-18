@@ -70,3 +70,14 @@ export function canonicalUrlWithNormalizedQuery(absUrl: string, ignoreParams: re
     return null;
   }
 }
+
+/**
+ * 页面身份键（第 132 轮）：多页 BFS 去重与 sitemap 候选去重共用同一套规则。
+ * - keepQuery=false：只按 origin+pathname（默认忽略 query，保留旧行为）
+ * - keepQuery=true：origin+pathname+规范化 query（按名排序、丢弃 ignoreParams；空 query 为空串）
+ */
+export function pageIdentityKey(u: URL, keepQuery: boolean, ignoreParams: readonly string[] = []): string {
+  return keepQuery
+    ? `${u.origin}${u.pathname}${normalizeQuerySearch(u.search, ignoreParams)}`
+    : `${u.origin}${u.pathname}`;
+}

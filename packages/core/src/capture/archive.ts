@@ -13,8 +13,9 @@ import { downloadArchiveResources, isIgnorableEmptyResponse } from "./archive-re
 import { extractPageContent } from "./page-content";
 import { serializeDocumentWithShadowDom } from "./shadow-dom";
 import { discoverSitemapUrls } from "./sitemap";
+import { createPageFrontier } from "./page-frontier";
 import { isAbortError, throwIfAborted } from "../util/abort";
-import { canonicalUrlWithNormalizedQuery, normalizeQueryParamPatterns, normalizeQuerySearch } from "../util/query";
+import { canonicalUrlWithNormalizedQuery, normalizeQueryParamPatterns } from "../util/query";
 import type { ContentSnapshot } from "../util/content";
 import type { ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
@@ -425,17 +426,6 @@ function htmlRelForUrl(absUrl: string, localRelFor: (u: string) => string): stri
   return p.endsWith(".html") || p.endsWith(".htm") ? p : p.replace(/\/$/, "") + ".html";
 }
 
-/** 页面 URL 归一化 key（去 hash；用于 BFS 去重与 pageMap 查找） */
-function pageKey(absUrl: string): string | null {
-  try {
-    const u = new URL(absUrl);
-    u.hash = "";
-    return u.href;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * 把页面 URL 的多个常见写法都登记到 pageMap（带/不带尾部斜杠、无 query 的路径），
  * 这样页面里的 `/about`、`/about/`、`/about?x=1` 都能命中已归档的 `/about`。
@@ -760,64 +750,34 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       ...(keepQuery && ignoreQueryParams.length > 0 ? { ignoredQueryParams: ignoreQueryParams } : {}),
     };
     if (maxPages > 1) {
-      const seenKeys = new Set<string>();
-      // 第 130 轮：keepQuery 模式对 query 做规范化（排序参数名 + 丢弃 ignoreQueryParams）
-      const dedupKeyOf = (u: URL): string =>
-        keepQuery ? `${u.origin}${u.pathname}${normalizeQuerySearch(u.search, ignoreQueryParams)}` : `${u.origin}${u.pathname}`;
-      const addKey = (u: string): void => {
-        const k = pageKey(u);
-        if (!k) return;
-        try {
-          const url = new URL(k);
-          seenKeys.add(dedupKeyOf(url)); // 默认按 origin+pathname 去重；--keep-query 时保留 query
-        } catch {
-          /* ignore */
-        }
-      };
-      addKey(firstPage.requestedUrl);
-      addKey(firstPage.finalUrl);
-      const queue: Array<{ url: string; depth: number }> = [];
-      const matchesRules = (u: URL): boolean => {
-        const pathname = u.pathname || "/";
-        if (excludeRules.some((re) => re.test(pathname))) return false;
-        if (includeRules.length > 0 && !includeRules.some((re) => re.test(pathname))) return false;
-        return true;
-      };
-      const considerUrl = (raw: string, depth: number): boolean => {
-        let u: URL;
-        try {
-          u = new URL(raw);
-        } catch {
-          return false;
-        }
-        if (u.origin !== siteOrigin) return false;
-        u.hash = "";
-        const key = dedupKeyOf(u);
-        if (seenKeys.has(key)) return false;
-        seenKeys.add(key);
-        if (!matchesRules(u)) {
-          crawlSummary.filterSkipped++;
-          return false;
-        }
-        if (depthLimit !== null && depth > depthLimit) {
-          crawlSummary.depthSkipped++;
-          return false;
-        }
-        queue.push({ url: u.href, depth });
-        return true;
-      };
+      // 第 132 轮：多页队列/去重/过滤/深度计数抽到 page-frontier.ts，与 sitemap 候选共用 pageIdentityKey；
+      // keepQuery 下按 params 名排序规范化并丢弃 ignoreQueryParams，默认仍按 origin+pathname 去重。
+      const frontier = createPageFrontier({
+        siteOrigin,
+        includeRules,
+        excludeRules,
+        maxDepth: depthLimit,
+        keepQuery,
+        ignoreQueryParams,
+        initialUrls: [firstPage.requestedUrl, firstPage.finalUrl],
+      });
       const enqueueLinks = (links: readonly string[], parentDepth: number): void => {
-        for (const l of links) considerUrl(l, parentDepth + 1);
+        for (const l of links) frontier.consider(l, parentDepth + 1);
       };
       enqueueLinks(firstPage.links, 0);
       // 第 121 轮：sitemap 候选追加到入口链接之后（入口链接优先）；
       // 只把同源候选按 maxPages/过滤规则入队，失败/404 静默不影响主流程。
       if (useSitemap && siteOrigin && (depthLimit === null || depthLimit >= 1)) {
         try {
-          const sm = await discoverSitemapUrls(siteOrigin, { allowLoopback, userAgent: ua });
+          const sm = await discoverSitemapUrls(siteOrigin, {
+            allowLoopback,
+            userAgent: ua,
+            keepQuery,
+            ...(ignoreQueryParams.length > 0 ? { ignoreQueryParams } : {}),
+          });
           let seeded = 0;
           for (const u of sm.urls) {
-            if (considerUrl(u, 1)) seeded++;
+            if (frontier.consider(u, 1) === "queued") seeded++;
           }
           crawlSummary.sitemapSeeds = seeded;
           if (sm.sitemapsFetched > 0 && sm.urls.length > 0) {
@@ -828,9 +788,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         }
       }
       let failures = 0;
-      while (pages.length < maxPages && queue.length > 0) {
+      while (pages.length < maxPages && frontier.size > 0) {
         throwIfAborted(signal);
-        const next = queue.shift()!;
+        const next = frontier.shift()!;
         try {
           const snap = await capturePage(next.url, false, pages.length + 1);
           if (snap) {
@@ -843,18 +803,20 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
           warnings.push(`站内页面抓取失败（${next.url}）：${e instanceof Error ? e.message.split("\n")[0]!.slice(0, 80) : "未知错误"}`);
         }
       }
-      crawlSummary.remaining = queue.length;
-      if (queue.length > 0) {
-        warnings.push(`达到页数上限 ${maxPages}，还有 ${queue.length} 个站内链接未抓取（指向它们的链接会保留原站 URL）`);
+      crawlSummary.filterSkipped = frontier.filterSkipped;
+      crawlSummary.depthSkipped = frontier.depthSkipped;
+      crawlSummary.remaining = frontier.size;
+      if (frontier.size > 0) {
+        warnings.push(`达到页数上限 ${maxPages}，还有 ${frontier.size} 个站内链接未抓取（指向它们的链接会保留原站 URL）`);
       }
-      if (crawlSummary.filterSkipped > 0) {
-        warnings.push(`include/exclude 规则过滤掉 ${crawlSummary.filterSkipped} 个同源链接`);
+      if (frontier.filterSkipped > 0) {
+        warnings.push(`include/exclude 规则过滤掉 ${frontier.filterSkipped} 个同源链接`);
       }
-      if (crawlSummary.depthSkipped > 0) {
-        warnings.push(`超过最大深度 ${depthLimit} 跳过 ${crawlSummary.depthSkipped} 个链接`);
+      if (frontier.depthSkipped > 0) {
+        warnings.push(`超过最大深度 ${depthLimit} 跳过 ${frontier.depthSkipped} 个链接`);
       }
       log(
-        `  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${queue.length}` +
+        `  多页抓取完成：${pages.length} 页${failures ? `（${failures} 页失败已跳过）` : ""}，队列剩 ${frontier.size}` +
           (crawlSummary.sitemapSeeds > 0 ? `，sitemap 入队 ${crawlSummary.sitemapSeeds}` : ""),
       );
     }

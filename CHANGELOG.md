@@ -5,6 +5,13 @@
 
 ---
 
+## 第 132 轮：统一页面身份键 + 多页 BFS 队列抽离 + sitemap 查询去重
+
+- 背景：`docs/116` 架构后续项列出「sitemap 候选在 `keepQuery` 下的去重联动」未做；同时第 131 轮指出 `capture/archive.ts`（1054 行）仍最大、多页 BFS 去重/过滤/深度计数内联难单测。本轮合并处理：统一页面身份键、抽离多页队列模块，并让 sitemap 发现阶段支持同键查询去重。
+- 源码：`util/query.ts`（72→83 行）新增 `pageIdentityKey(u, keepQuery, ignoreParams)`（默认 `origin+pathname`；keepQuery 时拼 `normalizeQuerySearch` 结果），`index.ts`（78→79 行）公共导出；新增 `capture/page-frontier.ts`（99 行，`createPageFrontier`：`initialUrls` 预登记已见、`consider` 返回 `queued/duplicate/filtered/too-deep/invalid/cross-origin`、FIFO 队列、`size/filterSkipped/depthSkipped`，语义保持第 121/130 轮先 seen 后过滤/深度）；`capture/archive.ts`（1054→1016 行）删内联 BFS 队列与 `pageKey` 改用 `createPageFrontier`，并向 sitemap 透传 `keepQuery`/`ignoreQueryParams`；`capture/sitemap.ts`（192→205 行）新增 `keepQuery`/`ignoreQueryParams` 选项（校验模式与配对，发现阶段用 `pageIdentityKey` 合并等价 query 候选，默认仍按原始 href 去重）。
+- 测试：新增 `packages/core/test/page-frontier-r132.test.ts` 5 条（`pageIdentityKey` 公共导出与规范化；`createPageFrontier` 去重/过滤/深度/出队计数与默认 pathname 去重；`discoverSitemapUrls` keepQuery 6→3 候选与默认 6 条；配对/单独 `*` 报错；本地 `serve` sitemap-only 查询变体真实归档：3 页、`sitemapSeeds=2`、`remaining=0`、进度日志「sitemap 发现 2 个同源候选」）；定向回归 `sitemap-crawl-r121` 6、`keep-query-r122` 2、`query-normalize-r130` 5、`archive-multipage` 2、`core-public-api` 3（18 条）通过；全量 **1126 条 / 106 文件**；`typecheck:all` 绿；`check-docs` 18/18。
+- 文档：新增 `docs/130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md`（编号文档 129→130 篇，源文件 82→83 个，README 目录新增 `page-frontier.ts`）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 对应页（README/usage/cli-reference/limitations/architecture/development/real-site-test/release-history/troubleshooting）。
+
 ## 第 131 轮：代码评审修复（参数边界 + 校验先于副作用）
 
 - 背景：用户问「还需要做 code review 么」后，本轮对第 130 轮新增/改动的参数边界与副作用顺序做聚焦评审：第 130 轮核心逻辑无误，但发现 4 个问题——`NormalizeQueryOptions` 是死类型导出、`archive()` 在参数校验前就创建任务目录、`ignoreQueryParams` 未开 `keepQuery` 时静默无效、CLI archive 参数写错却先发 `preflight` 网络请求。
@@ -647,6 +654,7 @@
 | 130 | `docs(第129轮): 英文文档体系提升（docs/en 5→14 篇，按当前代码校正）` | 文档 | `127` | 新增 quickstart/cli-reference/web-workbench/artifacts/verification/security/development/troubleshooting/release-history；重写 docs/en/README 中心；校正 usage/architecture/limitations/real-site-test 过期内容；1114 条/103 文件；文档 127 篇；英文 14 篇 |
 | 131 | `feat(第130轮): 查询参数规范化+忽略规则(--ignore-query-params)+HTML属性&amp;修复` | 代码+文档 | `128` | `util/query.ts` 参数按名排序规范化与精确/末尾 `*` 通配忽略模式；`keepQuery` 去重键/别名/导航本地化联动；`crawl.ignoredQueryParams`；修复 DOM 序列化 `&amp;` 导致多参数链接/资源匹配失败；1119 条/104 文件；文档 128 篇 |
 | 132 | `fix(第131轮): code review 修复（删除死类型+参数校验先于mkdir/preflight+ignoreQueryParams必须keepQuery）` | 代码+文档 | `129` | 删除未使用 `NormalizeQueryOptions`；`archive()` 参数校验先于建任务目录；`ignoreQueryParams`/`--ignore-query-params` 必须配 `keepQuery`/`--keep-query` 否则报错；CLI archive 本地参数校验提前到网络预检前；1121 条/105 文件；文档 129 篇 |
+| 133 | `feat(第132轮): 统一页面身份键+多页BFS抽离page-frontier+sitemap查询去重` | 代码+文档 | `130` | 新增 `pageIdentityKey`（公共导出）；`capture/page-frontier.ts` 抽离多页队列/去重/过滤/深度计数；`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams` 同键去重；`archive.ts` 1054→1016 行；1126 条/106 文件；文档 130 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -658,6 +666,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-18 · 第 132 轮（统一页面身份键 + 多页队列抽离 + sitemap 查询去重）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1121 条 / 105 文件 | **1126 条 / 106 文件** | 新增 `page-frontier-r132.test.ts` 5 条；新增测试文件 1 个；本轮定向与 test 实测 |
+| 编号文档篇数 | 129 篇（01~129） | **130 篇（01~130）** | 新增 `docs/130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md`；README/docs/README 篇数声明同步 |
+| 源文件数 | 82 个 | **83 个** | 新增 `packages/core/src/capture/page-frontier.ts`；README 目录登记同步 |
+| sitemap 查询候选去重 | `discoverSitemapUrls` 不感知 `keepQuery`/`ignoreQueryParams`，仅按原始 href 去重；由 archive BFS 事后去重 | **`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams`，按 `pageIdentityKey` 在发现阶段合并等价 query 候选（保留首次出现 URL）；默认保持原始 href 去重；单独 ignore 报配对错误** | `sitemap.ts`、`util/query.ts`、`page-frontier-r132.test.ts` 第 3/4/5 条 |
+| 多页 BFS 归属 | 去重/过滤/深度计数全内联在 `archive.ts`（1054 行） | **抽到 `capture/page-frontier.ts`（99 行）；`archive.ts` 1048→1054→1016 行；页面身份键统一为 `util/query.ts` `pageIdentityKey`（公共导出）** | `archive.ts`、`page-frontier.ts`、`query.ts`、`index.ts`；代码实测行数 |
+| 架构总览架构基线 | 第131轮 / 代码基线 `71eb1b1` / `docs/01–129`；archive.ts 1054 行、sitemap 192 行、query 72 行、index 78 行 | **第132轮 / 代码基线 `82900c5` / `docs/01–130`；archive.ts 1016 行、page-frontier.ts 99 行、sitemap 205 行、query 83 行、index 79 行** | 代码实测行数 + `git log` |
 
 ### 2026-12-17 · 第 131 轮（代码评审修复）
 

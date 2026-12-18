@@ -1,4 +1,5 @@
 import { checkAssetUrl } from "../util/urlguard";
+import { normalizeQueryParamPatterns, pageIdentityKey } from "../util/query";
 
 /**
  * 第 121 轮：sitemap 发现（多页归档的可选补充入口）。
@@ -16,6 +17,9 @@ export interface SitemapDiscoveryOptions {
   maxSitemaps?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  /** 第 132 轮：与归档多页 BFS 一致，按页面身份键对候选去重（keepQuery 时 query 规范化 + 忽略参数） */
+  keepQuery?: boolean;
+  ignoreQueryParams?: readonly string[];
 }
 
 export interface SitemapDiscoveryResult {
@@ -114,6 +118,11 @@ export async function discoverSitemapUrls(origin: string, options: SitemapDiscov
     return { urls: [], sitemapsFetched: 0, source: null };
   }
   const maxSitemaps = Math.max(1, Math.min(20, Math.floor(options.maxSitemaps ?? 5)));
+  const keepQuery = options.keepQuery === true;
+  const ignorePatterns = normalizeQueryParamPatterns(options.ignoreQueryParams);
+  if (!keepQuery && ignorePatterns.length > 0) {
+    throw new Error("ignoreQueryParams 需要 keepQuery=true 才生效（与 archive 页面身份规则一致）");
+  }
 
   // 1) robots.txt 里的 Sitemap 行（只取同源）；没有则回退 /sitemap.xml
   const robots = await fetchText(`${siteOrigin}/robots.txt`, opts);
@@ -133,6 +142,15 @@ export async function discoverSitemapUrls(origin: string, options: SitemapDiscov
   const queue: string[] = fromRobots.length > 0 ? [...new Set(fromRobots)] : [`${siteOrigin}/sitemap.xml`];
   const seenSitemaps = new Set<string>();
   const pageUrls = new Set<string>();
+  const seenPageKeys = new Set<string>();
+  const addPageUrl = (u: URL): void => {
+    u.hash = "";
+    if (!looksLikeHtmlPageUrl(u.href)) return;
+    const key = keepQuery ? pageIdentityKey(u, true, ignorePatterns) : u.href;
+    if (seenPageKeys.has(key)) return;
+    seenPageKeys.add(key);
+    pageUrls.add(u.href);
+  };
   let sitemapsFetched = 0;
   let source: string | null = null;
 
@@ -158,9 +176,7 @@ export async function discoverSitemapUrls(origin: string, options: SitemapDiscov
       try {
         const u = new URL(raw);
         if (u.origin !== siteOrigin) continue;
-        u.hash = "";
-        if (!looksLikeHtmlPageUrl(u.href)) continue;
-        pageUrls.add(u.href);
+        addPageUrl(u);
       } catch {
         /* skip */
       }
@@ -177,10 +193,7 @@ export async function discoverSitemapUrls(origin: string, options: SitemapDiscov
         for (const raw of parseSitemapXml(xml).urls) {
           try {
             const u = new URL(raw);
-            if (u.origin === siteOrigin) {
-              u.hash = "";
-              if (looksLikeHtmlPageUrl(u.href)) pageUrls.add(u.href);
-            }
+            if (u.origin === siteOrigin) addPageUrl(u);
           } catch {
             /* skip */
           }

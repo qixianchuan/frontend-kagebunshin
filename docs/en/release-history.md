@@ -1,13 +1,13 @@
 # Release Highlights (English Summary)
 
 > **English** | [简体中文](../README.md)
-> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–129`. This page gives English readers a compact map of what the current code does and which round introduced it.
+> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–130`. This page gives English readers a compact map of what the current code does and which round introduced it.
 
-## 1. Current baseline (round 131)
+## 1. Current baseline (round 132)
 
 - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
-- Latest code commit before this round: `71eb1b1` (round 130 code: query normalization/ignore rules + HTML `&amp;` fix).
-- Verification baseline: `npm test` = **1121 tests / 105 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
+- Latest code commit before this round: `82900c5` (round 131 code: focused code-review fixes).
+- Verification baseline: `npm test` = **1126 tests / 106 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
 - Recent rounds:
 
 | Round | Commit | Summary |
@@ -23,7 +23,8 @@
 | 128 | `f0aed92` | Frontend split: compare panel moved to `public/compare.js` (`window.KageCompare={render,init}`), `app.js` 945→788 lines, still vanilla JS no build |
 | 129 | `2a3d774` | Documentation round: English docs expanded from 5 to 14 files (`docs/en/` hub + 13 guides), corrected against current code |
 | 130 | `71eb1b1` | Query normalization and ignore rules: parameters sorted by name (stable) under `--keep-query`, `--ignore-query-params` exact/trailing-`*` patterns, `crawl.ignoredQueryParams`; HTML-attribute `&amp;` decode/escape fix for multi-parameter links/resources |
-| 131 | (pending push) | Focused code-review fixes: removed unused `NormalizeQueryOptions`; `archive()` validates options before creating job directories; `ignoreQueryParams`/`--ignore-query-params` require `keepQuery`/`--keep-query`; CLI archive validates local flags before network preflight |
+| 131 | `82900c5` | Focused code-review fixes: removed unused `NormalizeQueryOptions`; `archive()` validates options before creating job directories; `ignoreQueryParams`/`--ignore-query-params` require `keepQuery`/`--keep-query`; CLI archive validates local flags before network preflight |
+| 132 | (pending push) | Shared `pageIdentityKey` export; multi-page BFS frontier extracted to `capture/page-frontier.ts`; `discoverSitemapUrls` supports `keepQuery`/`ignoreQueryParams` query-aware dedupe (default unchanged) |
 
 ## 2. Earlier milestones (rounds 103–119)
 
@@ -32,27 +33,34 @@
 - **Round 116** (`ada1a9f`): real-site fixes from Baidu — bare-domain normalization and ignoring empty tracking-beacon responses; Baidu home page measured 142 ok / 0 failed resources, 564 localized references, 100% pixel similarity.
 - **Rounds 117–119**: documentation upgrades — usage guide and architecture overview, Chinese/English bilingual docs, 18-check `check-docs` gate including English link/switch/orphan checks.
 
-## 3. What changed in round 131
+## 3. What changed in round 132
+
+- Added exported `pageIdentityKey(u, keepQuery, ignoreParams)` in `util/query.ts` (default `origin+pathname`; with `keepQuery` appends `normalizeQuerySearch` result), exported from `@kage/core`.
+- Extracted multi-page BFS queue/dedupe/filter/depth accounting into `packages/core/src/capture/page-frontier.ts` (`createPageFrontier`, 99 lines); `capture/archive.ts` shrank from 1054 to 1016 lines while preserving include/exclude, maxDepth, sitemap ordering and warning counters.
+- `discoverSitemapUrls` now accepts `keepQuery` / `ignoreQueryParams` (validated and paired; `keepQuery: true` dedupes candidates via `pageIdentityKey`, keeping the first raw URL; default behavior still dedupes by raw href). `archive()` passes both options to sitemap discovery.
+- Tests: new `packages/core/test/page-frontier-r132.test.ts` (5 tests: `pageIdentityKey` public export/normalization; `createPageFrontier` semantics; sitemap keepQuery dedupe vs default; pairing/wildcard validation errors; local serve sitemap-only query-variant archive integration with 3 pages and `sitemapSeeds=2`); full suite **1126 tests / 106 files**; `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/130](../130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md).
+
+## 4. What changed in round 131
 
 - Removed the dead `NormalizeQueryOptions` interface from `util/query.ts` and its public export from `index.ts`; the four query helpers remain exported.
 - `archive()` now creates `site/`, `shots/` and `shots/pages/` only after all option validation succeeds (invalid options leave no empty job directory), and throws `ignoreQueryParams 需要 keepQuery=true 才生效（未启用 keepQuery 时所有 query 均被忽略）` when `ignoreQueryParams` is non-empty without `keepQuery: true`.
 - CLI `kage archive` parses/validates all local flags (viewport/pages/include/exclude/depth/ignore-query-params/max-bytes/verify-viewports) before the `preflight` network request; `--ignore-query-params` without `--keep-query` fails with `--ignore-query-params 需要与 --keep-query 一起使用`.
-- Tests: new `packages/core/test/review-r131.test.ts` (2 tests: API guard + no job directory; CLI subprocess fast-fail cases); full suite **1121 tests / 105 files**; `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/129](../129-第131轮代码评审修复.md).
+- Tests: new `packages/core/test/review-r131.test.ts` (2 tests: API guard + no job directory; CLI subprocess fast-fail cases); full suite was 1,121 tests in 105 files at that round (now 1126/106 after round 132); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/129](../129-第131轮代码评审修复.md).
 
-## 4. What changed in round 130
+## 5. What changed in round 130
 
 - Added `packages/core/src/util/query.ts`: `normalizeQuerySearch` (drop ignored params, sort by parameter name with stable order for duplicate keys), `canonicalUrlWithNormalizedQuery`, `normalizeQueryParamPatterns`, `isIgnoredQueryParam`; exported from `@kage/core`.
 - Under `--keep-query` (`ArchiveOptions.keepQuery`), BFS dedupe keys, page aliases and anchor localization now use the normalized query; `--ignore-query-params <names>` / `ArchiveOptions.ignoreQueryParams` accepts exact names or trailing-`*` prefix patterns (`utm_*,spm`; max 50 patterns, each ≤100 chars); `archive.meta.json` records `crawl.ignoredQueryParams` when patterns are present. Unarchived query links still stay pointed at the origin.
 - Fixed HTML attribute URL handling in `capture/rewrite.ts`: decode `&amp;`/`&#38;`/`&#x26;` before URL resolution and re-escape `&` when writing remote URLs back, so multi-parameter links and resources localize correctly.
-- Tests: new `packages/core/test/query-normalize-r130.test.ts` (5 tests incl. local serve archive integration); the round-130 baseline had 1,119 tests in 104 files (now 1121/105 after round 131); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/128](../128-第130轮查询参数规范化与忽略规则.md).
+- Tests: new `packages/core/test/query-normalize-r130.test.ts` (5 tests incl. local serve archive integration); the round-130 baseline had 1,119 tests in 104 files (now 1126/106 after round 132); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/128](../128-第130轮查询参数规范化与忽略规则.md).
 
-## 5. What changed in round 129 (documentation round)
+## 6. What changed in round 129 (documentation round)
 
 - Added English guides for quick start, CLI reference, Web workbench/API, artifact contracts, verification gates, security, development, troubleshooting and this release summary.
 - Updated `docs/en/README.md` into a full English hub with reading paths and Chinese↔English mapping.
 - Corrected stale English architecture/usage/limitations details (Web config, compare panel/ignore rules, current file sizes, follow-up list).
 
-## 6. Where to read more
+## 7. Where to read more
 
 - Full history and decision log: [CHANGELOG.md](../../CHANGELOG.md) (Chinese)
 - Numbered Chinese records: [docs/README.md](../README.md)
