@@ -4,6 +4,7 @@ import path from "node:path";
 import { isInsideDir, strictRelPath } from "../util/pathsafe";
 import { summarizeArchive } from "./summary";
 import type {
+  ArchiveByteBudgetSummary,
   ArchiveMetaFile,
   ArchiveRewriteSummary,
   MirrorContentReport,
@@ -48,6 +49,27 @@ function num(v: unknown, fallback = 0): number {
 
 function strArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
+}
+
+/** 第 135 轮：校验 archive.meta.json 里的 byteBudget（旧任务无字段保留 undefined，损坏形状丢弃） */
+export function parseArchiveByteBudget(v: unknown): ArchiveByteBudgetSummary | undefined {
+  if (!isRecord(v)) return undefined;
+  const limit = v.limit;
+  if (typeof limit !== "number" || !Number.isFinite(limit) || limit < 1) return undefined;
+  const fields = ["usedBytes", "skippedShots", "skippedPages", "skippedResources"] as const;
+  const out: Partial<Record<(typeof fields)[number], number>> = {};
+  for (const f of fields) {
+    const n = v[f];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return undefined;
+    out[f] = n;
+  }
+  return {
+    limit,
+    usedBytes: out.usedBytes!,
+    skippedShots: out.skippedShots!,
+    skippedPages: out.skippedPages!,
+    skippedResources: out.skippedResources!,
+  };
 }
 
 function dimension(v: unknown): { width: number; height: number } {
@@ -238,6 +260,7 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
     };
     const warnings = strArray(raw.warnings);
     const pageCount = num(raw.pageCount) || (Array.isArray(raw.pages) ? raw.pages.length : 1);
+    const byteBudget = parseArchiveByteBudget(raw.byteBudget);
     const mirror = await readMirrorReport(jobDir, htmlRel);
     const summary = summarizeArchive(
       {
@@ -246,6 +269,7 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
         assets,
         rewrite,
         warnings,
+        ...(byteBudget ? { byteBudget } : {}),
       },
       mirror,
     );

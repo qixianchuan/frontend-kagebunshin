@@ -138,6 +138,12 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
     if (raw !== null && raw.trim() !== "") {
       const declared = Number(raw);
       if (Number.isFinite(declared) && declared > maxBytes) {
+        // 第 135 轮 code review 修复：不读取 body 也要显式 cancel，否则 undici 可能保留未消费连接
+        try {
+          await res.body?.cancel();
+        } catch {
+          /* cancel 失败不影响预算判定 */
+        }
         return { ok: false, budgetExceeded: true, declaredBytes: declared };
       }
     }
@@ -172,6 +178,11 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
       chunks.push(Buffer.from(value));
     }
   } catch (e) {
+    try {
+      await reader.cancel();
+    } catch {
+      /* 流已关闭/出错时忽略 */
+    }
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   } finally {
     try {
@@ -204,7 +215,14 @@ async function fetchAttempt(
       redirect: "follow",
     });
     if (signal?.aborted) throw abortError();
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    if (!res.ok) {
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* 忽略 */
+      }
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
     const read = await readResponseWithLimit(res, maxBytes);
     if (signal?.aborted) throw abortError();
     if (!read.ok) {
@@ -344,6 +362,11 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       const res = await fetch(href, { headers: { "User-Agent": ua, Referer: finalUrl }, signal: ctrl.signal });
       if (signal?.aborted) throw abortError();
       if (!res.ok) {
+        try {
+          await res.body?.cancel();
+        } catch {
+          /* 忽略 */
+        }
         warnings.push(`CSS 抓取失败 HTTP ${res.status}：${href}`);
         assets.push({ url: href, kind: "style", status: "fail", error: `HTTP ${res.status}` });
         continue;

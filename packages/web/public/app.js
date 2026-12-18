@@ -35,6 +35,20 @@
     return (d.getFullYear() === today.getFullYear() ? "" : d.getFullYear() + "/") + two(d.getMonth() + 1) + "/" + two(d.getDate());
   }
 
+  /** 第 135 轮：字节数人类可读格式（B/KB/MB/GB，保留 1 位小数） */
+  function fmtBytes(n) {
+    if (typeof n !== "number" || !isFinite(n) || n < 0) return "—";
+    if (n < 1024) return Math.round(n) + " B";
+    var units = ["KB", "MB", "GB"];
+    var v = n;
+    var i = -1;
+    do {
+      v = v / 1024;
+      i++;
+    } while (v >= 1024 && i < units.length - 1);
+    return v.toFixed(1) + " " + units[i];
+  }
+
   /** 把 Sx 映射到「第几屏」 */
   function screenOf(status) {
     switch (status) {
@@ -258,7 +272,7 @@
     var cards = document.createElement("div");
     cards.className = "cards";
     var m = a.mirror;
-    [
+    var rows = [
       ["页面数", a.pages == null ? 1 : a.pages],
       ["资源成功", a.assetsOk],
       ["资源失败", a.assetsFail],
@@ -274,7 +288,13 @@
       ["破图 / 图片", m ? m.brokenImages + " / " + m.images : "—"],
       ["字体失败", m ? m.fontErrors : "—"],
       ["本地请求失败", m ? m.localFailedRequests : "—"],
-    ].forEach(function (pair) {
+    ];
+    if (a.byteBudget) {
+      var bb = a.byteBudget;
+      rows.push(["归档预算", fmtBytes(bb.usedBytes) + " / " + fmtBytes(bb.limit) + (bb.usedBytes > bb.limit ? "（已超出）" : "")]);
+      rows.push(["预算跳过", "截图 " + bb.skippedShots + " · 子页 " + bb.skippedPages + " · 资源 " + bb.skippedResources]);
+    }
+    rows.forEach(function (pair) {
       var c = document.createElement("div");
       c.className = "card";
       c.appendChild(el("div", "k", pair[0]));

@@ -1,4 +1,4 @@
-import type { ArchiveGateSummary, MirrorVerifyReport } from "./types";
+import type { ArchiveByteBudgetSummary, ArchiveGateSummary, MirrorVerifyReport } from "./types";
 
 /**
  * 镜像归档门禁与界面摘要的单一实现（第 109 轮从 Web server 抽到 core）。
@@ -19,6 +19,8 @@ export function summarizeArchive(
     warnings: readonly string[];
     pages?: readonly unknown[];
     pageCount?: number;
+    /** 第 135 轮：archive()/恢复读取传入的整站预算摘要 */
+    byteBudget?: ArchiveByteBudgetSummary;
   },
   mirror?: ArchiveMirrorEvidence | null,
 ): ArchiveGateSummary {
@@ -95,6 +97,7 @@ export function summarizeArchive(
             },
           }
         : {}),
+      ...(res.byteBudget ? { byteBudget: res.byteBudget } : {}),
       warnings: res.warnings.slice(0, 20),
     },
   };

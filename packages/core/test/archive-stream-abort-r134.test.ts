@@ -41,7 +41,8 @@ describe("第 134 轮：归档资源流式早停（archive-resources）", () => 
     const declared = new Response("x".repeat(100), { headers: { "content-length": "100" } });
     const r1 = await readResponseWithLimit(declared, 10);
     expect(r1).toEqual({ ok: false, budgetExceeded: true, declaredBytes: 100 });
-    expect(declared.bodyUsed).toBe(false);
+    // 第 135 轮起预检命中会显式 cancel 响应流以释放连接（Fetch 规范下 bodyUsed 置 true，但不读取内容）
+    expect(declared.bodyUsed).toBe(true);
 
     let cancelled = false;
     let pulls = 0;

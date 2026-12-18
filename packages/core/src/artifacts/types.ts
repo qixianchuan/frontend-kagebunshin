@@ -104,6 +104,8 @@ export interface ArchiveSummary {
   anchorsToOrigin: number;
   /** 第 107 轮：原站 vs 本地镜像的像素/内容校验（旧任务可能没有） */
   mirror?: ArchiveMirrorSummary;
+  /** 第 135 轮：设置整站总字节预算时的摘要（Web 工作台直接展示；旧任务/未设置时无此字段） */
+  byteBudget?: ArchiveByteBudgetSummary;
   warnings: string[];
 }
 
