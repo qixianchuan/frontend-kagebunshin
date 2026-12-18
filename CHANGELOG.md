@@ -5,6 +5,17 @@
 
 ---
 
+## 第 136 轮：并行评审修复（预算预占对齐实际写出 HTML + Web 整站预算配置）
+
+- 背景：并行子 Agent 以 `869c31b` 为快照评审第 133–134 轮，给出 R133-1~R133-4、R134-1~R134-6。R134-1（未消费响应体不 cancel）已在第 135 轮修复；本轮处理其余项。
+- R133-1（中高）：`capture/archive.ts`（1134→1139 行）页面预占改按「实际会写出的 HTML」计算 —— `const reserveHtml = options.keepScripts ? outer : stripExecutableScripts(outer)`，再 `+ 内容快照字节`。旧实现按未裁剪 `outer` 预占，默认冻结脚本时会把内联脚本体积也算进预算，含大段内联脚本的页面会虚占几百 KB，把截图/资源误判成超预算。`keepScripts: true` 时仍按原始 `outer` 预占（因为真的会写出脚本）。
+- R134-2：`capture/archive-resources.ts`（565→578 行）新增可选输入 `budgetTotalBytes`（由 `archive()` 用 `options.maxTotalBytes` 下传），计算 `budgetNote`：未设预算为空串、`budgetTotalBytes` 与本次 `maxTotalBytes` 不同时为「剩余额度 X B / 资源总预算 N B」、相同则保持「总字节预算 N B」；三处 CSS 跳过告警改用 `超出${budgetNote}`，不再出现「超出总字节预算 0 B」这种像用户把预算设成 0 的文案。
+- R133-2：`web/src/config.ts`（78→86 行）新增 `WebConfig.archiveTotalBytes` 与环境变量 `KAGE_ARCHIVE_TOTAL_BYTES`（0~MAX_SAFE_INTEGER，默认 0），`runnerConfigFor()` 在 >0 时下发 `archiveMaxArchiveBytes`；`web/src/job-runner.ts`（286→288 行）`JobRunnerConfig` 新增该字段并在 `runArchive()` 透传为 `maxArchiveBytes` —— Web 任务因此能产出 `byteBudget`（第 135 轮结果屏卡片才真正可用）。
+- R133-3/R133-4：`artifacts/types.ts`（290 行）`ArchiveCrawlSummary.remaining` 注释改为「达到 maxPages / 整站总字节预算时未能归档的站内链接数」；`util/bytes.ts`（76 行）补末尾换行；`archive.ts` 超出判断改用 `budget.overLimit`。
+- R134-3/R134-6：CSS 抓取计时器覆盖「响应头 + 响应体」且不做瞬时重试的语义**保留**，代码补注释、`docs/en/troubleshooting.md` 与 `docs/134` 边界写明；`docs/en/usage.md` 删掉第 124 轮旧句「先读完响应体再决定是否写盘」；第 134/135 轮新测试文件补齐末尾换行。
+- 测试：新增 `packages/core/test/archive-budget-reserve-r136.test.ts` 4 条（300KB 内联脚本 + 200KB 预算下截图/资源全部成功；`keepScripts: true` 同预算强制超出并跳过截图；整站预算耗尽 + `--max-bytes` 时告警含「剩余额度 0 B / 资源总预算 1000 B」；资源层文案三分支）+ `packages/web/test/archive-total-bytes-r136.test.ts` 2 条结构守卫（job-runner 透传、config 读取并在 0 时不下发）；`config.test.ts` 扩到 4 条（默认含 `archiveTotalBytes`、环境变量覆盖、非法回落）。定向 33 条通过；`typecheck:all` 绿；全量 **1150 条 / 113 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/134-第136轮评审修复-预算预占对齐与Web整站预算配置.md`（编号文档 133→134 篇，源文件 84 个不变）；同步 README/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 的 README/usage/web-workbench/limitations/troubleshooting/architecture/development/release-history。
+
 ## 第 135 轮：Web 工作台展示归档预算摘要（byteBudget）
 
 - 背景：第 133 轮已把整站总字节预算摘要写入 `archive.meta.json` 与 CLI 返回值，但 Web 的 `ArchiveSummary` 没有 `byteBudget`，运行中任务详情与磁盘恢复任务都看不到预算使用/跳过情况；`docs/22` 仍记为「Web UI 未显式展示」。
@@ -680,6 +691,7 @@
 | 134 | `feat(第133轮): 整站归档总字节预算(maxArchiveBytes/--max-archive-bytes)+byteBudget摘要` | 代码+文档 | `131` | 新增 `util/bytes.ts` 预算追踪器；archive 覆盖截图/内容快照/HTML/资源总预算（入口页优先）；CLI `--max-archive-bytes` 与 `archive.meta.json`/返回值 `byteBudget`；`archive.ts` 1016→1134 行；1131 条/107 文件；文档 131 篇 |
 | 135 | `feat(第134轮): 归档资源预算流式早停(Content-Length预判+流式cancel)+超时AbortError语义修复` | 代码+文档 | `132` | `readResponseWithLimit` 按剩余预算 Content-Length 预检与分块 cancel，资源队列/external CSS 接入；超时 AbortError 不再误当协作取消；`archive-resources.ts` 451→542 行；1135 条/108 文件；文档 132 篇 |
 | 136 | `feat(第135轮): Web工作台展示归档预算摘要(byteBudget透传+恢复校验+结果屏卡片)+响应体cancel修复` | 代码+文档 | `133` | `ArchiveSummary.byteBudget` 透传、`parseArchiveByteBudget` 恢复校验、`app.js` 结果屏「归档预算/预算跳过」卡片（788→808 行）；review 修复未消费响应体 cancel（archive-resources 542→565 行）；1143 条/111 文件；文档 133 篇 |
+| 137 | `fix(第136轮): 预算预占按实际写出HTML计算+告警区分剩余额度/总预算+Web整站预算KAGE_ARCHIVE_TOTAL_BYTES` | 代码+文档 | `134` | 并行评审 R133-1/R133-2/R133-3/R133-4/R134-2/R134-3/R134-6 收口；`archive.ts` 1134→1139 行、`archive-resources.ts` 565→578 行、`config.ts` 78→86 行、`job-runner.ts` 286→288 行；1150 条/113 文件；文档 134 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -691,6 +703,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-18 · 第 136 轮（并行评审修复：预算预占对齐 + Web 整站预算）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1143 条 / 111 文件 | **1150 条 / 113 文件** | 新增 `archive-budget-reserve-r136.test.ts` 4 条 + `archive-total-bytes-r136.test.ts` 2 条；`config.test.ts` 3→4 条；新增测试文件 2 个；定向与全量实测 |
+| 编号文档篇数 | 133 篇（01~133） | **134 篇（01~134）** | 新增 `docs/134-第136轮评审修复-预算预占对齐与Web整站预算配置.md` |
+| 整站预算页面预占 | 按未裁剪 `outer` 预占（默认冻结脚本时虚占内联脚本体积） | **按实际写出 HTML 预占**：`keepScripts ? outer : stripExecutableScripts(outer)` + 内容快照字节 | `capture/archive.ts` 1134→1139 行、`archive-budget-reserve-r136.test.ts` 前两条 |
+| 预算告警文案 | 预算耗尽时「CSS 跳过（超出总字节预算 0 B）」 | **「剩余额度 0 B / 资源总预算 N B」**（未设整站预算时仍为旧文案） | `capture/archive-resources.ts` 565→578 行、`archive.ts` 下传 `budgetTotalBytes`、`archive-budget-reserve-r136.test.ts` 后两条 |
+| Web 整站预算 | 仅 `KAGE_ARCHIVE_MAX_BYTES`（资源）；Web 任务 `byteBudget` 永远为空 | **新增 `KAGE_ARCHIVE_TOTAL_BYTES` → `archiveTotalBytes` → `archiveMaxArchiveBytes` → `maxArchiveBytes`** | `web/src/config.ts` 78→86 行、`web/src/job-runner.ts` 286→288 行、`config.test.ts`、`archive-total-bytes-r136.test.ts` |
+| 架构总览架构基线 | 第135轮 / 代码基线 `0a3f081` / `docs/01–133`；archive.ts 1134、archive-resources 565、config.ts 79、job-runner 285 | **第136轮 / 代码基线 `6b8652d` / `docs/01–134`；archive.ts 1139、archive-resources 578、config.ts 86、job-runner 288** | 代码实测行数 + `git log` |
 
 ### 2026-12-18 · 第 135 轮（Web 工作台展示归档预算摘要）
 

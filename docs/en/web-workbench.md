@@ -24,6 +24,7 @@ npm run web:trial    # after `npm run trial:r84`: additionally allows loopback t
 | `KAGE_ARCHIVE_MAX_PAGES` | `6` | Mirror pages per job, integer 1–50 |
 | `KAGE_ARCHIVE_ASSET_LIMIT` | `800` | Mirror assets per job, integer 1–5000 |
 | `KAGE_ARCHIVE_MAX_BYTES` | `0` (unlimited) | Mirror written-bytes budget for CSS + resources, 0–`Number.MAX_SAFE_INTEGER`; passed to the runner only when > 0 |
+| `KAGE_ARCHIVE_TOTAL_BYTES` | `0` (unlimited) | Round 136: whole-archive budget (page HTML + content snapshots + screenshots + resources), same semantics as CLI `--max-archive-bytes` / `maxArchiveBytes`; passed to the runner as `archiveMaxArchiveBytes` only when > 0, so Web jobs then carry `byteBudget` |
 | `KAGE_WEB_MAX_CONCURRENCY` | `1` (serial) | Maximum concurrently running jobs, integer 1–8 |
 
 Blank, non-integer, fractional or out-of-range values fall back to their defaults (pure function `parseWebConfig(env)`; see `packages/web/src/config.ts`).
