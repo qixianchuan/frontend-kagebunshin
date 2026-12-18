@@ -3,7 +3,7 @@ import path from "node:path";
 import { checkAssetUrl } from "../util/urlguard";
 import { isRetryableAssetError } from "../util/asset-error";
 import { iterCssUrls } from "../util/cssurl";
-import { abortError, isAbortError, throwIfAborted } from "../util/abort";
+import { abortError, throwIfAborted } from "../util/abort";
 
 /**
  * 镜像归档的资源图下载器（第 110 轮从 capture/archive.ts 抽出）。
@@ -119,14 +119,79 @@ export function cssResourceRefs(cssText: string, cssBaseUrl: string): string[] {
   return urls;
 }
 
-/** 单次下载尝试（带 SSRF 防护、超时） */
+export type LimitedReadResult =
+  | { ok: true; buf: Buffer }
+  | { ok: false; budgetExceeded: true; declaredBytes?: number }
+  | { ok: false; budgetExceeded?: false; error: string };
+
+/**
+ * 第 134 轮：按剩余字节预算读取响应体，超限即停（不把超大资源整包读进内存）。
+ *
+ * - 有 `Content-Length` 且声明字节 > maxBytes：不读 body，直接判预算不足；
+ * - 未声明长度或声明值偏小：按块累计，一旦超过 maxBytes 立即 `reader.cancel()`；
+ * - 无 body（个别测试 mock）或未设预算：退回普通 arrayBuffer；
+ * - 恰好等于预算允许通过（写盘前仍由调用方做共享预算预占）。
+ */
+export async function readResponseWithLimit(res: Response, maxBytes?: number): Promise<LimitedReadResult> {
+  if (maxBytes !== undefined) {
+    const raw = res.headers.get("content-length");
+    if (raw !== null && raw.trim() !== "") {
+      const declared = Number(raw);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        return { ok: false, budgetExceeded: true, declaredBytes: declared };
+      }
+    }
+  }
+  const body = res.body;
+  if (!body) {
+    try {
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (maxBytes !== undefined && buf.length > maxBytes) return { ok: false, budgetExceeded: true };
+      return { ok: true, buf };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  const reader = body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* 取消失败不影响预算判定 */
+        }
+        return { ok: false, budgetExceeded: true };
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* 已释放/已取消时忽略 */
+    }
+  }
+  return { ok: true, buf: Buffer.concat(chunks, total) };
+}
+
+/** 单次下载尝试（带 SSRF 防护、超时、第134轮剩余预算流式早停） */
 async function fetchAttempt(
   url: string,
   referer: string,
   ua: string,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string }> {
+  maxBytes?: number,
+): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; skipped?: boolean }> {
   throwIfAborted(signal);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -140,11 +205,16 @@ async function fetchAttempt(
     });
     if (signal?.aborted) throw abortError();
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    const buf = Buffer.from(await res.arrayBuffer());
+    const read = await readResponseWithLimit(res, maxBytes);
     if (signal?.aborted) throw abortError();
-    return { ok: true, buf, contentType: res.headers.get("content-type") ?? undefined };
+    if (!read.ok) {
+      if (read.budgetExceeded) return { ok: false, skipped: true, error: "超过总字节预算" };
+      return { ok: false, error: read.error };
+    }
+    return { ok: true, buf: read.buf, contentType: res.headers.get("content-type") ?? undefined };
   } catch (e) {
-    if (signal?.aborted || isAbortError(e)) throw abortError();
+    if (signal?.aborted) throw abortError();
+    // 超时由本地 ctrl.abort() 触发：返回可重试的瞬时失败，而不是把整个任务当协作取消
     return { ok: false, error: e instanceof Error ? e.message.slice(0, 120) : String(e) };
   } finally {
     clearTimeout(timer);
@@ -169,7 +239,8 @@ async function fetchOne(
   timeoutMs = 15000,
   allowLoopback = false,
   signal?: AbortSignal,
-): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number }> {
+  maxBytes?: number,
+): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number; skipped?: boolean }> {
   throwIfAborted(signal);
   const guard = checkAssetUrl(url, { allowLoopback });
   if (!guard.ok) return { ok: false, error: guard.reason ?? "目标地址被拒绝", attempts: 0 };
@@ -177,8 +248,9 @@ async function fetchOne(
   let last: { ok: boolean; error?: string } = { ok: false, error: "未执行" };
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     throwIfAborted(signal);
-    const r = await fetchAttempt(url, referer, ua, timeoutMs, signal);
+    const r = await fetchAttempt(url, referer, ua, timeoutMs, signal, maxBytes);
     if (r.ok) return { ...r, attempts: attempt };
+    if (r.skipped) return { ok: false, skipped: true, error: r.error, attempts: attempt };
     last = r;
     if (!isRetryableAssetError(r.error)) return { ...r, attempts: attempt };
     if (attempt < maxAttempts) await new Promise((res) => setTimeout(res, 300 * attempt));
@@ -258,21 +330,35 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       assets.push({ url: href, kind: "style", status: "fail", error: guard.reason ?? "被拒" });
       continue;
     }
+    const remaining = maxTotalBytes === undefined ? undefined : Math.max(0, maxTotalBytes - totalBytes);
+    if (remaining !== undefined && remaining <= 0) {
+      warnings.push(`CSS 跳过（超出总字节预算 ${maxTotalBytes} B）：${href}`);
+      assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
+      continue;
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     const onAbort = (): void => ctrl.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await fetch(href, { headers: { "User-Agent": ua, Referer: finalUrl }, signal: ctrl.signal });
-      clearTimeout(timer);
       if (signal?.aborted) throw abortError();
       if (!res.ok) {
         warnings.push(`CSS 抓取失败 HTTP ${res.status}：${href}`);
         assets.push({ url: href, kind: "style", status: "fail", error: `HTTP ${res.status}` });
         continue;
       }
-      const text = await res.text();
+      const read = await readResponseWithLimit(res, remaining);
       if (signal?.aborted) throw abortError();
+      if (!read.ok) {
+        if (read.budgetExceeded) {
+          warnings.push(`CSS 跳过（超出总字节预算 ${maxTotalBytes} B）：${href}`);
+          assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
+          continue;
+        }
+        throw new Error(read.error);
+      }
+      const text = read.buf.toString("utf8");
       if (!text) {
         // 空响应不写盘（实测 v1 会留下 0 字节 CSS 文件，HTML 却引用它 → 样式全丢）
         warnings.push(`CSS 空响应，跳过：${href}`);
@@ -294,11 +380,11 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       totalBytes += cssBytes;
       assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: cssBytes });
     } catch (e) {
-      clearTimeout(timer);
-      if (signal?.aborted || isAbortError(e)) throw abortError();
+      if (signal?.aborted) throw abortError();
       warnings.push(`CSS 抓取异常（${href}）：${e instanceof Error ? e.message.slice(0, 80) : ""}`);
       assets.push({ url: href, kind: "style", status: "fail", error: e instanceof Error ? e.message.slice(0, 80) : "异常" });
     } finally {
+      clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
   }
@@ -352,7 +438,12 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
         continue;
       }
       processed++;
-      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal);
+      const remaining = maxTotalBytes === undefined ? undefined : Math.max(0, maxTotalBytes - totalBytes);
+      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal, remaining);
+      if (r.skipped) {
+        assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过总字节预算" });
+        continue;
+      }
       if (r.ok && r.buf && r.buf.length > 0) {
         if (maxTotalBytes !== undefined && totalBytes + r.buf.length > maxTotalBytes) {
           assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过总字节预算" });
