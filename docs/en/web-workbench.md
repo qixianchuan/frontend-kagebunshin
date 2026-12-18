@@ -31,9 +31,9 @@ Blank, non-integer, fractional or out-of-range values fall back to their default
 
 ## 2. Workbench workflow
 
-1. **Home screen** — enter a URL (bare domains such as `www.baidu.com` accepted) and choose a mode: `archive` (mirror, default) or `rebuild` (editable rebuild). Recent terminal jobs are listed for reopening.
+1. **Home screen** — enter a URL (bare domains such as `www.baidu.com` accepted) and choose a mode: `archive` (mirror, default) or `rebuild` (editable rebuild). Recent terminal jobs are listed for reopening. Round 137 adds a collapsed「高级选项」(advanced options) section with two optional MB inputs — whole-archive budget and resource budget — that override the server defaults for this single task (`0`/empty means "use the server config"); they are sent as `maxArchiveBytes` / `maxTotalBytes` in bytes and disabled while a request is in flight.
 2. **Progress** — pushed over SSE from backend `JobState` transitions (`S0` → `S1` → `S2` → `S3` → `S4`; any stage → `FAILED`). Screen 2 shows the step log, elapsed time and a **Cancel task** button.
-3. **Result** — resource completeness + visual/content gate summary, per-page check cards, and the original-vs-mirror screenshot comparison (split/wipe/diff views). For archive jobs the「镜像副本信息」section also renders「归档预算」(used / limit, with「已超出」when over) and「预算跳过」(skipped screenshots / pages / resources) cards when `job.archive.byteBudget` is present (round 135; fresh and disk-restored jobs alike); legacy or unlimited archives omit these cards.
+3. **Result** — resource completeness + visual/content gate summary, per-page check cards, and the original-vs-mirror screenshot comparison (split/wipe/diff views). For archive jobs the「镜像副本信息」section also renders「归档预算」(used / limit, with「已超出」when over) and「预算跳过」(skipped screenshots / pages / resources) cards when `job.archive.byteBudget` is present (round 135; fresh and disk-restored jobs alike); legacy or unlimited archives omit these cards. Round 137: a browser-requested `/favicon.ico` returning 4xx on a page that never references it no longer turns the gate red — the asset is still counted in `assetsFail` and a warning explains it was excluded.
 4. **Download / preview** — preview opens the archived site via the local file route; download returns a zip (`site/` for archive, `out/` for rebuild).
 5. **Compare two mirrors** — when at least two completed (`S4`) archive jobs exist, the home screen shows `#compare`:
    - pick old task A / new task B (defaults: older → newer; selection preserved across list refreshes);
@@ -63,7 +63,7 @@ All JSON responses use `application/json; charset=utf-8`; errors are `{ "error":
 
 | Method & path | Behavior |
 |---|---|
-| `POST /api/jobs` | Body `{ "url": string, "mode"?: "archive" \| "rebuild" }`. Validates URL via `checkCaptureUrl`, creates a job (`mode` defaults to `archive`), enqueues it. Returns `201 { id, status: "S0", mode }`. Errors: `400` invalid JSON / bad mode / missing url / rejected URL. |
+| `POST /api/jobs` | Body `{ "url": string, "mode"?: "archive" \| "rebuild", "maxArchiveBytes"?: number \| string, "maxTotalBytes"?: number \| string }`. Validates URL via `checkCaptureUrl`, creates a job (`mode` defaults to `archive`), enqueues it. Returns `201 { id, status: "S0", mode, maxArchiveBytes?, maxTotalBytes? }` (budgets echoed only when set). Round 137: the two budget fields are per-task overrides in bytes (positive integers or numeric strings, `0`/omitted = use the server config); negative/fraction/NaN/boolean/overflow return `400` **before** any job is created. Errors: `400` invalid JSON / bad mode / missing url / rejected URL / invalid budget. |
 | `GET /api/jobs` | Returns `{ jobs: JobState[], queue: { maxConcurrent, active, queued } }`. `JobState` strips internal fields (`events`, `running`, `jobDir`, `recovered`). |
 | `GET /api/jobs/:id` | Returns one `JobState`; `404` if unknown. |
 | `POST /api/jobs/:id/cancel` | See cancellation above. `404` unknown, `409` terminal/not cancellable, `200 { id, status, message }`. |

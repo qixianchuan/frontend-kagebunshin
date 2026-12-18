@@ -5,6 +5,16 @@
 
 ---
 
+## 第 137 轮：任务级预算参数 + CSS 瞬时重试 + favicon 门禁校准
+
+- 背景：第 136 轮把整站预算接到了环境变量，但工作台每条任务只能用同一部署级额度；CSS 抓取自第 134 轮起计时覆盖「响应头 + 响应体」却没有瞬时重试（R134-3 遗留）；本轮 Web 冒烟还发现一个更普遍的问题 —— 没有 favicon 的站点（浏览器自动请求 `/favicon.ico` 得到 404）会让整站判成「完整性未通过」。
+- 源码（任务级预算）：`web/src/http-routes.ts`（259→296 行）`POST /api/jobs` 新增可选 `maxArchiveBytes` / `maxTotalBytes`，`parseBudgetField` 只接受整数或数字字符串（`0..MAX_SAFE_INTEGER`），负数/小数/非数字/布尔/超范围一律 400 且先校验后建任务；`0`/`null`/缺省 = 不覆盖服务端配置（任务对象不留字段），响应回显已生效额度。`web/src/job-runner.ts`（288→308 行）新增导出 `resolveArchiveBudgets(job, cfg)`（任务级 > 服务端配置 > 不限，用 `??` 区分「显式 0」与「未设」），`runPipeline` 改用它计算 `maxArchiveBytes`/`maxTotalBytes`。`web/src/job-state.ts`（215→235 行）`JobState` 新增两个可选预算字段，随快照对外可见。
+- 源码（工作台）：`web/public/index.html`（322→334 行）输入页新增可折叠 `details#adv-box`（整站预算 MB / 资源预算 MB，各带一行说明）；`web/public/app.js`（808→829 行）新增 `budgetBytes(id)`（MB×1048576，空/0/非法 → 不发字段），提交体按需附带 `maxArchiveBytes`/`maxTotalBytes`，提交期间禁用两个输入；`web/public/style.css`（1450→1467 行）新增 `.adv/.adv-grid/.adv-field` 样式。
+- 源码（CSS 重试）：`core/src/capture/archive-resources.ts`（578→622 行）把内联 CSS 抓取块抽成 `fetchCssAttempt()`（计时器仍在 `finally` 清理、外部取消抛 `abortError()`、预算不足返回 `skipped`），调用侧最多 2 次尝试并复用 `isRetryableAssetError()`：超时/连接失败/5xx/408/429 重试，4xx、策略拒绝、预算跳过不重试；告警文案保持 `CSS 抓取失败 HTTP 404：href` / `CSS 抓取异常（href）：…` / `CSS 空响应，跳过：href` 旧格式；写盘失败单独 try/catch，不中断后续 CSS。
+- 源码（门禁校准）：`core/src/artifacts/summary.ts`（140→163 行）新增 `isAutoFaviconFailure()`：仅当 `status=fail` + URL 路径为 `/favicon.ico`（大小写不敏感）+ 错误分类是 `external`（4xx，除 408/429）时不计入门禁失败数；`archive.assetsFail` 仍如实计数，摘要 `warnings` 追加「源站缺少 favicon（N 个 4xx），未计入完整性门禁」；favicon 5xx/超时、页面引用失败、其它资源失败照旧判红。
+- 测试：新增 `packages/core/test/archive-css-retry-r137.test.ts` 4 条（本地 HTTP：500→200 重试成功只留 1 条 ok；404 只打一次并记 fail；`fetch failed` 重试；预算耗尽不发请求直接 skipped）+ `packages/core/test/archive-gate-favicon-r137.test.ts` 5 条（favicon 404 豁免且计数保留/503 仍红/页面图片 404 仍红/混合时失败数为 1/超时不豁免）+ `packages/web/test/job-budget-r137.test.ts` 15 条（路由 9：正整数与字符串回显、5 类非法值 400 不建任务、0/null/缺省三态；运行器 4：覆盖/回落/都不设不产生字段/单侧；前端 3：`budgetBytes` 与提交体、提交中禁用、三个新元素）；`archive-total-bytes-r136.test.ts` 结构守卫改为断言「请求参数来自 `resolveArchiveBudgets()`」。真实冒烟（本地静态站 + Web + Chrome，`maxArchiveBytes=120000`）：`S4`、`byteBudget.limit=120000`、`usedBytes=50269`、无跳过、`gate.pass=true`（校准前同站点唯一失败项是 `favicon.ico` 404）。定向 61 条通过；`typecheck:all` 绿；全量 **1174 条 / 116 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md`（编号文档 134→135 篇，源文件 84 个不变）；同步 README/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 的 README/usage/web-workbench/limitations/architecture/development/release-history/real-site-test。
+
 ## 第 136 轮：并行评审修复（预算预占对齐实际写出 HTML + Web 整站预算配置）
 
 - 背景：并行子 Agent 以 `869c31b` 为快照评审第 133–134 轮，给出 R133-1~R133-4、R134-1~R134-6。R134-1（未消费响应体不 cancel）已在第 135 轮修复；本轮处理其余项。
@@ -692,6 +702,7 @@
 | 135 | `feat(第134轮): 归档资源预算流式早停(Content-Length预判+流式cancel)+超时AbortError语义修复` | 代码+文档 | `132` | `readResponseWithLimit` 按剩余预算 Content-Length 预检与分块 cancel，资源队列/external CSS 接入；超时 AbortError 不再误当协作取消；`archive-resources.ts` 451→542 行；1135 条/108 文件；文档 132 篇 |
 | 136 | `feat(第135轮): Web工作台展示归档预算摘要(byteBudget透传+恢复校验+结果屏卡片)+响应体cancel修复` | 代码+文档 | `133` | `ArchiveSummary.byteBudget` 透传、`parseArchiveByteBudget` 恢复校验、`app.js` 结果屏「归档预算/预算跳过」卡片（788→808 行）；review 修复未消费响应体 cancel（archive-resources 542→565 行）；1143 条/111 文件；文档 133 篇 |
 | 137 | `fix(第136轮): 预算预占按实际写出HTML计算+告警区分剩余额度/总预算+Web整站预算KAGE_ARCHIVE_TOTAL_BYTES` | 代码+文档 | `134` | 并行评审 R133-1/R133-2/R133-3/R133-4/R134-2/R134-3/R134-6 收口；`archive.ts` 1134→1139 行、`archive-resources.ts` 565→578 行、`config.ts` 78→86 行、`job-runner.ts` 286→288 行；1150 条/113 文件；文档 134 篇 |
+| 138 | `feat(第137轮): 任务级预算参数(API+工作台)+CSS抓取瞬时重试+favicon 4xx门禁校准` | 代码+文档 | `135` | `POST /api/jobs` 支持 `maxArchiveBytes`/`maxTotalBytes`（先校验后建任务）+ `resolveArchiveBudgets` 优先级；`fetchCssAttempt` 重试一次；`isAutoFaviconFailure` 让自动请求 favicon 4xx 不判红；`archive-resources.ts` 578→622 行、`summary.ts` 140→163 行、`http-routes.ts` 259→296 行、`job-runner.ts` 288→308 行、`job-state.ts` 215→235 行、`app.js` 808→829 行；1174 条/116 文件；文档 135 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -703,6 +714,17 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-18 · 第 137 轮（任务级预算参数 + CSS 重试 + favicon 门禁校准）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1150 条 / 113 文件 | **1174 条 / 116 文件** | 新增 `archive-css-retry-r137.test.ts` 4 条 + `archive-gate-favicon-r137.test.ts` 5 条 + `job-budget-r137.test.ts` 15 条；新增测试文件 3 个；全量实测 |
+| 编号文档篇数 | 134 篇（01~134） | **135 篇（01~135）** | 新增 `docs/135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md` |
+| Web 预算来源 | 只有部署级环境变量（`KAGE_ARCHIVE_TOTAL_BYTES` / `KAGE_ARCHIVE_MAX_BYTES`），逐任务不可调 | **任务级 `maxArchiveBytes` / `maxTotalBytes` > 服务端配置 > 不限**（`resolveArchiveBudgets`）；工作台「高级选项」按 MB 输入 | `web/src/http-routes.ts` 259→296 行、`job-runner.ts` 288→308 行、`job-state.ts` 215→235 行、`job-budget-r137.test.ts` |
+| CSS 抓取失败语义 | 第 134 轮起计时覆盖「响应头 + 响应体」，但一次瞬时失败即记 fail（R134-3 遗留） | **瞬时失败最多重试 1 次**（超时/连接失败/5xx/408/429）；4xx、策略拒绝、预算跳过不重试；告警文案不变 | `core/src/capture/archive-resources.ts` 578→622 行、`archive-css-retry-r137.test.ts` |
+| 完整性门禁口径 | 任何 `status=fail` 资源都判「资源下载失败」—— 无 favicon 的站点因浏览器自动请求 `/favicon.ico` 404 被整站判红 | **自动请求的 `/favicon.ico` + 外部 4xx 不计入门禁失败数**；资源计数仍如实保留并追加告警；5xx/超时/页面引用失败/其它资源失败照旧判红 | `core/src/artifacts/summary.ts` 140→163 行、`archive-gate-favicon-r137.test.ts` |
+| 架构总览架构基线 | 第136轮 / 代码基线 `6b8652d` / `docs/01–134`；archive.ts 1139、archive-resources 578、summary 140、config.ts 86、job-runner 288、http-routes 259、job-state 215、app.js 808 | **第137轮 / 代码基线 `c8243a1` / `docs/01–135`；archive.ts 1139、archive-resources 622、summary 163、config.ts 86、job-runner 308、http-routes 296、job-state 235、app.js 829** | 代码实测行数 + `git log` |
 
 ### 2026-12-18 · 第 136 轮（并行评审修复：预算预占对齐 + Web 整站预算）
 
