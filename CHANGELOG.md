@@ -5,6 +5,14 @@
 
 ---
 
+## 第 135 轮：Web 工作台展示归档预算摘要（byteBudget）
+
+- 背景：第 133 轮已把整站总字节预算摘要写入 `archive.meta.json` 与 CLI 返回值，但 Web 的 `ArchiveSummary` 没有 `byteBudget`，运行中任务详情与磁盘恢复任务都看不到预算使用/跳过情况；`docs/22` 仍记为「Web UI 未显式展示」。
+- 源码：`artifacts/types.ts`（288→290 行）`ArchiveSummary` 新增可选 `byteBudget?: ArchiveByteBudgetSummary`；`artifacts/summary.ts`（137→140 行）`summarizeArchive()` 接收可选 `byteBudget` 并仅在有值时写入摘要（门禁逻辑不变）；`artifacts/store.ts`（267→291 行）新增导出 `parseArchiveByteBudget(v)`（`limit` 有限且 ≥1，`usedBytes/skippedShots/skippedPages/skippedResources` 非负有限，缺失/损坏返回 undefined），`readArchiveArtifact()` 恢复已完成镜像任务时校验 meta 的 `byteBudget` 并传入摘要；`web/public/app.js`（788→808 行）新增 `fmtBytes`（B/KB/MB/GB 1 位小数），`renderArchiveSummary` 在 `job.archive.byteBudget` 存在时追加「归档预算（已用 / 上限，超出标注）」「预算跳过（截图/子页/资源）」两张卡片，仍全走 `textContent` 无构建。
+- 测试：新增 `packages/core/test/budget-summary-r135.test.ts` 4 条（`summarizeArchive` 透传/省略 `byteBudget` 且门禁不变；`parseArchiveByteBudget` 合法/limit=0/负数/字符串/缺字段/null；`readArchiveArtifact` 从 meta 读取合法预算到摘要；损坏预算丢弃且不影响恢复）+ `packages/web/test/budget-summary-r135.test.ts` 1 条（`app.js` 结构守卫 + `node --check`）+ 并行 code review 修复的 `packages/core/test/archive-response-cancel-r135.test.ts` 3 条（Content-Length 预检返回时 `body.cancel()` 且不触碰 `arrayBuffer`；404 资源响应 cancel；external CSS 404 响应 cancel）；`archive-stream-abort-r134.test.ts` 第 1 条断言随 cancel 语义更新（`declared.bodyUsed=true`）；定向 8 + 回归 26 共 34 条通过；`typecheck:all` 绿；全量 **1143 条 / 111 文件**；`check-docs` 18/18。
+- code review 修复（并行子 Agent 评审第 133-134 轮发现）：`capture/archive-resources.ts`（542→565 行）在 `readResponseWithLimit` 的 `Content-Length` 预检提前返回、`fetchAttempt`/external CSS 的 `!res.ok` 分支、流读取异常分支均显式 `body.cancel()`/`reader.cancel()`，避免 undici 保留未消费响应体占用连接；取消失败忽略不影响预算与失败记录。
+- 文档：新增 `docs/133-第135轮Web工作台展示归档预算摘要-byteBudget.md`（编号文档 132→133 篇，源文件 84 个不变）；同步 README/README.en/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 对应页（README/architecture/artifacts/development/release-history/troubleshooting/web-workbench/usage）。
+
 ## 第 134 轮：归档资源预算流式早停与 Content-Length 预判
 
 - 背景：第 124 轮 `--max-bytes` 与第 133 轮 `--max-archive-bytes` 虽限制了写盘字节，但 `capture/archive-resources.ts` 在判断单资源是否超预算前仍先 `res.arrayBuffer()`/`res.text()` 读完整个响应体，预算剩几 KB 时遇到大文件也会整包下载进内存；external CSS 在拿到响应头后即清理超时定时器；`fetchAttempt`/CSS catch 把 `isAbortError(e)` 一律 `throw abortError()`，本机 15s 超时触发的 AbortError 会误当协作取消中断整次归档。
@@ -671,6 +679,7 @@
 | 133 | `feat(第132轮): 统一页面身份键+多页BFS抽离page-frontier+sitemap查询去重` | 代码+文档 | `130` | 新增 `pageIdentityKey`（公共导出）；`capture/page-frontier.ts` 抽离多页队列/去重/过滤/深度计数；`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams` 同键去重；`archive.ts` 1054→1016 行；1126 条/106 文件；文档 130 篇 |
 | 134 | `feat(第133轮): 整站归档总字节预算(maxArchiveBytes/--max-archive-bytes)+byteBudget摘要` | 代码+文档 | `131` | 新增 `util/bytes.ts` 预算追踪器；archive 覆盖截图/内容快照/HTML/资源总预算（入口页优先）；CLI `--max-archive-bytes` 与 `archive.meta.json`/返回值 `byteBudget`；`archive.ts` 1016→1134 行；1131 条/107 文件；文档 131 篇 |
 | 135 | `feat(第134轮): 归档资源预算流式早停(Content-Length预判+流式cancel)+超时AbortError语义修复` | 代码+文档 | `132` | `readResponseWithLimit` 按剩余预算 Content-Length 预检与分块 cancel，资源队列/external CSS 接入；超时 AbortError 不再误当协作取消；`archive-resources.ts` 451→542 行；1135 条/108 文件；文档 132 篇 |
+| 136 | `feat(第135轮): Web工作台展示归档预算摘要(byteBudget透传+恢复校验+结果屏卡片)+响应体cancel修复` | 代码+文档 | `133` | `ArchiveSummary.byteBudget` 透传、`parseArchiveByteBudget` 恢复校验、`app.js` 结果屏「归档预算/预算跳过」卡片（788→808 行）；review 修复未消费响应体 cancel（archive-resources 542→565 行）；1143 条/111 文件；文档 133 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -682,6 +691,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2026-12-18 · 第 135 轮（Web 工作台展示归档预算摘要）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1135 条 / 108 文件 | **1143 条 / 111 文件** | 新增 `budget-summary-r135.test.ts`（core 4 条 + web 1 条）与 `archive-response-cancel-r135.test.ts` 3 条；新增测试文件 3 个；定向与全量实测 |
+| 编号文档篇数 | 132 篇（01~132） | **133 篇（01~133）** | 新增 `docs/133-第135轮Web工作台展示归档预算摘要-byteBudget.md`；README/docs/README 篇数声明同步 |
+| Web 归档摘要预算字段 | `ArchiveSummary` 无 `byteBudget`；Web 运行中与恢复任务都看不到预算摘要 | **`ArchiveSummary.byteBudget?` 透传；`readArchiveArtifact` 经 `parseArchiveByteBudget` 校验 meta 预算（损坏/旧任务丢弃）；`public/app.js` 结果屏新增「归档预算/预算跳过」两张卡片** | `artifacts/types.ts` 288→290 行、`artifacts/summary.ts` 137→140 行、`artifacts/store.ts` 267→291 行、`public/app.js` 788→808 行、`budget-summary-r135.test.ts` |
+| 架构总览架构基线 | 第134轮 / 代码基线 `68b3a55` / `docs/01–132`；types 288 行、store 267 行、summary 137 行、app.js 788 行、archive-resources 542 行 | **第135轮 / 代码基线 `0a3f081` / `docs/01–133`；types 290 行、store 291 行、summary 140 行、app.js 808 行、archive-resources 565 行** | 代码实测行数 + `git log` |
+| 未消费响应体连接释放 | 第134轮 Content-Length 预检直接返回、非 2xx 资源/CSS 返回时未 cancel 响应体（并行评审 R134-1） | **预检返回前 `body.cancel()`，`!res.ok` 与流异常分支同样 cancel，避免 undici 保留连接** | `capture/archive-resources.ts`、`archive-response-cancel-r135.test.ts` 3 条 |
 
 ### 2026-12-18 · 第 134 轮（归档资源预算流式早停）
 

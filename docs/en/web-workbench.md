@@ -32,7 +32,7 @@ Blank, non-integer, fractional or out-of-range values fall back to their default
 
 1. **Home screen** — enter a URL (bare domains such as `www.baidu.com` accepted) and choose a mode: `archive` (mirror, default) or `rebuild` (editable rebuild). Recent terminal jobs are listed for reopening.
 2. **Progress** — pushed over SSE from backend `JobState` transitions (`S0` → `S1` → `S2` → `S3` → `S4`; any stage → `FAILED`). Screen 2 shows the step log, elapsed time and a **Cancel task** button.
-3. **Result** — resource completeness + visual/content gate summary, per-page check cards, and the original-vs-mirror screenshot comparison (split/wipe/diff views).
+3. **Result** — resource completeness + visual/content gate summary, per-page check cards, and the original-vs-mirror screenshot comparison (split/wipe/diff views). For archive jobs the「镜像副本信息」section also renders「归档预算」(used / limit, with「已超出」when over) and「预算跳过」(skipped screenshots / pages / resources) cards when `job.archive.byteBudget` is present (round 135; fresh and disk-restored jobs alike); legacy or unlimited archives omit these cards.
 4. **Download / preview** — preview opens the archived site via the local file route; download returns a zip (`site/` for archive, `out/` for rebuild).
 5. **Compare two mirrors** — when at least two completed (`S4`) archive jobs exist, the home screen shows `#compare`:
    - pick old task A / new task B (defaults: older → newer; selection preserved across list refreshes);
@@ -53,7 +53,7 @@ Blank, non-integer, fractional or out-of-range values fall back to their default
 
 - Queue: serial FIFO by default (`KAGE_WEB_MAX_CONCURRENCY` 1–8). `GET /api/jobs` includes `queue: { maxConcurrent, active, queued }`.
 - Cancel (`POST /api/jobs/:id/cancel`): queued jobs become `FAILED` immediately with `failure.code="CANCELLED"`; running jobs set `cancelRequested`, abort the shared `AbortController`, and fail cooperatively at the next preflight/archive/verify checkpoint (an in-flight `page.goto`/screenshot is not interrupted instantly). Terminal jobs return 409. Half-written job directories are kept.
-- Restart: `restoreCompletedJobsFromDisk` restores only evidence-complete jobs (archive: valid `archive.meta.json` + entry HTML inside the job dir + mirror report; rebuild: `capture.json` + manifest + report + render/diff + source screenshot). Interrupted jobs are not auto-resumed.
+- Restart: `restoreCompletedJobsFromDisk` restores only evidence-complete jobs (archive: valid `archive.meta.json` + entry HTML inside the job dir + mirror report; rebuild: `capture.json` + manifest + report + render/diff + source screenshot). Archive restore re-validates optional `byteBudget` via `parseArchiveByteBudget` and drops invalid/legacy values without failing recovery (round 135). Interrupted jobs are not auto-resumed.
 - Memory limits: job table keeps at most 100 jobs and evicts only terminal jobs; SSE event buffer keeps the last 500 events per job.
 
 ## 3. HTTP API

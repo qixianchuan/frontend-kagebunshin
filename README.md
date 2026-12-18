@@ -62,7 +62,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（132 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（133 篇怎么读）| v1 |
 | [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（hub + 13 篇英文维护文档：quickstart/usage/cli-reference/web-workbench/artifacts/verification/troubleshooting/limitations/security/development/architecture/real-site-test/release-history；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
@@ -75,7 +75,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1135**）+ 6 站 E2E + 移动端 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1143**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
@@ -197,6 +197,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md](docs/130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md) | 第132轮：统一页面身份键 `pageIdentityKey`（公共入口）、多页 BFS 队列/去重/过滤/深度计数抽离 `capture/page-frontier.ts`、`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams` 查询规范化去重 | v1 |
 | [docs/131-第133轮整站归档总字节预算-max-archive-bytes.md](docs/131-第133轮整站归档总字节预算-max-archive-bytes.md) | 第133轮：整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` —— `util/bytes.ts` 预算追踪器、截图/HTML/内容快照/资源统一预算与 `byteBudget` 元数据摘要 | v1 |
 | [docs/132-第134轮归档资源预算流式早停与Content-Length预判.md](docs/132-第134轮归档资源预算流式早停与Content-Length预判.md) | 第134轮：归档资源预算流式早停 —— `readResponseWithLimit` 按 `Content-Length` 预判与分块累计提前 `cancel`，接入资源队列/external CSS；修复超时 `AbortError` 被误当协作取消 | v1 |
+| [docs/133-第135轮Web工作台展示归档预算摘要-byteBudget.md](docs/133-第135轮Web工作台展示归档预算摘要-byteBudget.md) | 第135轮：Web 工作台展示归档预算摘要 —— `ArchiveSummary.byteBudget` 透传、恢复读取 `parseArchiveByteBudget` 校验、结果屏「归档预算/预算跳过」卡片 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -274,7 +275,7 @@ mirror/mirror-report.json    画面校验报告（入口页 + pages[] 逐页明�
 ## 测试
 
 ```bash
-npm test                    # 1135 个单测（108 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
+npm test                    # 1143 个单测（111 文件：schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按 regression.json 匹配布局）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（默认拒绝环回/私网目标）http://127.0.0.1:5173
@@ -412,7 +413,7 @@ packages/
     src/job-state.ts        S0~S4 状态机（纯函数，转移白名单）
     src/zip.ts              产物打包（jszip，保留目录结构）
     public/index.html       5 屏前端（原生 JS，无框架；第128轮按 compare.js → app.js 顺序加载）
-    public/app.js           主前端逻辑（SSE 驱动，状态只从后端来；第128轮 788 行）
+    public/app.js           主前端逻辑（SSE 驱动，状态只从后端来；第128轮 788 行→第135轮 808 行，含归档预算卡片）
     public/compare.js       第128轮拆出：「对比两次镜像」面板（window.KageCompare={render,init}，含忽略输入与 localStorage 记忆，198 行）
     public/style.css        样式
 jobs/                       运行时产物（gitignore）
@@ -472,7 +473,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 
 ### 质量保障
 
-- **1135 个单测**（108 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/资源预算流式早停/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
+- **1143 个单测**（111 文件），覆盖采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/资源预算流式早停/Web 归档预算摘要/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
@@ -506,6 +507,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 - **页面身份键与多页队列抽离**（第132轮）——`util/query.ts` 新增并公共导出 `pageIdentityKey`，归档多页 BFS 与 `discoverSitemapUrls` 共用 `keepQuery`/`ignoreQueryParams` 身份规则；多页队列/去重/过滤/深度计数抽到 `capture/page-frontier.ts`（`archive.ts` 1054→1016 行）；`discoverSitemapUrls` 支持 `keepQuery`/`ignoreQueryParams`，sitemap 中乱序/带忽略参数的等价 query 候选在发现阶段即合并，默认候选行为不变（见 [docs/130](docs/130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md)）
 - **整站归档总字节预算**（第133轮）——新增 `util/bytes.ts`（76 行，`createByteBudget` 纯函数追踪器）；`ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes` / CLI `--max-archive-bytes <size>` 统一限制 `shots/ + content/ + site/` 总写盘字节（不含 `archive.meta.json` 等报告）：入口页 HTML/内容快照强制保留，主/额外视口截图改为 Buffer 后按预算写盘、子页预占不足停止 BFS、资源使用 `min(maxTotalBytes, 剩余额度)` 并在 CSS 重写后修正字节；`archive.meta.json` 与返回值新增 `byteBudget` 摘要（`limit/usedBytes/skippedShots/skippedPages/skippedResources`）；`--max-archive-bytes` 非法值与缺值在预检前快速报错、库层非法值不创建任务目录（见 [docs/131](docs/131-第133轮整站归档总字节预算-max-archive-bytes.md)）
 - **归档资源预算流式早停**（第134轮）——新增导出 `readResponseWithLimit(res, maxBytes?)`：`Content-Length` 声明超剩余预算时不读 body 直接判超预算，未声明或偏小时按块累计并在超限时立即 `reader.cancel()`；资源队列与 external CSS 抓取均按当前剩余预算传入单次上限，`skipped=超过总字节预算` 不重试、不写盘；CSS 超时计时器覆盖 body 读取；修复本机超时 `AbortError` 被误当协作取消而抛出任务取消的问题（改为普通瞬时失败并重试一次）（见 [docs/132](docs/132-第134轮归档资源预算流式早停与Content-Length预判.md)）
+- **Web 工作台展示归档预算摘要**（第135轮）——`ArchiveSummary` 新增可选 `byteBudget`，`summarizeArchive` 原样透传（未设置预算不写字段、不改变门禁）；恢复读取新增 `parseArchiveByteBudget` 校验 `archive.meta.json` 中预算字段（损坏/旧任务丢弃该字段不影响恢复）；`public/app.js` 结果屏新增 `fmtBytes` 与「归档预算（已用/上限，超出标注）」「预算跳过（截图/子页/资源）」两张卡片（见 [docs/133](docs/133-第135轮Web工作台展示归档预算摘要-byteBudget.md)）
 - ~~**混排文字不修**~~ —— **已被 R19~R23 推翻**：改用「流式容器（flow）」，容器绝对定位、内部交还浏览器排版，文字从 60%→97%。见 [docs/25](docs/25-R20-flow渲染与GB闸门.md)
 
 ## 下一步
@@ -516,7 +518,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 | 2 | ~~**混排文字**~~ | ✅ **已完成**（R19~R23，文字 60%→97%，flow 默认开）|
 | 3 | **图片内文字识别** | apple 类站点保真 **90%**（R27 时 84%）的剩余缺口是位图文字，需 OCR，非克隆范畴 |
 | 4 | **重建路线 SPA 采集提速 / 深色** | M2 范围（镜像路线第 120 轮已支持 1440/375 双视口校验） |
-| 5 | **镜像路线后续** | 参数值级 query 白名单/黑名单、按资源类型独立配额、重建路线深色/OCR、剩余前端按屏拆分（第 134 轮已完成归档资源预算流式早停 `readResponseWithLimit`：Content-Length 预检+分块 cancel 与超时 AbortError 语义修复；第 133 轮已完成整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` 与 `byteBudget` 摘要、`util/bytes.ts` 预算追踪器；第 132 轮已完成 `pageIdentityKey` 统一页面身份键、多页 BFS 抽离 `page-frontier.ts` 与 sitemap 查询候选去重联动；第 131 轮已完成 code review 修复：参数边界、死类型清理、校验先于 mkdir/preflight；第 130 轮已完成 keepQuery 参数排序规范化与 `--ignore-query-params` 忽略规则；第 128 轮已完成对比面板拆出为 `public/compare.js`；第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
+| 5 | **镜像路线后续** | 参数值级 query 白名单/黑名单、按资源类型独立配额、重建路线深色/OCR、剩余前端按屏拆分（第 135 轮已完成 Web 工作台归档预算摘要 `byteBudget` 展示与恢复校验；第 134 轮已完成归档资源预算流式早停 `readResponseWithLimit`：Content-Length 预检+分块 cancel 与超时 AbortError 语义修复；第 133 轮已完成整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` 与 `byteBudget` 摘要、`util/bytes.ts` 预算追踪器；第 132 轮已完成 `pageIdentityKey` 统一页面身份键、多页 BFS 抽离 `page-frontier.ts` 与 sitemap 查询候选去重联动；第 131 轮已完成 code review 修复：参数边界、死类型清理、校验先于 mkdir/preflight；第 130 轮已完成 keepQuery 参数排序规范化与 `--ignore-query-params` 忽略规则；第 128 轮已完成对比面板拆出为 `public/compare.js`；第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
 
 完整的分期整改记录见 [docs/16](docs/16-CodeReview与分期整改.md)。
 
