@@ -6,7 +6,7 @@
 ## 1. Current baseline (round 133)
 
 - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
-- Latest pushed code commit: `3f8f0d2` (round 132 code: page identity key, frontier extraction, sitemap query dedupe); round 133 code is pending push.
+- Latest pushed code commit: `68b3a55` (round 133 code: whole-archive byte budget); round 132 code is `3f8f0d2`.
 - Verification baseline: `npm test` = **1131 tests / 107 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
 - Recent rounds:
 
@@ -25,7 +25,7 @@
 | 130 | `71eb1b1` | Query normalization and ignore rules: parameters sorted by name (stable) under `--keep-query`, `--ignore-query-params` exact/trailing-`*` patterns, `crawl.ignoredQueryParams`; HTML-attribute `&amp;` decode/escape fix for multi-parameter links/resources |
 | 131 | `82900c5` | Focused code-review fixes: removed unused `NormalizeQueryOptions`; `archive()` validates options before creating job directories; `ignoreQueryParams`/`--ignore-query-params` require `keepQuery`/`--keep-query`; CLI archive validates local flags before network preflight |
 | 132 | `3f8f0d2` | Shared `pageIdentityKey` export; multi-page BFS frontier extracted to `capture/page-frontier.ts`; `discoverSitemapUrls` supports `keepQuery`/`ignoreQueryParams` query-aware dedupe (default unchanged) |
-| 133 | (pending push) | Whole-archive written-bytes budget `--max-archive-bytes` / `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes` covering `shots/ + content/ + site/`; new `util/bytes.ts` tracker; entry HTML/content forced, optional shots/subpages/resources skipped by remaining budget; `archive.meta.json` & result `byteBudget` `{limit, usedBytes, skippedShots, skippedPages, skippedResources}` |
+| 133 | `68b3a55` | Whole-archive written-bytes budget `--max-archive-bytes` / `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes` covering `shots/ + content/ + site/`; new `util/bytes.ts` tracker; entry HTML/content forced, optional shots/subpages/resources skipped by remaining budget; `archive.meta.json` & result `byteBudget` `{limit, usedBytes, skippedShots, skippedPages, skippedResources}` |
 
 ## 2. Earlier milestones (rounds 103–119)
 
