@@ -64,6 +64,8 @@ export interface JobRunnerConfig {
   archiveAssetLimit: number;
   /** 第 124 轮：Web 镜像模式资源总字节预算（可选；不传 = 不限） */
   archiveMaxTotalBytes?: number;
+  /** 第 136 轮：Web 镜像模式整站（页面 HTML/截图/内容快照/资源）总字节预算（可选；不传 = 不限） */
+  archiveMaxArchiveBytes?: number;
 }
 
 /**
@@ -155,6 +157,7 @@ export async function runPipeline<J extends RunnableJob>(
         maxPages: cfg.archiveMaxPages,
         assetLimit: cfg.archiveAssetLimit,
         ...(cfg.archiveMaxTotalBytes === undefined ? {} : { maxTotalBytes: cfg.archiveMaxTotalBytes }),
+      ...(cfg.archiveMaxArchiveBytes === undefined ? {} : { maxArchiveBytes: cfg.archiveMaxArchiveBytes }),
         signal,
         onProgress: (msg) => {
           const clean = msg.replace(/\s+/g, " ").trim().slice(0, 120);

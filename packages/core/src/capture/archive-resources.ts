@@ -52,6 +52,8 @@ export interface ArchiveResourceInput {
   assetLimit: number;
   /** 第 124 轮：CSS + 资源写盘总字节预算（不传 = 不限；超出记 skipped = 超过总字节预算） */
   maxTotalBytes?: number;
+  /** 第 136 轮：调用方设置的资源总预算（`--max-bytes`），仅用于告警文案；与 maxTotalBytes 不同时说明剩余额度 */
+  budgetTotalBytes?: number;
   /** 是否保留/下载原站脚本（默认冻结脚本，脚本资源直接跳过） */
   keepScripts: boolean;
   /** external CSS 绝对 URL（已去重） */
@@ -323,6 +325,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     allowLoopback,
     assetLimit,
     maxTotalBytes,
+    budgetTotalBytes,
     keepScripts,
     cssLinks,
     inlineStyles,
@@ -332,6 +335,14 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   } = input;
   const signal = input.signal;
   const log = input.log ?? (() => {});
+  // 第 136 轮：整站预算生效时 maxTotalBytes 只是「本次剩余额度」，告警里必须区分剩余额度与用户设的总预算，
+  // 否则会出现「超出总字节预算 0 B」这种看起来像用户把预算设成 0 的误导文案。
+  const budgetNote =
+    maxTotalBytes === undefined
+      ? ""
+      : budgetTotalBytes !== undefined && budgetTotalBytes !== maxTotalBytes
+        ? `剩余额度 ${maxTotalBytes} B / 资源总预算 ${budgetTotalBytes} B`
+        : `总字节预算 ${maxTotalBytes} B`;
   throwIfAborted(signal);
 
   // ---- external CSS 原文 + 其内部资源引用 ----
@@ -350,11 +361,13 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     }
     const remaining = maxTotalBytes === undefined ? undefined : Math.max(0, maxTotalBytes - totalBytes);
     if (remaining !== undefined && remaining <= 0) {
-      warnings.push(`CSS 跳过（超出总字节预算 ${maxTotalBytes} B）：${href}`);
+      warnings.push(`CSS 跳过（超出${budgetNote}）：${href}`);
       assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
       continue;
     }
     const ctrl = new AbortController();
+    // 第 134 轮起该计时器覆盖「响应头 + 响应体」（finally 才清理），慢链路的大体积 CSS 可能新出现超时；
+    // 第 136 轮确认保留该语义：CSS 路径不做瞬时重试，超时按 fail 记录（边界见 docs/132）。
     const timer = setTimeout(() => ctrl.abort(), 15000);
     const onAbort = (): void => ctrl.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -375,7 +388,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       if (signal?.aborted) throw abortError();
       if (!read.ok) {
         if (read.budgetExceeded) {
-          warnings.push(`CSS 跳过（超出总字节预算 ${maxTotalBytes} B）：${href}`);
+          warnings.push(`CSS 跳过（超出${budgetNote}）：${href}`);
           assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
           continue;
         }
@@ -390,7 +403,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       }
       const cssBytes = Buffer.byteLength(text, "utf8");
       if (maxTotalBytes !== undefined && totalBytes + cssBytes > maxTotalBytes) {
-        warnings.push(`CSS 跳过（超出总字节预算 ${maxTotalBytes} B）：${href}`);
+        warnings.push(`CSS 跳过（超出${budgetNote}）：${href}`);
         assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
         continue;
       }

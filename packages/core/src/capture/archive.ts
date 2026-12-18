@@ -690,11 +690,14 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       const links = await collectSameOriginLinks(page);
       // 第 120 轮：文字/DOM 内容快照（verifyMirror 用来做内容一致性硬门）
       const contentSnapshot = await extractPageContent(page);
-      // 第 133 轮：先预占页面 HTML（原始 outer 为上界）+ 内容快照字节，再给截图/资源分剩余预算；
+      // 第 133 轮：先预占页面 HTML + 内容快照字节，再给截图/资源分剩余预算；
       // 入口页必需字节强制保留（即使超出预算也保证入口页可打开），子页预占失败则停止后续 BFS。
+      // 第 136 轮：预占按「实际会写出的 HTML」计算 —— 默认冻结脚本时内联脚本会被剔除，
+      // 若按未裁剪的 outer 预占，含大段内联脚本的页面会虚占几百 KB，把截图/资源误判成超预算。
       const contentJson = contentSnapshot ? JSON.stringify(contentSnapshot) : null;
       const contentReserveBytes = contentJson ? Buffer.byteLength(contentJson, "utf8") : 0;
-      const pageReserveBytes = Buffer.byteLength(outer, "utf8") + contentReserveBytes;
+      const reserveHtml = options.keepScripts ? outer : stripExecutableScripts(outer);
+      const pageReserveBytes = Buffer.byteLength(reserveHtml, "utf8") + contentReserveBytes;
       let budgetReserved: number | undefined;
       if (isEntry) {
         budget.reserveForced(pageReserveBytes);
@@ -924,6 +927,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       allowLoopback,
       assetLimit,
       ...(assetBudget === undefined ? {} : { maxTotalBytes: assetBudget }),
+      // 第 136 轮：把用户设置的资源总预算单独传下去，预算耗尽时告警能写「剩余额度 X / 总预算 N」
+      ...(options.maxTotalBytes === undefined ? {} : { budgetTotalBytes: options.maxTotalBytes }),
       keepScripts: options.keepScripts === true,
       cssLinks,
       inlineStyles,
@@ -1074,7 +1079,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       if (skippedResourcesByBudget > 0) {
         warnings.push(`总字节预算不足：${skippedResourcesByBudget} 个资源未下载`);
       }
-      if (budget.used > maxArchiveBytes!) {
+      if (budget.overLimit) {
         warnings.push(`归档总字节预算 ${maxArchiveBytes} B 已超出：实际 ${budget.used} B（入口页必需内容优先保证）`);
       }
     }

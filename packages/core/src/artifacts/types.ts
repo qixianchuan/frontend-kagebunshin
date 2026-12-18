@@ -204,7 +204,7 @@ export interface ArchiveCrawlSummary {
   filterSkipped: number;
   /** 因超过 maxDepth 跳过的链接数 */
   depthSkipped: number;
-  /** 达到 maxPages 时队列里剩余的站内链接数 */
+  /** 达到 maxPages / 整站总字节预算时未能归档的站内链接数（第 136 轮起含预算停止的部分） */
   remaining: number;
   /** 第 122 轮：多页去重/导航本地化是否区分 query 参数 */
   keepQuery?: boolean;

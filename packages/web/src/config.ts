@@ -12,6 +12,8 @@ import type { JobRunnerConfig } from "./job-runner.js";
  * - KAGE_ARCHIVE_MAX_PAGES：Web 镜像最多抓取页面数 1~50，默认 6
  * - KAGE_ARCHIVE_ASSET_LIMIT：Web 镜像资源数上限 1~5000，默认 800
  * - KAGE_ARCHIVE_MAX_BYTES：Web 镜像资源总字节预算 0~MAX_SAFE_INTEGER，默认 0（不限）
+ * - KAGE_ARCHIVE_TOTAL_BYTES：Web 镜像整站（页面 HTML/截图/内容快照/资源）总字节预算，默认 0（不限）
+ *   —— 第 136 轮新增，对应 CLI `--max-archive-bytes` / API `maxArchiveBytes`；设为正值后 Web 任务也能看到 byteBudget
  * - KAGE_WEB_MAX_CONCURRENCY：任务并发上限 1~8，默认 1（串行）
  */
 export interface WebConfig {
@@ -23,6 +25,8 @@ export interface WebConfig {
   archiveMaxPages: number;
   archiveAssetLimit: number;
   archiveMaxBytes: number;
+  /** 第 136 轮：整站（含页面 HTML/截图）总字节预算，0 = 不限 */
+  archiveTotalBytes: number;
   maxConcurrency: number;
 }
 
@@ -35,6 +39,7 @@ export const WEB_CONFIG_DEFAULTS = {
   archiveMaxPages: 6,
   archiveAssetLimit: 800,
   archiveMaxBytes: 0,
+  archiveTotalBytes: 0,
   maxConcurrency: 1,
 } as const;
 
@@ -62,11 +67,12 @@ export function parseWebConfig(env: NodeJS.ProcessEnv = process.env): WebConfig 
     archiveMaxPages: envInt(env, "KAGE_ARCHIVE_MAX_PAGES", WEB_CONFIG_DEFAULTS.archiveMaxPages, 1, 50),
     archiveAssetLimit: envInt(env, "KAGE_ARCHIVE_ASSET_LIMIT", WEB_CONFIG_DEFAULTS.archiveAssetLimit, 1, 5000),
     archiveMaxBytes: envInt(env, "KAGE_ARCHIVE_MAX_BYTES", WEB_CONFIG_DEFAULTS.archiveMaxBytes, 0, Number.MAX_SAFE_INTEGER),
+    archiveTotalBytes: envInt(env, "KAGE_ARCHIVE_TOTAL_BYTES", WEB_CONFIG_DEFAULTS.archiveTotalBytes, 0, Number.MAX_SAFE_INTEGER),
     maxConcurrency: envInt(env, "KAGE_WEB_MAX_CONCURRENCY", WEB_CONFIG_DEFAULTS.maxConcurrency, 1, 8),
   };
 }
 
-/** 由 Web 配置派生运行器配置（0 字节预算 = 不下发 maxTotalBytes，保持不限） */
+/** 由 Web 配置派生运行器配置（0 字节预算 = 不下发对应上限，保持不限） */
 export function runnerConfigFor(cfg: WebConfig): JobRunnerConfig {
   return {
     jobsRoot: cfg.jobsRoot,
@@ -75,5 +81,6 @@ export function runnerConfigFor(cfg: WebConfig): JobRunnerConfig {
     archiveMaxPages: cfg.archiveMaxPages,
     archiveAssetLimit: cfg.archiveAssetLimit,
     ...(cfg.archiveMaxBytes > 0 ? { archiveMaxTotalBytes: cfg.archiveMaxBytes } : {}),
+    ...(cfg.archiveTotalBytes > 0 ? { archiveMaxArchiveBytes: cfg.archiveTotalBytes } : {}),
   };
 }
