@@ -5,6 +5,14 @@
 
 ---
 
+## 第 138 轮：并发在途读取预算账本（收尾 R134-4）
+
+- 背景：第 136 轮评审把 R134-4 记为「可接受、写进文档」的边界 —— 第 134 轮起每个资源 worker 都拿自己开始时的 `remaining` 当单次读取上限，5 个并发 worker 各自能读到 ≤ remaining，合计可以超过剩余预算（写盘前同步预占兜底、结果不超写，但白下载、白占内存）。本轮把「正在读、还没写盘」的字节记进共享账本，任一时刻 `已提交 + 在途 ≤ 预算`。
+- 源码（账本）：`core/src/util/bytes.ts`（76→127 行）新增 `InFlightLedger` 接口与 `createInFlightLedger(committed, limit)`：`available()` = `max(0, limit - committed() - inFlight)`、`tryAcquire(n)` 超限返回 false 且不记账、`release(n)` 归还（夹 0）；`committed` 由调用方计数器提供，不复制状态；`limit` 允许 0（整站预算耗尽时传下来的「剩余额度 0」，此时任何预占都被拒），负数/NaN 抛错。
+- 源码（读取）：`core/src/capture/archive-resources.ts`（622→665 行）`readResponseWithLimit(res, maxBytes?, ledger?)` 新增可选共享账本：Content-Length 预判看 `ledger.available()`（命中仍 cancel 响应体）；逐块 `tryAcquire`，失败先同步 `releaseAcquired()` 再 `await reader.cancel()`（若等 finally 归还，await cancel 期间别的 worker 会被这笔已失败的在途连带拒绝 —— 实测 CSS 预算用例两个 10KB 文件会双双 skipped）；成功/失败/catch 三路径都在 finally 归还并 `releaseLock`。
+- 源码（worker）：`downloadArchiveResources` 在 CSS 之后创建 `readLedger = createInFlightLedger(() => totalBytes, maxTotalBytes)`（committed 直接读总计数，含已写盘 CSS），worker 不再算 `remaining` 快照，`fetchOne(..., undefined, readLedger)`；写盘前的同步检查不变，继续兜底「读完才被挤掉」；external CSS 仍串行用数值 remaining，不经过账本。
+- 测试：新增 `packages/core/test/archive-inflight-budget-r138.test.ts` 8 条（账本纯逻辑；Content-Length 预判看 available 并 cancel；A 在途 60/100 时 B 100 字节流只拿到 4 块即 cancel 且归还；手工流集成 A 在途 40 时 B 的 70 字节块被取消记 skipped；5×100KB 大文件/50KB 预算全部 skipped 且总拉取 < 280KB；CSS 字节计入 committed 时两个 10KB 只能成一个；失败重试不泄漏在途额度；Content-Length 恰好等于可用额度可落盘）。基准（`.test-tmp/dbg-r138b.ts`，未入库）：5 个 100KB 文件、8KB 分块、预算 50KB，旧实现总拉取 280KB → 本轮 184KB（6 次一致）。定向 40 条通过；`typecheck:all` 绿；全量 **1182 条 / 117 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/136-第138轮并发在途读取预算账本.md`（编号文档 135→136 篇，源文件 84 个不变）；同步 README/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 的 README/limitations/architecture/development/release-history/real-site-test。
 ## 第 137 轮：任务级预算参数 + CSS 瞬时重试 + favicon 门禁校准
 
 - 背景：第 136 轮把整站预算接到了环境变量，但工作台每条任务只能用同一部署级额度；CSS 抓取自第 134 轮起计时覆盖「响应头 + 响应体」却没有瞬时重试（R134-3 遗留）；本轮 Web 冒烟还发现一个更普遍的问题 —— 没有 favicon 的站点（浏览器自动请求 `/favicon.ico` 得到 404）会让整站判成「完整性未通过」。
@@ -703,6 +711,7 @@
 | 136 | `feat(第135轮): Web工作台展示归档预算摘要(byteBudget透传+恢复校验+结果屏卡片)+响应体cancel修复` | 代码+文档 | `133` | `ArchiveSummary.byteBudget` 透传、`parseArchiveByteBudget` 恢复校验、`app.js` 结果屏「归档预算/预算跳过」卡片（788→808 行）；review 修复未消费响应体 cancel（archive-resources 542→565 行）；1143 条/111 文件；文档 133 篇 |
 | 137 | `fix(第136轮): 预算预占按实际写出HTML计算+告警区分剩余额度/总预算+Web整站预算KAGE_ARCHIVE_TOTAL_BYTES` | 代码+文档 | `134` | 并行评审 R133-1/R133-2/R133-3/R133-4/R134-2/R134-3/R134-6 收口；`archive.ts` 1134→1139 行、`archive-resources.ts` 565→578 行、`config.ts` 78→86 行、`job-runner.ts` 286→288 行；1150 条/113 文件；文档 134 篇 |
 | 138 | `feat(第137轮): 任务级预算参数(API+工作台)+CSS抓取瞬时重试+favicon 4xx门禁校准` | 代码+文档 | `135` | `POST /api/jobs` 支持 `maxArchiveBytes`/`maxTotalBytes`（先校验后建任务）+ `resolveArchiveBudgets` 优先级；`fetchCssAttempt` 重试一次；`isAutoFaviconFailure` 让自动请求 favicon 4xx 不判红；`archive-resources.ts` 578→622 行、`summary.ts` 140→163 行、`http-routes.ts` 259→296 行、`job-runner.ts` 288→308 行、`job-state.ts` 215→235 行、`app.js` 808→829 行；1174 条/116 文件；文档 135 篇 |
+| 139 | `feat(第138轮): 并发在途读取预算账本(createInFlightLedger+readResponseWithLimit ledger+worker共用)` | 代码+文档 | `136` | 收尾 R134-4：任一时刻「已提交+在途 ≤ 预算」；`util/bytes.ts` 76→127 行、`archive-resources.ts` 622→665 行；实测 5×100KB/50KB 预算总拉取 280KB→184KB；1182 条/117 文件；文档 136 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -715,6 +724,15 @@
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
 
+### 2026-12-19 · 第 138 轮（并发在途读取预算账本）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1174 条 / 116 文件 | **1182 条 / 117 文件** | 新增 `archive-inflight-budget-r138.test.ts` 8 条；全量实测 |
+| 编号文档篇数 | 135 篇（01~135） | **136 篇（01~136）** | 新增 `docs/136-第138轮并发在途读取预算账本.md` |
+| 并发读取预算口径 | 每个资源 worker 用开始时的 `remaining` 快照当单次上限（5 个 worker 合计可读 5×remaining；写盘前同步预占兜底） | **共享在途账本**：任一时刻 `committed + 在途 ≤ 上限`；`Content-Length` 预判看 `available()`，逐块 `tryAcquire` 超限即 cancel；被拒立即归还在途 | `core/src/util/bytes.ts` 76→127 行、`core/src/capture/archive-resources.ts` 622→665 行、`archive-inflight-budget-r138.test.ts` |
+| 并发超预算实测（5×100KB/50KB） | 总拉取 280KB（各读 56KB） | **总拉取 184KB**（不保证下界；被拒方已拉的块仍算浪费） | `.test-tmp/dbg-r138b.ts` 6 次一致 |
+| 架构总览架构基线 | 第137轮 / 代码基线 `77e596a` / `docs/01–135`；archive-resources 622、bytes 76 | **第138轮 / 代码基线 `77e596a` / `docs/01–136`；archive-resources 665、bytes 127（其余文件行数不变）** | 代码实测行数 + `git log` |
 ### 2026-12-18 · 第 137 轮（任务级预算参数 + CSS 重试 + favicon 门禁校准）
 
 | 项 | 旧值 | 新值 | 依据 |
