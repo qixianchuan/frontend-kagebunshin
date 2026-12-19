@@ -33,13 +33,14 @@ Blank, non-integer, fractional or out-of-range values fall back to their default
 
 1. **Home screen** — enter a URL (bare domains such as `www.baidu.com` accepted) and choose a mode: `archive` (mirror, default) or `rebuild` (editable rebuild). Recent terminal jobs are listed for reopening. Round 137 adds a collapsed「高级选项」(advanced options) section with two optional MB inputs — whole-archive budget and resource budget — that override the server defaults for this single task (`0`/empty means "use the server config"); they are sent as `maxArchiveBytes` / `maxTotalBytes` in bytes and disabled while a request is in flight. Round 139 adds two more inputs to the same section:「最多页数」(`#limit-pages`, 1–50, sent as `maxPages`) and「资源上限」(`#limit-assets`, 1–5000, sent as `assetLimit`); `limitInt(id, max)` omits empty/0/non-integer/out-of-range values so the server default applies.
 2. **Progress** — pushed over SSE from backend `JobState` transitions (`S0` → `S1` → `S2` → `S3` → `S4`; any stage → `FAILED`). Screen 2 shows the step log, elapsed time and a **Cancel task** button.
-3. **Result** — resource completeness + visual/content gate summary, per-page check cards, and the original-vs-mirror screenshot comparison (split/wipe/diff views). For archive jobs the「镜像副本信息」section also renders「归档预算」(used / limit, with「已超出」when over) and「预算跳过」(skipped screenshots / pages / resources) cards when `job.archive.byteBudget` is present (round 135; fresh and disk-restored jobs alike); legacy or unlimited archives omit these cards. Round 137: a browser-requested `/favicon.ico` returning 4xx on a page that never references it no longer turns the gate red — the asset is still counted in `assetsFail` and a warning explains it was excluded.
+3. **Result** — resource completeness + visual/content gate summary, per-page check cards, and the original-vs-mirror screenshot comparison (split/wipe/diff views). For archive jobs the「镜像副本信息」section (rendered by `result.js` since round 140) also renders「归档预算」(used / limit, with「已超出」when over) and「预算跳过」(skipped screenshots / pages / resources) cards when `job.archive.byteBudget` is present (round 135; fresh and disk-restored jobs alike); legacy or unlimited archives omit these cards. Round 137: a browser-requested `/favicon.ico` returning 4xx on a page that never references it no longer turns the gate red — the asset is still counted in `assetsFail` and a warning explains it was excluded.
 4. **Download / preview** — preview opens the archived site via the local file route; download returns a zip (`site/` for archive, `out/` for rebuild).
 5. **Compare two mirrors** — when at least two completed (`S4`) archive jobs exist, the home screen shows `#compare`:
    - pick old task A / new task B (defaults: older → newer; selection preserved across list refreshes);
    - optional “ignore resource regex” input (one regex, combine alternatives with `|`; remembered in `localStorage` under `kage.compare.ignore`);
    - click **Start compare** to render the `ArchiveDiffReport`: summary badge, entry text/visual similarity, page list with extra viewports, collapsible `htmlChange` preview, and asset change lists.
    - The panel lives in `public/compare.js` (round 128) and is exposed as `window.KageCompare = { render, init }`; `public/app.js` calls `KageCompare.render(jobs)` after loading `/api/jobs`.
+   - The result screen (screen 3) and handoff screen are rendered by `public/result.js` since round 140 (`window.KageResult = { render }`, loaded after `compare.js` and before `app.js`); `app.js` only calls `if (job.status === "S4" && window.KageResult) window.KageResult.render(job)`. Pure refactor: visuals, DOM ids and behavior are unchanged.
 
 ### Job statuses and cancellation
 
@@ -71,7 +72,7 @@ All JSON responses use `application/json; charset=utf-8`; errors are `{ "error":
 | `GET /files/:id/*` | Serves a file strictly inside the job directory. `404` unknown job, `400` invalid path encoding, `403` path escape attempt. |
 | `GET /api/jobs/:id/download` | Returns a zip: archive jobs zip `site/` with `archive.meta.json`'s `htmlRel` entry hint; rebuild jobs zip `out/`. `404` unknown job, `409` artifacts not generated yet. |
 | `GET /api/compare?a=<jobA>&b=<jobB>[&ignore=<regex>...]` | Local-only comparison of two mirror archives via core `diffArchives`. Returns the `ArchiveDiffReport` JSON (`200`). `400` missing `a`/`b`; `404` unknown job; `409` either job lacks `archive.meta.json`; `422` comparison error. `ignore` is repeatable (case-insensitive regex per rule): > 20 rules → 400, any rule > 500 chars → 400, invalid regex → 400 `ignore 正则非法：…`. Matched asset URLs are excluded from asset change lists and counted in `summary.assetsIgnored`. |
-| `GET /` and static paths | Serves `packages/web/public` (`index.html`, `app.js`, `compare.js`, `style.css`). SPA fallback to `index.html` only for paths that do not look like a static asset and do not start with `/api/` or `/files/`; unknown API paths return `404`. |
+| `GET /` and static paths | Serves `packages/web/public` (`index.html`, `app.js`, `result.js`, `compare.js`, `style.css`). SPA fallback to `index.html` only for paths that do not look like a static asset and do not start with `/api/` or `/files/`; unknown API paths return `404`. |
 
 ### Example: create job and compare
 
@@ -87,7 +88,7 @@ curl.exe -s "http://127.0.0.1:5173/api/compare?a=<jobA>&b=<jobB>&ignore=hm%5C.gi
 - Targets are checked by the shared SSRF guard (`checkCaptureUrl` / `checkAssetUrl`): private, loopback and metadata addresses are rejected unless the explicit trial flag is enabled; even in trial mode only loopback is added.
 - Job IDs are validated against the strict `^\d{14}-[0-9a-f]{8}$` shape before touching the disk; `/files/:id/*` resolves strictly inside the job directory.
 - There is no authentication or CSRF protection; run only on localhost.
-- Frontend is vanilla JS with no build step. `compare.js` and `app.js` render server-provided strings through `textContent` (no `innerHTML` concatenation).
+- Frontend is vanilla JS with no build step; `index.html` loads `compare.js` → `result.js` → `app.js`. All of `compare.js`, `result.js` and `app.js` render server-provided strings through `textContent` (no `innerHTML` concatenation).
 
 ## 5. Related docs
 

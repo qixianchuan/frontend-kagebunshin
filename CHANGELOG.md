@@ -5,6 +5,13 @@
 
 ---
 
+## 第 140 轮：前端按屏拆分——结果屏 / 交付屏独立 `result.js`
+
+- 背景：第 128 轮拆出对比面板后，`public/app.js` 又长回 848 行（第 135 轮归档预算卡片、第 137/139 轮高级选项）；S4 结果屏/交付屏渲染与截图对照（review）、页内静态检查也挤在同一个闭包里，改一个小功能要在一千行级的单文件里来回翻。
+- 源码（新文件）：`web/public/result.js`（新增 342 行，原生 JS IIFE、`"use strict"`、无构建）承接 S4 结果屏/交付屏渲染：`PAGE_CHECK_KEYS`、`fmtBytes`、`gradeClass`、`renderScore`、`renderGate`、`renderArchiveSummary`（含第 135 轮「归档预算」「预算跳过」卡片）、`renderArtifacts`、review 块（`wipe`/`wipeRange`/`viewButtons`/`shots`/`viewHints`/`chosenView`/`updateReview`/`checkNumbers`/`showPageChecks`/`setupReview` + 监听）与自带 `$`/`el` 辅助；只暴露 `window.KageResult = { render: renderResult }`：`renderResult(job)` 设 `currentJob`（模块内变量，替代原 `state.current` 防串任务判断）、`#result-title`（「镜像影分身」/「分身评分」）、非镜像调 `renderScore(job)`、总调 `renderArtifacts(job)`；所有服务端文本仍走 `textContent`。
+- 源码（减重）：`web/public/app.js`（848→539 行）删除已迁移区块，原 S4 内联 4 行改为 `if (job.status === "S4" && window.KageResult) window.KageResult.render(job);`（`result.js` 未加载时静默跳过，与 `KageCompare` 同策略）；`web/public/index.html`（345→347 行）脚本顺序 `compare.js → result.js → app.js`；`style.css` 1467 行不变；纯搬迁，行为/DOM/样式不变。
+- 测试：新增 `packages/web/test/frontend-result-split-r140.test.ts` 4 条（结构守卫 1：脚本顺序、app.js 不再定义 10 个已迁移函数、S4 调用 `window.KageResult.render(job)`、`{ render: renderResult }` 导出、无 `state.current` 比较、无 `innerHTML`、两文件 `node --check`；`node:vm` 假 DOM 渲染 3：镜像任务的预算卡片/产物链接/交付文案/标题与门禁，重建任务门禁未通过徽章/失败原因/静态检查读取报告 6 条/截图加载态，重建任务产物为空的占位与入口收起）；`packages/web/test/budget-summary-r135.test.ts` 改读 `result.js` 并断言 `app.js` 不再内联预算卡片。定向 `frontend-result-split-r140` 4 + `budget-summary-r135` 1 + `frontend-compare-split` 2 + `ui.test.ts` 18（真实 Chrome）= 25 条通过；`typecheck:all` 绿；全量 **1205 条 / 119 文件**（首轮全量 1204 通过 + 1 条 `serve.test.ts`「bad port」偶发失败，单跑 7/7 通过，属随机端口撞 Node fetch 屏蔽端口的既有 flake，与本轮前端改动无关）；`check-docs` 18/18。
+- 文档：新增 `docs/138-第140轮前端按屏拆分-结果屏独立result.js.md`（编号文档 137→138 篇，源文件 84 个不变）；同步 README/docs/README/CHANGELOG/docs/115/docs/116 及 `docs/en/` 的 README/architecture/development/limitations/web-workbench/real-site-test/release-history。
 ## 第 139 轮：Web 任务级采集上限（maxPages / assetLimit）
 
 - 背景：第 137 轮把两档字节预算做成了任务级参数，但「抓几页」「最多下多少资源」仍只能改环境变量 `KAGE_ARCHIVE_MAX_PAGES`（默认 6，1~50）/ `KAGE_ARCHIVE_ASSET_LIMIT`（默认 800，1~5000）并重启服务；CLI 早有 `--pages N`，Web 上临时只抓 1 页或给资源多的站收紧上限都做不到。
@@ -721,6 +728,7 @@
 | 138 | `feat(第137轮): 任务级预算参数(API+工作台)+CSS抓取瞬时重试+favicon 4xx门禁校准` | 代码+文档 | `135` | `POST /api/jobs` 支持 `maxArchiveBytes`/`maxTotalBytes`（先校验后建任务）+ `resolveArchiveBudgets` 优先级；`fetchCssAttempt` 重试一次；`isAutoFaviconFailure` 让自动请求 favicon 4xx 不判红；`archive-resources.ts` 578→622 行、`summary.ts` 140→163 行、`http-routes.ts` 259→296 行、`job-runner.ts` 288→308 行、`job-state.ts` 215→235 行、`app.js` 808→829 行；1174 条/116 文件；文档 135 篇 |
 | 139 | `feat(第138轮): 并发在途读取预算账本(createInFlightLedger+readResponseWithLimit ledger+worker共用)` | 代码+文档 | `136` | 收尾 R134-4：任一时刻「已提交+在途 ≤ 预算」；`util/bytes.ts` 76→127 行、`archive-resources.ts` 622→665 行；实测 5×100KB/50KB 预算总拉取 280KB→184KB；1182 条/117 文件；文档 136 篇 |
 | 140 | `feat(第139轮): Web任务级采集上限(maxPages/assetLimit + resolveArchiveLimits + 工作台高级选项)` | 代码+文档 | `137` | `POST /api/jobs` 新增 `maxPages`(1~50)/`assetLimit`(1~5000) 先校验后建任务；`resolveArchiveLimits` 任务级>服务端配置；`http-routes.ts` 296→332 行、`job-runner.ts` 308→326 行、`job-state.ts` 235→242 行、`index.html` 334→345 行、`app.js` 829→848 行；1201 条/118 文件；文档 137 篇 |
+| 141 | `feat(第140轮): 前端按屏拆分（结果屏/交付屏独立 result.js，window.KageResult，无构建）` | 代码+文档 | `138` | 结果屏/交付屏渲染从 `app.js` 拆到 `public/result.js`（342 行，`{render}`），`app.js` 848→539 行，`result.js` 342 行，`index.html`（345→347）按 compare.js → result.js → app.js 加载；结构守卫 + VM 假 DOM 渲染 4 条；1205 条/119 文件；文档 138 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -733,6 +741,14 @@
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
 
+### 2026-12-19 · 第 140 轮（前端按屏拆分：结果屏/交付屏独立 result.js）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1201 条 / 118 文件 | **1205 条 / 119 文件** | 新增 `frontend-result-split-r140.test.ts` 4 条；全量实测 |
+| 编号文档篇数 | 137 篇（01~137） | **138 篇（01~138）** | 新增 `docs/138-第140轮前端按屏拆分-结果屏独立result.js.md` |
+| 前端脚本布局 | `index.html` 按 compare.js → app.js 加载；app.js 848 行（含结果屏/交付屏渲染、review、页内静态检查） | **compare.js → result.js → app.js**；app.js 539 行 + result.js 342 行（`window.KageResult={render}`）；`result.js` 内 `currentJob` 替代 `state.current` | `web/public/result.js`、`app.js`、`index.html`（345→347）、`frontend-result-split-r140.test.ts` |
+| 架构总览架构基线 | 第139轮 / 代码基线 `382e726` / `docs/01–137`；index.html 345、app.js 848 | **第140轮 / 代码基线 `53c0d79` / `docs/01–138`；index.html 347、app.js 539、result.js 342、compare.js 198、style.css 1467（core 侧行数不变）** | 代码实测行数 + `git log` |
 ### 2026-12-19 · 第 139 轮（Web 任务级采集上限 maxPages / assetLimit）
 
 | 项 | 旧值 | 新值 | 依据 |
