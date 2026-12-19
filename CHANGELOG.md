@@ -5,6 +5,14 @@
 
 ---
 
+## 第 141 轮：按资源类型独立配额（maxAssetsByType / --max-type-assets）
+
+- 背景：镜像归档的资源限制只有「总数」（`assetLimit`）与「字节」（`--max-bytes` / `--max-archive-bytes`），都不区分资源类型：图片几百张的站会把总名额吃光，想「只砍图片」做不到。
+- 源码（类型归一）：新增 `core/src/util/resource-type.ts`（109 行）：`RESOURCE_TYPES`（image/font/style/script/media/other）、`classifyResourceType(kind, url)`（URL 扩展名优先——`css-ref`/`js-dep`/`style-or-font` 这类来源 kind 不携带真实类型；认不出再按 kind 兜底，`js-dep`→script，其余→other）、`normalizeMaxAssetsByType`（undefined/null/空对象→undefined；未知类型/非 ≥1 整数/非对象抛错）、`countTypeQuotaSkipped` / `formatTypeQuotaLimits`；`core/src/index.ts`（79→85 行）公共导出。
+- 源码（配额执行）：`core/src/capture/archive-resources.ts`（665→701 行）新增 `ArchiveResourceInput.maxAssetsByType`；worker 在 `processed >= assetLimit` 之后、字节预算检查之前判类型配额，超出记 `skipped`/`超过类型配额（type）` 且不执行 `processed++`（不占总上限名额）；通过后 `processed++` 与类型计数 +1（尝试下载即计数，与 assetLimit 同口径）；external CSS 计入 style 配额（超出 `warnings` 记 `CSS 跳过（超过类型配额（style））：<href>`，不写盘不进 `cssLocalMap`）。
+- 源码（校验/透传/摘要）：`capture/archive.ts`（1139→1152 行）`ArchiveOptions.maxAssetsByType` + 校验先于 mkdir；`pipeline/index.ts`（237→241 行）`ArchiveRequest.maxAssetsByType`；`cli.ts`（1033→1094 行）`parseTypeAssets` 解析 `--max-type-assets image=20,font=4`（未知类型/重复类型/非 ≥1 整数/空列表/缺值报错，预检前校验），归档摘要打印 `类型配额 image=1：跳过 3 个（image 3）`；`util/args.ts` 登记旗标；`artifacts/summary.ts`（163→174 行）门禁 skipped 拆分「超过资源上限被跳过：X 个」与「超过类型配额被跳过：Y 个」两段。
+- 测试：新增 `packages/core/test/archive-type-quota-r141.test.ts` 17 条（类型归一 3、normalize/摘要工具 3、worker/CSS 配额 6、门禁 2、库层与 CLI 参数校验 2、本地站+真实浏览器集成 1）；定向：新 17 + 既有 10 个 core 文件 46 + 3 个预算文件 9 + 4 个 web 文件 41 全过；`typecheck:all` 绿；全量 **1222 条 / 120 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/139-第141轮按资源类型独立配额-max-type-assets.md`（编号文档 138→139 篇，源文件 84→85 个：新增 `util/resource-type.ts`）；同步 README/docs/README/CHANGELOG/docs/115/docs/116 及 `docs/en/` 的 README/usage/cli-reference/architecture/development/limitations/real-site-test/release-history。
 ## 第 140 轮：前端按屏拆分——结果屏 / 交付屏独立 `result.js`
 
 - 背景：第 128 轮拆出对比面板后，`public/app.js` 又长回 848 行（第 135 轮归档预算卡片、第 137/139 轮高级选项）；S4 结果屏/交付屏渲染与截图对照（review）、页内静态检查也挤在同一个闭包里，改一个小功能要在一千行级的单文件里来回翻。
@@ -729,6 +737,7 @@
 | 139 | `feat(第138轮): 并发在途读取预算账本(createInFlightLedger+readResponseWithLimit ledger+worker共用)` | 代码+文档 | `136` | 收尾 R134-4：任一时刻「已提交+在途 ≤ 预算」；`util/bytes.ts` 76→127 行、`archive-resources.ts` 622→665 行；实测 5×100KB/50KB 预算总拉取 280KB→184KB；1182 条/117 文件；文档 136 篇 |
 | 140 | `feat(第139轮): Web任务级采集上限(maxPages/assetLimit + resolveArchiveLimits + 工作台高级选项)` | 代码+文档 | `137` | `POST /api/jobs` 新增 `maxPages`(1~50)/`assetLimit`(1~5000) 先校验后建任务；`resolveArchiveLimits` 任务级>服务端配置；`http-routes.ts` 296→332 行、`job-runner.ts` 308→326 行、`job-state.ts` 235→242 行、`index.html` 334→345 行、`app.js` 829→848 行；1201 条/118 文件；文档 137 篇 |
 | 141 | `feat(第140轮): 前端按屏拆分（结果屏/交付屏独立 result.js，window.KageResult，无构建）` | 代码+文档 | `138` | 结果屏/交付屏渲染从 `app.js` 拆到 `public/result.js`（342 行，`{render}`），`app.js` 848→539 行，`result.js` 342 行，`index.html`（345→347）按 compare.js → result.js → app.js 加载；结构守卫 + VM 假 DOM 渲染 4 条；1205 条/119 文件；文档 138 篇 |
+| 142 | `feat(第141轮): 按资源类型独立配额(maxAssetsByType/--max-type-assets + resource-type 归类 + 门禁类型跳过文案)` | 代码+文档 | `139` | 新增 `util/resource-type.ts`（109 行，6 类资源归一与 `normalizeMaxAssetsByType`）；`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`summary.ts` 163→174、`pipeline/index.ts` 237→241、`index.ts` 79→85；worker 与 external CSS 各自计数、超出不占总上限名额；1222 条/120 文件；文档 139 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -741,6 +750,16 @@
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
 
+### 2026-12-20 · 第 141 轮（按资源类型独立配额 maxAssetsByType / --max-type-assets）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1205 条 / 119 文件 | **1222 条 / 120 文件** | 新增 `archive-type-quota-r141.test.ts` 17 条；全量实测 |
+| 编号文档篇数 | 138 篇（01~138） | **139 篇（01~139）** | 新增 `docs/139-第141轮按资源类型独立配额-max-type-assets.md` |
+| 源文件数 | 84 个 | **85 个** | 新增 `packages/core/src/util/resource-type.ts`（README 目录登记） |
+| 资源上限口径 | 只有总数 `assetLimit` 与两档字节预算，不区分类型 | **新增按类型数量配额 `maxAssetsByType` / `--max-type-assets`（6 类）**：在总上限之后判定，超出记 `skipped`/`超过类型配额（type）` 且不占 `assetLimit` 名额；external CSS 计入 style | `util/resource-type.ts`、`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`archive-type-quota-r141.test.ts` |
+| 门禁 skipped 失败原因 | 一律「超过资源上限被跳过：N 个，副本不完整」 | **拆分两段**：「超过资源上限被跳过：X 个」（含总上限与字节预算）与「超过类型配额被跳过：Y 个」（新），并存时以「；」并列 | `artifacts/summary.ts` 163→174 |
+| 架构总览架构基线 | 第140轮 / 代码基线 `53c0d79` / `docs/01–138`；archive.ts 1139、archive-resources 665、summary 163、pipeline 237、cli 1033、index 79 | **第141轮 / 代码基线 `e40d266` / `docs/01–139`；archive.ts 1152、archive-resources 701、summary 174、pipeline 241、cli 1094、index 85、util/resource-type.ts 109（新增）** | 代码实测行数 + `git log` |
 ### 2026-12-19 · 第 140 轮（前端按屏拆分：结果屏/交付屏独立 result.js）
 
 | 项 | 旧值 | 新值 | 依据 |

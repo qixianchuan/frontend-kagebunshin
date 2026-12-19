@@ -1,7 +1,7 @@
 # Development Guide: Layout, Tests and Contribution Rules
 
 > **English** | [简体中文](../README.md)
-> This page is for maintainers. It reflects the repository as of round 140 (after code commit `53c0d79`): 1205 unit tests in 119 files, 18 documentation checks, and 138 numbered Chinese records plus the maintained English docs under `docs/en/`.
+> This page is for maintainers. It reflects the repository as of round 141 (after code commit `e40d266`): 1222 unit tests in 120 files, 18 documentation checks, and 139 numbered Chinese records plus the maintained English docs under `docs/en/`.
 
 ## 1. Repository layout
 
@@ -12,7 +12,7 @@ packages/core/src/
   verify/                     mirror-verify (local HTTP verification), archive-diff (compare), rebuild verify/gap/page checks
   codegen/ distill/ ir/       rebuild route: transpile, token extraction, geometry/style IR
   pipeline/                   shared orchestration (runCapture/runBuild/runArchive/runAll)
-  util/                       args, url/urlguard, cssurl, content similarity, abort, alerts, pathsafe, settle, scroll, bytes (round-133 byte budget) …
+  util/                       args, url/urlguard, cssurl, content similarity, abort, alerts, pathsafe, settle, scroll, bytes (round-133 byte budget), resource-type (round-141 resource types & per-type quotas) …
   cli.ts                      CLI entry (capture/archive/compare/serve/diff/health/build/all/…)
   index.ts                    public `@kage/core` entry — Web imports only from here
 packages/web/
@@ -25,7 +25,7 @@ packages/web/
   src/job-state.ts            S0–S4/FAILED state machine and failure exits
   public/                     index.html / app.js / result.js / compare.js / style.css (vanilla JS, no build; round 140 split result screen into result.js)
 scripts/                      check-docs.mjs, e2e.ts, fidelity.ts and maintenance scripts
-docs/                         numbered Chinese engineering records 01–138 + index
+docs/                         numbered Chinese engineering records 01–139 + index
 docs/en/                      maintained English documentation (this set)
 ```
 
@@ -38,7 +38,7 @@ Dependency rule: **Web → `@kage/core` public entry only**; `packages/web/src/*
 | `npm run kage -- <command>` | Run the CLI via `tsx packages/core/src/cli.ts` |
 | `npm run web` | Start the local Web workbench (`tsx packages/web/src/server.ts`) |
 | `npm run typecheck` / `npm run typecheck:web` / `npm run typecheck:all` | Strict TypeScript for core, Web, or both |
-| `npm test` | Full Vitest suite (**1205 tests / 119 files**) |
+| `npm test` | Full Vitest suite (**1222 tests / 120 files**) |
 | `npm run e2e` | Six-site end-to-end regression (desktop 1440 + mobile 375) |
 | `npm run fidelity` | Rebuild content-fidelity audit |
 | `npm run check-docs` | 18 documentation consistency checks (runs the full test suite inside) |
@@ -51,7 +51,7 @@ Browser-dependent tests need a locally installed Chrome/Edge (or Playwright Chro
 
 Key test groups (see `docs/en/architecture.md` §5 for the current list):
 
-- **Core contracts and safety**: `core-public-api.test.ts`, `mirror-summary.test.ts`, `archive-artifact-contract.test.ts`, `archive-resources.test.ts` (retry/limits/byte budget), `archive-stream-abort-r134.test.ts` (round 134: `readResponseWithLimit` Content-Length precheck/chunked cancel/exact fit/unlimited; local serve oversized resource skip + small resource success; external CSS early stop; no-length stream cancel without retry and timeout AbortError recorded as normal fail), `budget-summary-r135.test.ts` (round 135: core `summarizeArchive` byteBudget pass-through/omission, `parseArchiveByteBudget` valid/corrupt shapes, `readArchiveArtifact` restored budget retention/drop; web guard for the result-screen budget cards in `result.js` + `node --check`), `archive-response-cancel-r135.test.ts` (round 135: Content-Length precheck cancels body and never calls `arrayBuffer`; 404 resource and CSS responses cancel their bodies), `archive-budget-reserve-r136.test.ts` (round 137: 300 KB inline-script page keeps screenshots/resources under a 200 KB whole-archive budget; `keepScripts: true` reserves raw HTML and skips shots; budget warning says「剩余额度 X B / 资源总预算 N B」; resource-layer message branches), `archive-total-bytes-r136.test.ts` (round 137: `job-runner` passthrough of `archiveMaxArchiveBytes`, `config` reads `KAGE_ARCHIVE_TOTAL_BYTES`), `content-similarity.test.ts`, `mirror-r120.test.ts`.
+- **Core contracts and safety**: `core-public-api.test.ts`, `mirror-summary.test.ts`, `archive-artifact-contract.test.ts`, `archive-resources.test.ts` (retry/limits/byte budget), `archive-stream-abort-r134.test.ts` (round 134: `readResponseWithLimit` Content-Length precheck/chunked cancel/exact fit/unlimited; local serve oversized resource skip + small resource success; external CSS early stop; no-length stream cancel without retry and timeout AbortError recorded as normal fail), `archive-type-quota-r141.test.ts` (round 141, 17 tests: `classifyResourceType` extension-first/kind-fallback; `normalizeMaxAssetsByType`; worker & external-CSS per-type quotas; `summarizeArchive` type-quota failure text; library/CLI validation; local-serve browser integration), `budget-summary-r135.test.ts` (round 135: core `summarizeArchive` byteBudget pass-through/omission, `parseArchiveByteBudget` valid/corrupt shapes, `readArchiveArtifact` restored budget retention/drop; web guard for the result-screen budget cards in `result.js` + `node --check`), `archive-response-cancel-r135.test.ts` (round 135: Content-Length precheck cancels body and never calls `arrayBuffer`; 404 resource and CSS responses cancel their bodies), `archive-budget-reserve-r136.test.ts` (round 137: 300 KB inline-script page keeps screenshots/resources under a 200 KB whole-archive budget; `keepScripts: true` reserves raw HTML and skips shots; budget warning says「剩余额度 X B / 资源总预算 N B」; resource-layer message branches), `archive-total-bytes-r136.test.ts` (round 137: `job-runner` passthrough of `archiveMaxArchiveBytes`, `config` reads `KAGE_ARCHIVE_TOTAL_BYTES`), `content-similarity.test.ts`, `mirror-r120.test.ts`.
 - **Multi-page / query / compare**: `keep-query-r122.test.ts`, `query-normalize-r130.test.ts` (round 130 query normalization/ignore pattern validation, anchor/HTML `&amp;` entity rewrite unit tests and local serve archive integration), `review-r131.test.ts` (round 131: `archive()` rejects `ignoreQueryParams` without `keepQuery` and creates no job directory; CLI subprocess cases prove missing `keepQuery`/lone `*`/missing value fail before network preflight), `page-frontier-r132.test.ts` (round 132: `pageIdentityKey` public export/normalization; `createPageFrontier` dedupe/filter/depth/queue accounting; `discoverSitemapUrls` query-aware dedupe and pairing validation; local serve sitemap-only archive integration), `archive-byte-budget-r133.test.ts` (round 133: `util/bytes.ts` tracker semantics; invalid `maxArchiveBytes` CLI/API validation before job-directory creation; local serve tight-budget entry preservation + skipped shot/resource + `byteBudget`; multi-page budget stop; exact `usedBytes` vs on-disk `shots/ + content/ + site/` byte sum under a sufficient budget), `archive-diff-r122.test.ts` (8 tests incl. per-page/extra-viewport visuals, htmlChange preview, ignore patterns), `archive-multipage.test.ts`.
 - **Web**: `http-routes.test.ts` (7 tests incl. `/api/compare` 400/404/409/200 + ignore 400), `config.test.ts` (3), `job-queue.test.ts`, `jobs-queue-r121.test.ts`, `job-runner.test.ts`, `http-io.test.ts`, `frontend-compare-split.test.ts` (structure guard + `node:vm` runtime test of `compare.js`), `frontend-result-split-r140.test.ts` (round 140, 4 tests: script order compare.js < result.js < app.js, app.js no longer declares the moved functions, `window.KageResult.render(job)` call at S4, `node --check`, and `node:vm` fake-DOM renders of archive and rebuild jobs).
 - **Rebuild**: capture/transpile/verify/scoring tests and `pipeline-e2e.test.ts`.

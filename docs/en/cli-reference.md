@@ -50,6 +50,7 @@ npm run kage -- archive <url> [options]
 | `--ignore-query-params <names>` | — | Round 130: under `--keep-query`, ignore comma-separated query parameter names before identity comparison and navigation localization; exact names or trailing-`*` prefix patterns (`utm_*,spm`); each ≤100 chars, max 50 patterns; no lone `*` or inner wildcard; recorded in `archive.meta.json` → `crawl.ignoredQueryParams`. Round 131: requires `--keep-query`; passing it alone exits 1 with `--ignore-query-params 需要与 --keep-query 一起使用` before any preflight request |
 | `--max-bytes <size>` | unlimited | Total **written** bytes budget for CSS + resources (`10MB`, `512KB`, `1048576`; 1024-based, decimal floor). Overflow resources become `skipped` / `超过总字节预算` and fail the resource gate. Since round 134, downloads pass the remaining budget as a per-request cap: oversized `Content-Length` responses are skipped without reading the body, chunked bodies are cancelled once they exceed the quota, and over-budget skips are not retried |
 | `--max-archive-bytes <size>` | unlimited | Round 133: whole-archive written-bytes budget covering `shots/ + content/ + site/` (screenshots, content snapshots, page HTML, CSS/resources; excludes `archive.meta.json` and verify reports). Positive integer bytes (`50MB`, `2GB`, `1048576`; 1024-based). Entry-page HTML/content are always preserved; optional output is skipped by remaining budget with warnings and `byteBudget` metadata (`limit`, `usedBytes`, `skippedShots`, `skippedPages`, `skippedResources`). With `--max-bytes` both caps apply to resources |
+| `--max-type-assets <type=n,...>` | unlimited | Round 141: per-type asset quotas, e.g. `image=20,font=4` (types `image` / `font` / `style` / `script` / `media` / `other`; classified by URL extension first, then by collected `kind`). Each type processes at most N assets (external CSS counts toward `style`; attempted downloads count, failures included); overflow becomes `skipped` / `超过类型配额（type）` and does **not** consume the total `assetLimit`. Validated before preflight (unknown/duplicate types, missing value, `0`/fractional/negative numbers fail fast); the archive summary prints `类型配额 …：跳过 N 个`. Library: `ArchiveOptions.maxAssetsByType` / `ArchiveRequest.maxAssetsByType` |
 | `--keep-scripts` | off (scripts frozen) | Keep original `<script>` and inline `on*` handlers. May double-inject; remote APIs/login still do not work |
 | `--verify-viewports <list\|off>` | `375` | Extra viewport widths captured and verified for every archived page, comma-separated (e.g. `375,768`); `off`/`none` disables |
 | `--content-threshold <0-100>` | `95` | Visible-text similarity threshold for the mirror content gate |
@@ -58,7 +59,7 @@ npm run kage -- archive <url> [options]
 Notes:
 
 - `archive` runs preflight first; common **challenge pages** (Cloudflare, Baidu security verification, Akamai, PerimeterX, DataDome, Imperva, Google sorry/reCAPTCHA, Aliyun slider, …) abort early. Ordinary HTTP error pages are archived but flagged with warnings.
-- The CLI does **not** expose `assetLimit`; the library default is 400 resources per job (`ArchiveOptions.assetLimit`), while Web defaults to 800 (`KAGE_ARCHIVE_ASSET_LIMIT`).
+- The CLI does **not** expose `assetLimit`; the library default is 400 resources per job (`ArchiveOptions.assetLimit`), while Web defaults to 800 (`KAGE_ARCHIVE_ASSET_LIMIT`). Round 141 adds per-type caps via `--max-type-assets` (independent of the total `assetLimit`).
 - Pixel threshold (`verifyMirror` option `threshold`) is not a CLI flag on `archive`; default is 90.
 - Exit-code semantics: process exits 0 after archiving even if the mirror gate fails, and prints the failures; CI/automation should inspect `mirror/mirror-report.json` or `archive.meta.json` (`assets[]`), or use the Web job `gate.pass`.
 
@@ -116,6 +117,7 @@ npm run kage -- archive https://example.com/ --max-bytes 20MB --content-threshol
 
 # Whole-archive budget: cap screenshots + content + HTML + resources
 npm run kage -- archive https://example.com/ --pages 5 --max-archive-bytes 50MB
+npm run kage -- archive https://example.com/ --max-type-assets image=20,font=4   # per-type asset quotas
 
 # Compare two runs and ignore beacon/version query noise
 npm run kage -- compare job-a job-b --ignore-asset "hm\.gif|cdnversion=" --json
