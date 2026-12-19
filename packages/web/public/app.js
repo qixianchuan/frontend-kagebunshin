@@ -496,6 +496,10 @@
     var budgetAssets = $("budget-assets");
     if (budgetTotal) budgetTotal.disabled = pending;
     if (budgetAssets) budgetAssets.disabled = pending;
+    var limitPages = $("limit-pages");
+    var limitAssets = $("limit-assets");
+    if (limitPages) limitPages.disabled = pending;
+    if (limitAssets) limitAssets.disabled = pending;
     Array.prototype.forEach.call(document.querySelectorAll('input[name="job-mode"]'), function (r) { r.disabled = pending; });
   }
 
@@ -511,6 +515,17 @@
     return bytes > 0 ? bytes : undefined;
   }
 
+  /** 第 139 轮：把「最多页数 / 资源上限」读成正整数；空/0/非法/越界都返回 undefined（= 用服务端配置） */
+  function limitInt(id, max) {
+    var el = $(id);
+    if (!el) return undefined;
+    var raw = String(el.value || "").trim();
+    if (!raw) return undefined;
+    var n = Number(raw);
+    if (!isFinite(n) || n <= 0 || n > max || Math.floor(n) !== n) return undefined;
+    return n;
+  }
+
   /** 提交任务（表单与「重试」共用） */
   function submitJob(url, mode) {
     if ($("start-btn").disabled) return;
@@ -524,9 +539,13 @@
     var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
     var budgetArchive = budgetBytes("budget-total");
     var budgetAssets = budgetBytes("budget-assets");
+    var maxPages = limitInt("limit-pages", 50);
+    var assetLimit = limitInt("limit-assets", 5000);
     var payload = { url: url, mode: chosen };
     if (budgetArchive !== undefined) payload.maxArchiveBytes = budgetArchive;
     if (budgetAssets !== undefined) payload.maxTotalBytes = budgetAssets;
+    if (maxPages !== undefined) payload.maxPages = maxPages;
+    if (assetLimit !== undefined) payload.assetLimit = assetLimit;
     return fetch("/api/jobs", {
       method: "POST",
       headers: { "content-type": "application/json" },

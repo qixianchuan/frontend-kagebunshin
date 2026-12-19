@@ -97,6 +97,22 @@ export function resolveArchiveBudgets(
   };
 }
 
+/**
+ * 第 139 轮：采集上限优先级 = 任务级参数 > 服务端配置（`KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT`）。
+ *
+ * 任务级只存 1~50 / 1~5000 的整数（0 在路由层折成「未设置」），所以这里用 `??`；
+ * 两侧都一定有值（服务端配置本身带默认 6 / 800），返回的不是可选项。
+ */
+export function resolveArchiveLimits(
+  job: Pick<RunnableJob, "maxPages" | "assetLimit">,
+  cfg: Pick<JobRunnerConfig, "archiveMaxPages" | "archiveAssetLimit">,
+): { maxPages: number; assetLimit: number } {
+  return {
+    maxPages: job.maxPages ?? cfg.archiveMaxPages,
+    assetLimit: job.assetLimit ?? cfg.archiveAssetLimit,
+  };
+}
+
 /** 从 report.json 里读保真度（d5 之后才有，可能不存在） */
 async function readFidelity(jobDir: string, outDirName: string): Promise<number | null> {
   try {
@@ -167,15 +183,17 @@ export async function runPipeline<J extends RunnableJob>(
     if (archiveMode) {
       let lastProgress = "";
       // 第 137 轮：预算优先级 = 任务级参数 > 服务端配置 > 不限（见 resolveArchiveBudgets）。
+      // 第 139 轮：最多页数 / 资源上限同样支持任务级覆盖（见 resolveArchiveLimits）。
       const budgets = resolveArchiveBudgets(job, cfg);
+      const limits = resolveArchiveLimits(job, cfg);
       const arc = await runArchive({
         url: job.url,
         outRoot: cfg.jobsRoot,
         jobId: job.id,
         channel: process.env.KAGE_CHANNEL || "chrome",
         allowLoopback: cfg.allowLoopback,
-        maxPages: cfg.archiveMaxPages,
-        assetLimit: cfg.archiveAssetLimit,
+        maxPages: limits.maxPages,
+        assetLimit: limits.assetLimit,
         ...(budgets.maxTotalBytes === undefined ? {} : { maxTotalBytes: budgets.maxTotalBytes }),
         ...(budgets.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: budgets.maxArchiveBytes }),
         signal,

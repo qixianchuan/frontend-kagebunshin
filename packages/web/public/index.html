@@ -74,9 +74,10 @@
 
     <div class="error-box" id="url-error" role="alert" hidden></div>
     <!-- 第 137 轮：任务级预算（可选）。留空 = 用服务端配置；填 0 也等同于不覆盖，
-         避免用户误以为「0 = 不限制」而把整次归档写成空站点。 -->
+         避免用户误以为「0 = 不限制」而把整次归档写成空站点。
+         第 139 轮：同一区域加「最多页数（1~50）」与「资源上限（1~5000）」，同样留空 = 用服务端配置。 -->
     <details class="adv" id="adv-box">
-      <summary>高级选项（预算，可选）</summary>
+      <summary>高级选项（预算与上限，可选）</summary>
       <div class="adv-grid">
         <label class="adv-field" for="budget-total">
           <span>整站预算（MB）</span>
@@ -87,6 +88,16 @@
           <span>资源预算（MB）</span>
           <input id="budget-assets" type="number" min="0" step="1" inputmode="numeric" placeholder="不限">
           <small>只算 CSS/图片/字体等资源写盘体积</small>
+        </label>
+        <label class="adv-field" for="limit-pages">
+          <span>最多页数</span>
+          <input id="limit-pages" type="number" min="0" max="50" step="1" inputmode="numeric" placeholder="服务端默认">
+          <small>同域最多抓几页（1~50），留空或 0 用服务端配置</small>
+        </label>
+        <label class="adv-field" for="limit-assets">
+          <span>资源上限</span>
+          <input id="limit-assets" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="服务端默认">
+          <small>最多下载多少个资源（1~5000），超出记 skipped</small>
         </label>
       </div>
     </details>

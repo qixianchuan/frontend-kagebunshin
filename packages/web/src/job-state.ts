@@ -51,6 +51,13 @@ export interface JobState {
   maxArchiveBytes?: number;
   /** 第 137 轮：任务级资源总字节预算（字节，缺省 = 用服务端配置；对应 core `archive.maxTotalBytes`） */
   maxTotalBytes?: number;
+  /**
+   * 第 139 轮：任务级最多抓取同域页数（1~50，缺省 = 用服务端配置 `KAGE_ARCHIVE_MAX_PAGES`）。
+   * 0 与缺省等价（路由层折成「不覆盖」），校验通过后只存正整数。
+   */
+  maxPages?: number;
+  /** 第 139 轮：任务级资源上限（1~5000，缺省 = 用服务端配置 `KAGE_ARCHIVE_ASSET_LIMIT`） */
+  assetLimit?: number;
   status: JobStatus;
   /** 单调递增，SSE 用它做断线重连后的增量拉取（Last-Event-ID） */
   seq: number;

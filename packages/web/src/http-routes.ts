@@ -56,6 +56,26 @@ function parseBudgetField(
   return { ok: true, ...(n > 0 ? { value: n } : {}) };
 }
 
+/**
+ * 第 139 轮：解析任务级采集上限（最多页数 / 资源上限）。
+ *
+ * 口径与 `parseBudgetField` 一致：接受整数或数字字符串；`0`/缺省/null 都表示
+ * 「不覆盖服务端配置」；其余必须是 `1..max` 的整数（与 CLI `--pages` 1~50、
+ * Web 环境变量 `KAGE_ARCHIVE_ASSET_LIMIT` 1~5000 的上界一致），非法值在建任务之前 400。
+ */
+function parseLimitField(
+  raw: unknown,
+  name: string,
+  max: number,
+): { ok: true; value?: number } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true };
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > max) {
+    return { ok: false, error: `${name} 必须是 0（用服务端配置）或 1~${max} 的整数` };
+  }
+  return { ok: true, ...(n > 0 ? { value: n } : {}) };
+}
+
 export async function handleRequest(req: IncomingMessage, res: ServerResponse, deps: HttpRouteDeps): Promise<void> {
   const { jobs, subscribers, jobsRoot, outDirName, emit, snapshot, makeJobId, resolveJobDir, evictOldJobs, startPipeline, writeSse } = deps;
 
@@ -71,7 +91,14 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
   // ---- POST /api/jobs 新建任务并启动 ----
   if (req.method === "POST" && p === "/api/jobs") {
     const rawBody = await readBody(req);
-    let body: { url?: string; mode?: string; maxArchiveBytes?: unknown; maxTotalBytes?: unknown };
+    let body: {
+      url?: string;
+      mode?: string;
+      maxArchiveBytes?: unknown;
+      maxTotalBytes?: unknown;
+      maxPages?: unknown;
+      assetLimit?: unknown;
+    };
     try {
       body = JSON.parse(rawBody || "{}") as typeof body;
     } catch {
@@ -86,6 +113,11 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     if (!budgetArchive.ok) return sendJson(res, 400, { error: budgetArchive.error });
     const budgetTotal = parseBudgetField(body.maxTotalBytes, "maxTotalBytes");
     if (!budgetTotal.ok) return sendJson(res, 400, { error: budgetTotal.error });
+    // 第 139 轮：任务级采集上限（最多页数 1~50 / 资源上限 1~5000），同样先校验后建任务
+    const limitPages = parseLimitField(body.maxPages, "maxPages", 50);
+    if (!limitPages.ok) return sendJson(res, 400, { error: limitPages.error });
+    const limitAssets = parseLimitField(body.assetLimit, "assetLimit", 5000);
+    if (!limitAssets.ok) return sendJson(res, 400, { error: limitAssets.error });
     const mode: JobMode = body.mode === "rebuild" ? "rebuild" : "archive";
     const url = (body.url ?? "").trim();
     if (!url) return sendJson(res, 400, { error: "缺少 url" });
@@ -101,6 +133,8 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       running: false,
       ...(budgetArchive.value === undefined ? {} : { maxArchiveBytes: budgetArchive.value }),
       ...(budgetTotal.value === undefined ? {} : { maxTotalBytes: budgetTotal.value }),
+      ...(limitPages.value === undefined ? {} : { maxPages: limitPages.value }),
+      ...(limitAssets.value === undefined ? {} : { assetLimit: limitAssets.value }),
     };
     job.jobDir = path.join(jobsRoot, id);
     jobs.set(id, job);
@@ -114,6 +148,8 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       mode,
       ...(job.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: job.maxArchiveBytes }),
       ...(job.maxTotalBytes === undefined ? {} : { maxTotalBytes: job.maxTotalBytes }),
+      ...(job.maxPages === undefined ? {} : { maxPages: job.maxPages }),
+      ...(job.assetLimit === undefined ? {} : { assetLimit: job.assetLimit }),
     });
   }
 
