@@ -5,6 +5,11 @@ import { isRetryableAssetError } from "../util/asset-error";
 import { createInFlightLedger, type InFlightLedger } from "../util/bytes";
 import { iterCssUrls } from "../util/cssurl";
 import { abortError, throwIfAborted } from "../util/abort";
+import {
+  classifyResourceType,
+  normalizeMaxAssetsByType,
+  type ResourceType,
+} from "../util/resource-type";
 
 /**
  * 镜像归档的资源图下载器（第 110 轮从 capture/archive.ts 抽出）。
@@ -55,6 +60,13 @@ export interface ArchiveResourceInput {
   maxTotalBytes?: number;
   /** 第 136 轮：调用方设置的资源总预算（`--max-bytes`），仅用于告警文案；与 maxTotalBytes 不同时说明剩余额度 */
   budgetTotalBytes?: number;
+  /**
+   * 第 141 轮：按资源类型独立配额（如 `{ image: 20, font: 4 }`；未列出的类型不限）。
+   * 类型见 `util/resource-type.ts`（image/font/style/script/media/other）；
+   * 每类最多处理 N 个（含 external CSS；与 assetLimit 同口径——尝试下载即计数），
+   * 超出记 `skipped` / `超过类型配额（<type>）`，不消耗总上限 assetLimit 的名额。
+   */
+  maxAssetsByType?: Partial<Record<ResourceType, number>>;
   /** 是否保留/下载原站脚本（默认冻结脚本，脚本资源直接跳过） */
   keepScripts: boolean;
   /** external CSS 绝对 URL（已去重） */
@@ -399,6 +411,8 @@ export async function writeAssetSafely(
  * - 队列按 URL 去重；默认冻结脚本时跳过 `kind === "script"`；
  * - 每资源最多瞬时重试 1 次；单素材写盘失败不中断整次归档；
  * - 超过 assetLimit 的任务记 skipped（门禁会判副本不完整）；
+ * - 第 141 轮：按资源类型独立配额（maxAssetsByType），每类最多处理 N 个（含 external CSS），
+ *   超出记 skipped / 超过类型配额（<type>），不占用总上限 assetLimit 的名额；
  * - 下载到的 CSS/JS 解析新依赖继续入队，直到闭包稳定或达到上限。
  */
 export async function downloadArchiveResources(input: ArchiveResourceInput): Promise<ArchiveResourceOutput> {
@@ -419,6 +433,9 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   } = input;
   const signal = input.signal;
   const log = input.log ?? (() => {});
+  // 第 141 轮：按资源类型独立配额（这里再做一次归一/校验：downloadArchiveResources 也可被直接调用）
+  const typeLimits = normalizeMaxAssetsByType(input.maxAssetsByType);
+  const typeUsed: Partial<Record<ResourceType, number>> = {};
   // 第 136 轮：整站预算生效时 maxTotalBytes 只是「本次剩余额度」，告警里必须区分剩余额度与用户设的总预算，
   // 否则会出现「超出总字节预算 0 B」这种看起来像用户把预算设成 0 的误导文案。
   const budgetNote =
@@ -437,6 +454,12 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
   for (const href of cssLinks) {
     throwIfAborted(signal);
+    // 第 141 轮：external CSS 也计入 style 类型配额（页面必需样式也不例外：超了如实 skipped、门禁判红）
+    if (typeLimits?.style !== undefined && (typeUsed.style ?? 0) >= typeLimits.style) {
+      warnings.push(`CSS 跳过（超过类型配额（style））：${href}`);
+      assets.push({ url: href, kind: "style", status: "skipped", error: "超过类型配额（style）" });
+      continue;
+    }
     const guard = checkAssetUrl(href, { allowLoopback });
     if (!guard.ok) {
       warnings.push(`CSS 跳过（${href}）：${guard.reason ?? "被拒"}`);
@@ -449,6 +472,8 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
       continue;
     }
+    // 进入尝试即占用 style 名额（与资源 worker 的 processed 同口径：失败也计数）
+    if (typeLimits?.style !== undefined) typeUsed.style = (typeUsed.style ?? 0) + 1;
     // 第 137 轮：CSS 抓取补一次瞬时重试（与资源下载 `fetchOne` 同一套分类）。
     // 起因（第 136 轮评审 R134-3）：第 134 轮起计时器覆盖「响应头 + 响应体」，慢链路上的大体积 CSS
     // 比过去更容易撞 15s 上限，而 CSS 路径原本没有重试 —— 一次网络抖动就固化成「整站样式全丢」。
@@ -555,11 +580,22 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
         assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过资源上限" });
         continue;
       }
+      // 第 141 轮：按资源类型独立配额。在总上限之后判断；被类型配额拒绝的任务不消耗 processed，
+      // 否则「限制图片 N 张」会连带把字体/样式的总名额挤掉。
+      const rtype = typeLimits ? classifyResourceType(t.kind, t.url) : undefined;
+      if (typeLimits && rtype !== undefined) {
+        const typeLimit = typeLimits[rtype];
+        if (typeLimit !== undefined && (typeUsed[rtype] ?? 0) >= typeLimit) {
+          assets.push({ url: t.url, kind: t.kind, status: "skipped", error: `超过类型配额（${rtype}）` });
+          continue;
+        }
+      }
       if (maxTotalBytes !== undefined && totalBytes >= maxTotalBytes) {
         assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过总字节预算" });
         continue;
       }
       processed++;
+      if (rtype !== undefined) typeUsed[rtype] = (typeUsed[rtype] ?? 0) + 1;
       // 第 138 轮：有预算时所有 worker 共用一个在途账本（每读一块先扣掉别的 worker 已读未写盘的字节），
       // 不再各自拿开始时的 remaining 快照 —— 并发读取总量不会再超过剩余预算（R134-4）。
       const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal, undefined, readLedger);

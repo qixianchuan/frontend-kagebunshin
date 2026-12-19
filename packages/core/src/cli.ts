@@ -22,6 +22,12 @@ import { resolveJobDir, resolveServeDir } from "./util/jobdir";
 import { pickServeTarget } from "./util/serve-target";
 import { checkCaptureUrl } from "./util/url";
 import { normalizeQueryParamPatterns } from "./util/query";
+import {
+  RESOURCE_TYPES,
+  countTypeQuotaSkipped,
+  formatTypeQuotaLimits,
+  type ResourceType,
+} from "./util/resource-type";
 import { verifyJob } from "./verify/verify";
 import { verifyMirror } from "./verify/mirror-verify";
 import { diffArchives, type ArchiveDiffReport } from "./verify/archive-diff";
@@ -225,6 +231,47 @@ function parseMaxBytes(value: string, flag = "--max-bytes"): number {
   return bytes;
 }
 
+/**
+ * 第 141 轮：解析 `--max-type-assets image=20,font=4`（按资源类型独立配额）。
+ *
+ * 类型必须是 RESOURCE_TYPES 之一；数量必须是 ≥1 的整数；同一类型重复写直接报错
+ * （避免「后者静默覆盖前者」这种看起来生效、实际只认一个的坑）。
+ */
+function parseTypeAssets(value: string | undefined): Partial<Record<ResourceType, number>> | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error(
+      `--max-type-assets 需要「类型=数量」列表，例如 image=20,font=4（可选类型：${RESOURCE_TYPES.join("/")}）`,
+    );
+  }
+  const out: Partial<Record<ResourceType, number>> = {};
+  for (const rawPart of value.split(",")) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    if (eq < 0) {
+      throw new Error(`--max-type-assets 格式错误：${part}（应为 类型=数量，如 image=20,font=4）`);
+    }
+    const type = part.slice(0, eq).trim();
+    const numText = part.slice(eq + 1).trim();
+    if (!(RESOURCE_TYPES as readonly string[]).includes(type)) {
+      throw new Error(`--max-type-assets 未知资源类型：${type}（可选：${RESOURCE_TYPES.join("/")}）`);
+    }
+    if (Object.prototype.hasOwnProperty.call(out, type)) {
+      throw new Error(`--max-type-assets 重复的类型：${type}`);
+    }
+    const n = /^\d+$/.test(numText) ? Number(numText) : Number.NaN;
+    if (!Number.isSafeInteger(n) || n < 1) {
+      throw new Error(`--max-type-assets ${type} 需要 ≥1 的整数，收到：${numText || "（空）"}`);
+    }
+    out[type as ResourceType] = n;
+  }
+  if (Object.keys(out).length === 0) {
+    throw new Error("--max-type-assets 需要「类型=数量」列表，例如 image=20,font=4");
+  }
+  return out;
+}
+
 /** 第 123 轮：解析 --ignore-asset（compare 忽略匹配的资源 URL 正则） */
 function parseIgnoreAsset(value: string | undefined): string[] | undefined {
   if (value === undefined) return undefined;
@@ -374,6 +421,7 @@ kage — 前端影分身之术 CLI
   --ignore-query-params <names>  keepQuery 下忽略的 query 参数（逗号分隔，精确名或末尾 * 通配，如 utm_*,spm）
   --max-bytes <size> archive 资源总字节预算（CSS+资源写盘总大小，如 10MB / 512KB；超出记 skipped=超过总字节预算）
   --max-archive-bytes <size> archive 整站归档总字节预算（截图+内容快照+页面 HTML+资源，如 50MB / 2GB；入口页必需内容优先，超出跳过可选内容并告警）
+  --max-type-assets <type=n,...> archive 按资源类型独立配额（如 image=20,font=4；类型 image/font/style/script/media/other；超出记 skipped=超过类型配额，不占总资源上限名额）
   --keep-scripts     archive 保留原站脚本与交互（默认冻结脚本：快照已执行过，避免二次注入）
   --json             compare 以 JSON 输出完整对比报告（含逐页/逐资源增删改）
   --ignore-asset <regex> compare 忽略匹配的资源 URL（不区分大小写；滤掉 hm.gif?rnd= 等埋点噪声，可多选写 a|b）
@@ -562,6 +610,8 @@ async function main(): Promise<void> {
       flags["max-archive-bytes"] === undefined
         ? undefined
         : parseMaxBytes(flags["max-archive-bytes"], "--max-archive-bytes");
+    // 第 141 轮：按资源类型独立配额（同样在网络预检之前校验，写错立即失败不触网）
+    const maxTypeAssetsArg = parseTypeAssets(flags["max-type-assets"]);
     const verifyViewportsArg = flags["no-verify"]
       ? []
       : flags["verify-viewports"] === undefined
@@ -586,6 +636,7 @@ async function main(): Promise<void> {
       ...(ignoreQueryParamsArg === undefined ? {} : { ignoreQueryParams: ignoreQueryParamsArg }),
       ...(maxBytesArg === undefined ? {} : { maxTotalBytes: maxBytesArg }),
       ...(maxArchiveBytesArg === undefined ? {} : { maxArchiveBytes: maxArchiveBytesArg }),
+      ...(maxTypeAssetsArg === undefined ? {} : { maxAssetsByType: maxTypeAssetsArg }),
       ...(flags["keep-scripts"] ? { keepScripts: true } : {}),
       ...(verifyViewportsArg === undefined ? {} : { verifyViewports: verifyViewportsArg }),
       onProgress: (msg) => console.log(`  · ${msg}`),
@@ -601,6 +652,16 @@ async function main(): Promise<void> {
     const okA = out.assets.filter((a) => a.status === "ok").length;
     const failA = out.assets.filter((a) => a.status === "fail").length;
     console.log(`  资源 成功 ${okA} / 失败 ${failA}   external CSS ${out.cssCount}   inline style ${out.inlineStyleCount}`);
+    if (maxTypeAssetsArg) {
+      // 第 141 轮：用了类型配额就报出每类跳过了多少，否则用户只看到「完整性未通过」不知道跳过发生在哪
+      const typeSkipped = countTypeQuotaSkipped(out.assets);
+      const detail = Object.keys(typeSkipped.byType)
+        .map((k) => `${k} ${typeSkipped.byType[k]}`)
+        .join(" / ");
+      console.log(
+        `  类型配额 ${formatTypeQuotaLimits(maxTypeAssetsArg)}：跳过 ${typeSkipped.total} 个${detail ? `（${detail}）` : ""}`,
+      );
+    }
     if (out.byteBudget) {
       const bb = out.byteBudget;
       console.log(

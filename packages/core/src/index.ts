@@ -57,6 +57,12 @@ export {
   isIgnoredQueryParam,
   pageIdentityKey,
 } from "./util/query";
+export {
+  RESOURCE_TYPES,
+  classifyResourceType,
+  normalizeMaxAssetsByType,
+  type ResourceType,
+} from "./util/resource-type";
 export { summarizeArchive } from "./artifacts/summary";
 export {
   ARCHIVE_META_FILE,

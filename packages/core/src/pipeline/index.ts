@@ -4,6 +4,7 @@ import { archive, type ArchiveResult } from "../capture/archive";
 import { transpile, type TranspileOptions, type TranspileResult } from "../codegen/transpile";
 import { verifyJob, type VerifyResult } from "../verify/verify";
 import type { Alert } from "../util/alerts";
+import type { ResourceType } from "../util/resource-type";
 
 /**
  * 流水线编排层。
@@ -131,6 +132,8 @@ export interface ArchiveRequest {
   viewport?: { width: number; height: number };
   settleMs?: number;
   assetLimit?: number;
+  /** 第 141 轮：按资源类型独立配额（如 `{ image: 20, font: 4 }`；未列出的类型不限） */
+  maxAssetsByType?: Partial<Record<ResourceType, number>>;
   /** 第 124 轮：归档资源总字节预算（CSS+资源写盘总大小） */
   maxTotalBytes?: number;
   /** 第 133 轮：整站归档总字节预算（覆盖截图/内容快照/页面 HTML/资源） */
@@ -168,6 +171,7 @@ export async function runArchive(req: ArchiveRequest): Promise<ArchiveResult> {
     ...(req.viewport === undefined ? {} : { viewport: req.viewport }),
     ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
     ...(req.assetLimit === undefined ? {} : { assetLimit: req.assetLimit }),
+    ...(req.maxAssetsByType === undefined ? {} : { maxAssetsByType: req.maxAssetsByType }),
     ...(req.maxTotalBytes === undefined ? {} : { maxTotalBytes: req.maxTotalBytes }),
     ...(req.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: req.maxArchiveBytes }),
     ...(req.maxPages === undefined ? {} : { maxPages: req.maxPages }),

@@ -8,6 +8,7 @@ import type { ArchiveByteBudgetSummary, ArchiveGateSummary, MirrorVerifyReport }
  * **资源是否完整落盘 + 逐页画面校验是否通过**：
  * - 资源下载失败（会破图/模块缺失）或引用下载失败 → 未通过
  * - 超过 assetLimit 被跳过 → 未通过（副本不完整，必须如实说）
+ * - 第 141 轮：超过 maxAssetsByType（按资源类型独立配额）被跳过 → 未通过，失败原因单独写「超过类型配额被跳过」
  * - 有镜像校验报告且未通过 → 未通过（逐页失败原因取前 5 条）
  *
  * 放在 core 的原因：CLI 与 Web 是两个消费者，门禁口径不能再各自维护一份。
@@ -40,7 +41,17 @@ export function summarizeArchive(
       `资源下载失败：${Math.max(gateAssetFails, res.rewrite.failedDownload)} 个（页面引用失败 ${res.rewrite.failedDownload} 个）`,
     );
   }
-  if (assetsSkipped > 0) failures.push(`超过资源上限被跳过：${assetsSkipped} 个，副本不完整`);
+  if (assetsSkipped > 0) {
+    // 第 141 轮：类型配额跳过与总上限/预算跳过分开说 —— 用户才知道该调哪个旋钮
+    const typeSkipped = res.assets.filter(
+      (a) => a.status === "skipped" && (a.error ?? "").startsWith("超过类型配额"),
+    ).length;
+    const otherSkipped = assetsSkipped - typeSkipped;
+    const skipParts: string[] = [];
+    if (otherSkipped > 0) skipParts.push(`超过资源上限被跳过：${otherSkipped} 个`);
+    if (typeSkipped > 0) skipParts.push(`超过类型配额被跳过：${typeSkipped} 个`);
+    failures.push(`${skipParts.join("；")}，副本不完整`);
+  }
   if (mirror && !mirror.pass) {
     for (const f of mirror.failures.slice(0, 5)) failures.push(`画面校验未通过：${f}`);
     if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");

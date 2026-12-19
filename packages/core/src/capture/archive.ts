@@ -17,6 +17,7 @@ import { createPageFrontier } from "./page-frontier";
 import { isAbortError, throwIfAborted } from "../util/abort";
 import { canonicalUrlWithNormalizedQuery, normalizeQueryParamPatterns } from "../util/query";
 import { createByteBudget } from "../util/bytes";
+import { normalizeMaxAssetsByType, type ResourceType } from "../util/resource-type";
 import type { ContentSnapshot } from "../util/content";
 import type { ArchiveByteBudgetSummary, ArchiveMetaFile } from "../artifacts/types";
 import { writeArchiveMeta } from "../artifacts/store";
@@ -68,6 +69,14 @@ export interface ArchiveOptions {
   settleMs?: number;
   /** 资源下载上限（防大站把磁盘塞满） */
   assetLimit?: number;
+  /**
+   * 第 141 轮：按资源类型独立配额（如 `{ image: 20, font: 4 }`；未列出的类型不限）。
+   * 类型：image / font / style / script / media / other（先看 URL 扩展名，再看采集 kind 兜底）；
+   * 每类最多处理 N 个（含 external CSS；与 assetLimit 同口径——尝试下载即计数），
+   * 超出记 `skipped` / `超过类型配额（<type>）`（门禁如实判「副本不完整」），且不占用总上限 assetLimit 的名额。
+   * 未知类型或非 ≥1 整数直接报错（校验先于创建任务目录）。
+   */
+  maxAssetsByType?: Partial<Record<ResourceType, number>>;
   /** 第 124 轮：CSS + 资源写盘总字节预算（不传 = 不限；超出记 skipped = 超过总字节预算） */
   maxTotalBytes?: number;
   /**
@@ -553,6 +562,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     }
     maxArchiveBytes = options.maxArchiveBytes;
   }
+  // 第 141 轮：按资源类型独立配额（参数校验先于目录创建；未知类型/非法值直接报错）
+  const maxAssetsByType = normalizeMaxAssetsByType(options.maxAssetsByType);
   const budget = createByteBudget(maxArchiveBytes);
   let budgetSkippedShots = 0;
   let budgetSkippedPages = 0;
@@ -929,6 +940,8 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       ...(assetBudget === undefined ? {} : { maxTotalBytes: assetBudget }),
       // 第 136 轮：把用户设置的资源总预算单独传下去，预算耗尽时告警能写「剩余额度 X / 总预算 N」
       ...(options.maxTotalBytes === undefined ? {} : { budgetTotalBytes: options.maxTotalBytes }),
+      // 第 141 轮：按资源类型独立配额（未设置/空对象时 undefined，不改变既有行为）
+      ...(maxAssetsByType === undefined ? {} : { maxAssetsByType }),
       keepScripts: options.keepScripts === true,
       cssLinks,
       inlineStyles,
