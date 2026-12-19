@@ -5,6 +5,14 @@
 
 ---
 
+## 第 139 轮：Web 任务级采集上限（maxPages / assetLimit）
+
+- 背景：第 137 轮把两档字节预算做成了任务级参数，但「抓几页」「最多下多少资源」仍只能改环境变量 `KAGE_ARCHIVE_MAX_PAGES`（默认 6，1~50）/ `KAGE_ARCHIVE_ASSET_LIMIT`（默认 800，1~5000）并重启服务；CLI 早有 `--pages N`，Web 上临时只抓 1 页或给资源多的站收紧上限都做不到。
+- 源码（路由）：`web/src/http-routes.ts`（296→332 行）新增 `parseLimitField(raw, name, max)`（整数或数字字符串；`0`/`null`/缺省 = 不覆盖；`1..max` 通过；负数/小数/非数字/布尔/空串/越界 400），`POST /api/jobs` 新增可选 `maxPages`（max=50）与 `assetLimit`（max=5000），与两档预算一起在建任务之前校验，201 响应按需回显。
+- 源码（状态与运行器）：`web/src/job-state.ts`（235→242 行）`JobState` 新增可选 `maxPages` / `assetLimit`（随 snapshot 透传）；`web/src/job-runner.ts`（308→326 行）新增导出 `resolveArchiveLimits(job, cfg)`（`job.maxPages ?? cfg.archiveMaxPages`、`job.assetLimit ?? cfg.archiveAssetLimit`），`runPipeline` 用它算出的 `limits.maxPages` / `limits.assetLimit` 传给 `runArchive`，不再直接读 `cfg.archiveMaxPages` / `cfg.archiveAssetLimit`。
+- 源码（工作台）：`web/public/index.html`（334→345 行）`details#adv-box` 的 summary 改为「高级选项（预算与上限，可选）」，新增 `#limit-pages`（最多页数，min=0 max=50）与 `#limit-assets`（资源上限，min=0 max=5000）；`web/public/app.js`（829→848 行）新增 `limitInt(id, max)`（空/0/非法/越界 → undefined，不发字段），`submitJob` 按需附带 `maxPages` / `assetLimit`，`setSubmitting()` 提交期间禁用两个输入。
+- 测试：新增 `packages/web/test/job-limits-r139.test.ts` 19 条（路由 12：正整数回显、数字字符串与边界 1/50/1/5000、`it.each` 9 类非法值 400 不建任务、0/null/缺省三态；运行器 4：覆盖/回落/单侧回落/结构守卫；前端 3：`limitInt` 与 payload 只在有效时附带、提交中禁用、index.html 两个输入含 max 属性）。定向 52 条通过（6 文件）；`typecheck:all` 绿；全量 **1201 条 / 118 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/137-第139轮Web任务级采集上限-maxPages与assetLimit.md`（编号文档 136→137 篇，源文件 84 个不变）；同步 README/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 的 README/architecture/development/limitations/real-site-test/release-history。
 ## 第 138 轮：并发在途读取预算账本（收尾 R134-4）
 
 - 背景：第 136 轮评审把 R134-4 记为「可接受、写进文档」的边界 —— 第 134 轮起每个资源 worker 都拿自己开始时的 `remaining` 当单次读取上限，5 个并发 worker 各自能读到 ≤ remaining，合计可以超过剩余预算（写盘前同步预占兜底、结果不超写，但白下载、白占内存）。本轮把「正在读、还没写盘」的字节记进共享账本，任一时刻 `已提交 + 在途 ≤ 预算`。
@@ -712,6 +720,7 @@
 | 137 | `fix(第136轮): 预算预占按实际写出HTML计算+告警区分剩余额度/总预算+Web整站预算KAGE_ARCHIVE_TOTAL_BYTES` | 代码+文档 | `134` | 并行评审 R133-1/R133-2/R133-3/R133-4/R134-2/R134-3/R134-6 收口；`archive.ts` 1134→1139 行、`archive-resources.ts` 565→578 行、`config.ts` 78→86 行、`job-runner.ts` 286→288 行；1150 条/113 文件；文档 134 篇 |
 | 138 | `feat(第137轮): 任务级预算参数(API+工作台)+CSS抓取瞬时重试+favicon 4xx门禁校准` | 代码+文档 | `135` | `POST /api/jobs` 支持 `maxArchiveBytes`/`maxTotalBytes`（先校验后建任务）+ `resolveArchiveBudgets` 优先级；`fetchCssAttempt` 重试一次；`isAutoFaviconFailure` 让自动请求 favicon 4xx 不判红；`archive-resources.ts` 578→622 行、`summary.ts` 140→163 行、`http-routes.ts` 259→296 行、`job-runner.ts` 288→308 行、`job-state.ts` 215→235 行、`app.js` 808→829 行；1174 条/116 文件；文档 135 篇 |
 | 139 | `feat(第138轮): 并发在途读取预算账本(createInFlightLedger+readResponseWithLimit ledger+worker共用)` | 代码+文档 | `136` | 收尾 R134-4：任一时刻「已提交+在途 ≤ 预算」；`util/bytes.ts` 76→127 行、`archive-resources.ts` 622→665 行；实测 5×100KB/50KB 预算总拉取 280KB→184KB；1182 条/117 文件；文档 136 篇 |
+| 140 | `feat(第139轮): Web任务级采集上限(maxPages/assetLimit + resolveArchiveLimits + 工作台高级选项)` | 代码+文档 | `137` | `POST /api/jobs` 新增 `maxPages`(1~50)/`assetLimit`(1~5000) 先校验后建任务；`resolveArchiveLimits` 任务级>服务端配置；`http-routes.ts` 296→332 行、`job-runner.ts` 308→326 行、`job-state.ts` 235→242 行、`index.html` 334→345 行、`app.js` 829→848 行；1201 条/118 文件；文档 137 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -724,6 +733,15 @@
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
 
+### 2026-12-19 · 第 139 轮（Web 任务级采集上限 maxPages / assetLimit）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1182 条 / 117 文件 | **1201 条 / 118 文件** | 新增 `job-limits-r139.test.ts` 19 条；全量实测 |
+| 编号文档篇数 | 136 篇（01~136） | **137 篇（01~137）** | 新增 `docs/137-第139轮Web任务级采集上限-maxPages与assetLimit.md` |
+| Web 任务级上限来源 | 只能改部署级环境变量 `KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT` 并重启 | **任务级 `maxPages`（1~50）/ `assetLimit`（1~5000）> 服务端配置**（`resolveArchiveLimits`）；工作台「高级选项」新增两个输入 | `web/src/http-routes.ts` 296→332 行、`job-runner.ts` 308→326 行、`job-state.ts` 235→242 行、`job-limits-r139.test.ts` |
+| 工作台高级选项 | 「高级选项（预算，可选）」两个 MB 输入 | **「高级选项（预算与上限，可选）」**：两个 MB 输入 + 最多页数 + 资源上限（`index.html` 334→345、`app.js` 829→848） | `web/public/index.html`、`app.js`、`job-limits-r139.test.ts` |
+| 架构总览架构基线 | 第138轮 / 代码基线 `77e596a` / `docs/01–136`；http-routes 296、job-runner 308、job-state 235、index.html 334、app.js 829 | **第139轮 / 代码基线 `382e726` / `docs/01–137`；http-routes 332、job-runner 326、job-state 242、index.html 345、app.js 848（core 侧行数不变）** | 代码实测行数 + `git log` |
 ### 2026-12-19 · 第 138 轮（并发在途读取预算账本）
 
 | 项 | 旧值 | 新值 | 依据 |
