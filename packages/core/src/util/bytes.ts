@@ -74,3 +74,54 @@ export function createByteBudget(limit?: number): ByteBudget {
     },
   };
 }
+
+/**
+ * 第 138 轮：并发读取共享的「在途字节」账本（收尾第 136 轮评审 R134-4）。
+ *
+ * 第 134 轮起每个资源 worker 都拿「自己开始那一刻的剩余额度」当单次读取上限：
+ * 5 个并发 worker 各自都可能读到 ≤ remaining 的字节，加起来可以超过剩余预算
+ * （最终靠写盘前的同步预占兜底，结果正确，但会白下载、白占内存）。
+ *
+ * 账本只记「正在读、还没写盘」的字节（inFlight）：
+ * - 每读入一块先 `tryAcquire(n)`：`committed + inFlight + n > limit` 就返回 false，调用方取消流；
+ * - 读完/失败都在 `finally` 里 `release(n)` 归还本次登记的全部在途字节；
+ * - `committed` 由调用方自己的计数器提供（写盘前同步 `+=`），账本不复制这份状态。
+ */
+export interface InFlightLedger {
+  readonly limit: number;
+  /** 当前正在读、尚未写盘的字节数 */
+  readonly inFlight: number;
+  /** 还能再读多少：`limit - committed - inFlight`（最小 0） */
+  available(): number;
+  /** 尝试登记 n 字节在途；会超过上限时返回 false 且不记账 */
+  tryAcquire(n: number): boolean;
+  /** 归还 n 字节在途额度（读失败 / 放弃 / 读完后的统一归还） */
+  release(n: number): void;
+}
+
+export function createInFlightLedger(committed: () => number, limit: number): InFlightLedger {
+  // limit 允许为 0：整站预算耗尽时 archive() 会把「剩余额度 0」传下来，此时任何在途预占都应被拒（而不是抛错）
+  if (!Number.isFinite(limit) || limit < 0) throw new Error("字节预算必须是非负有限数字");
+  const cap = Math.floor(limit);
+  let inFlight = 0;
+  return {
+    get limit(): number {
+      return cap;
+    },
+    get inFlight(): number {
+      return inFlight;
+    },
+    available(): number {
+      return Math.max(0, cap - committed() - inFlight);
+    },
+    tryAcquire(bytes: number): boolean {
+      const n = normalizeBytes(bytes, "在途字节数");
+      if (committed() + inFlight + n > cap) return false;
+      inFlight += n;
+      return true;
+    },
+    release(bytes: number): void {
+      inFlight = Math.max(0, inFlight - normalizeBytes(bytes, "在途字节数"));
+    },
+  };
+}

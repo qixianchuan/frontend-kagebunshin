@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { checkAssetUrl } from "../util/urlguard";
 import { isRetryableAssetError } from "../util/asset-error";
+import { createInFlightLedger, type InFlightLedger } from "../util/bytes";
 import { iterCssUrls } from "../util/cssurl";
 import { abortError, throwIfAborted } from "../util/abort";
 
@@ -133,13 +134,24 @@ export type LimitedReadResult =
  * - 未声明长度或声明值偏小：按块累计，一旦超过 maxBytes 立即 `reader.cancel()`；
  * - 无 body（个别测试 mock）或未设预算：退回普通 arrayBuffer；
  * - 恰好等于预算允许通过（写盘前仍由调用方做共享预算预占）。
+ *
+ * 第 138 轮：可传入共享的 `ledger`（`createInFlightLedger`）代替固定 `maxBytes`——
+ * 每读入一块先 `tryAcquire`，额度要同时扣掉其它并发 worker 的在途字节；
+ * Content-Length 预判也以 `ledger.available()` 为准。本次读取登记的在途字节在 `finally` 统一归还
+ * （读成功后由调用方同步提交，不再占用在途额度）。
  */
-export async function readResponseWithLimit(res: Response, maxBytes?: number): Promise<LimitedReadResult> {
-  if (maxBytes !== undefined) {
+export async function readResponseWithLimit(
+  res: Response,
+  maxBytes?: number,
+  ledger?: InFlightLedger,
+): Promise<LimitedReadResult> {
+  // Content-Length 预判：有共享账本时以「当前可用额度（已扣掉其它在途读取）」为准
+  const startCap = maxBytes ?? (ledger ? ledger.available() : undefined);
+  if (startCap !== undefined) {
     const raw = res.headers.get("content-length");
     if (raw !== null && raw.trim() !== "") {
       const declared = Number(raw);
-      if (Number.isFinite(declared) && declared > maxBytes) {
+      if (Number.isFinite(declared) && declared > startCap) {
         // 第 135 轮 code review 修复：不读取 body 也要显式 cancel，否则 undici 可能保留未消费连接
         try {
           await res.body?.cancel();
@@ -154,7 +166,8 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
   if (!body) {
     try {
       const buf = Buffer.from(await res.arrayBuffer());
-      if (maxBytes !== undefined && buf.length > maxBytes) return { ok: false, budgetExceeded: true };
+      const cap = maxBytes ?? (ledger ? ledger.available() : undefined);
+      if (cap !== undefined && buf.length > cap) return { ok: false, budgetExceeded: true };
       return { ok: true, buf };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -163,13 +176,32 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
   const reader = body.getReader();
   const chunks: Buffer[] = [];
   let total = 0;
+  // 第 138 轮：本次读取在共享账本上登记的在途字节，finally 里无论成功失败都归还
+  let acquired = 0;
+  const releaseAcquired = (): void => {
+    if (ledger && acquired > 0) {
+      ledger.release(acquired);
+      acquired = 0;
+    }
+  };
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (maxBytes !== undefined && total > maxBytes) {
+      if (ledger) {
+        if (!ledger.tryAcquire(value.byteLength)) {
+          // 立刻归还原先登记的在途字节，不能等 finally：await cancel() 期间别的 worker 会被这笔「已失败的在途」连带拒绝
+          releaseAcquired();
+          try {
+            await reader.cancel();
+          } catch {
+            /* 取消失败不影响预算判定 */
+          }
+          return { ok: false, budgetExceeded: true };
+        }
+        acquired += value.byteLength;
+      } else if (maxBytes !== undefined && total + value.byteLength > maxBytes) {
         try {
           await reader.cancel();
         } catch {
@@ -177,9 +209,11 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
         }
         return { ok: false, budgetExceeded: true };
       }
+      total += value.byteLength;
       chunks.push(Buffer.from(value));
     }
   } catch (e) {
+    releaseAcquired();
     try {
       await reader.cancel();
     } catch {
@@ -187,6 +221,7 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
     }
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   } finally {
+    releaseAcquired();
     try {
       reader.releaseLock();
     } catch {
@@ -196,7 +231,7 @@ export async function readResponseWithLimit(res: Response, maxBytes?: number): P
   return { ok: true, buf: Buffer.concat(chunks, total) };
 }
 
-/** 单次下载尝试（带 SSRF 防护、超时、第134轮剩余预算流式早停） */
+/** 单次下载尝试（带 SSRF 防护、超时、第134轮剩余预算流式早停；第138轮可传共享在途账本） */
 async function fetchAttempt(
   url: string,
   referer: string,
@@ -204,6 +239,7 @@ async function fetchAttempt(
   timeoutMs: number,
   signal?: AbortSignal,
   maxBytes?: number,
+  ledger?: InFlightLedger,
 ): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; skipped?: boolean }> {
   throwIfAborted(signal);
   const ctrl = new AbortController();
@@ -225,7 +261,7 @@ async function fetchAttempt(
       }
       return { ok: false, error: `HTTP ${res.status}` };
     }
-    const read = await readResponseWithLimit(res, maxBytes);
+    const read = await readResponseWithLimit(res, maxBytes, ledger);
     if (signal?.aborted) throw abortError();
     if (!read.ok) {
       if (read.budgetExceeded) return { ok: false, skipped: true, error: "超过总字节预算" };
@@ -260,6 +296,7 @@ async function fetchOne(
   allowLoopback = false,
   signal?: AbortSignal,
   maxBytes?: number,
+  ledger?: InFlightLedger,
 ): Promise<{ ok: boolean; buf?: Buffer; contentType?: string; error?: string; attempts?: number; skipped?: boolean }> {
   throwIfAborted(signal);
   const guard = checkAssetUrl(url, { allowLoopback });
@@ -268,7 +305,7 @@ async function fetchOne(
   let last: { ok: boolean; error?: string } = { ok: false, error: "未执行" };
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     throwIfAborted(signal);
-    const r = await fetchAttempt(url, referer, ua, timeoutMs, signal, maxBytes);
+    const r = await fetchAttempt(url, referer, ua, timeoutMs, signal, maxBytes, ledger);
     if (r.ok) return { ...r, attempts: attempt };
     if (r.skipped) return { ok: false, skipped: true, error: r.error, attempts: attempt };
     last = r;
@@ -474,6 +511,11 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
     cssExtraRefs.push(...cssResourceRefs(st.text, st.baseUrl));
   }
 
+  // 第 138 轮：资源 worker 共享的「在途字节」账本（收尾 R134-4）。
+  // CSS 在 worker 之前串行抓取，不经过账本；账本的 committed 直接读总计数 totalBytes（含已写盘 CSS）。
+  const readLedger =
+    maxTotalBytes === undefined ? undefined : createInFlightLedger(() => totalBytes, maxTotalBytes);
+
   // ---- 资源下载：按 import 依赖递归扩展的工作队列 ----
   //
   // v2 关键改进：JS 的内部依赖（`import()` 代码分割）HTML 里看不到，
@@ -518,8 +560,9 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
         continue;
       }
       processed++;
-      const remaining = maxTotalBytes === undefined ? undefined : Math.max(0, maxTotalBytes - totalBytes);
-      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal, remaining);
+      // 第 138 轮：有预算时所有 worker 共用一个在途账本（每读一块先扣掉别的 worker 已读未写盘的字节），
+      // 不再各自拿开始时的 remaining 快照 —— 并发读取总量不会再超过剩余预算（R134-4）。
+      const r = await fetchOne(t.url, finalUrl, ua, undefined, allowLoopback, signal, undefined, readLedger);
       if (r.skipped) {
         assets.push({ url: t.url, kind: t.kind, status: "skipped", error: "超过总字节预算" });
         continue;
