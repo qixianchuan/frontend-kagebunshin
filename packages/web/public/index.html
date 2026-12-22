@@ -75,7 +75,8 @@
     <div class="error-box" id="url-error" role="alert" hidden></div>
     <!-- 第 137 轮：任务级预算（可选）。留空 = 用服务端配置；填 0 也等同于不覆盖，
          避免用户误以为「0 = 不限制」而把整次归档写成空站点。
-         第 139 轮：同一区域加「最多页数（1~50）」与「资源上限（1~5000）」，同样留空 = 用服务端配置。 -->
+         第 139 轮：同一区域加「最多页数（1~50）」与「资源上限（1~5000）」，同样留空 = 用服务端配置。
+         第 142 轮：加「按类型配额」6 个输入（quota-image/font/style/script/media/other），留空 = 不限该类型。 -->
     <details class="adv" id="adv-box">
       <summary>高级选项（预算与上限，可选）</summary>
       <div class="adv-grid">
@@ -99,6 +100,19 @@
           <input id="limit-assets" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="服务端默认">
           <small>最多下载多少个资源（1~5000），超出记 skipped</small>
         </label>
+        <!-- 第 142 轮：按类型资源配额（6 类，可选）。留空 = 不限该类型；超出记 skipped 且不占总资源上限 -->
+        <div class="adv-quota">
+          <span>按类型配额（可选）</span>
+          <div class="quota-grid">
+            <label for="quota-image"><span>图片</span><input id="quota-image" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="不限"></label>
+            <label for="quota-font"><span>字体</span><input id="quota-font" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="不限"></label>
+            <label for="quota-style"><span>样式</span><input id="quota-style" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="不限"></label>
+            <label for="quota-script"><span>脚本</span><input id="quota-script" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="不限"></label>
+            <label for="quota-media"><span>媒体</span><input id="quota-media" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="不限"></label>
+            <label for="quota-other"><span>其他</span><input id="quota-other" type="number" min="0" max="5000" step="1" inputmode="numeric" placeholder="不限"></label>
+          </div>
+          <small>每类最多下载几个资源（1~5000）：图片 / 字体 / 样式（含外部 CSS）/ 脚本 / 媒体 / 其他；留空不限，超出记 skipped 且不占总资源上限</small>
+        </div>
       </div>
     </details>
     <div class="tips">

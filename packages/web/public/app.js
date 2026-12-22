@@ -14,6 +14,8 @@
   var $ = function (id) { return document.getElementById(id); };
 
   var STATUS_ORDER = ["S0", "S1", "S2", "S3", "S4"];
+  /** 第 142 轮：按类型配额输入框的 6 个类型（与 core 的 RESOURCE_TYPES 一致，对应 #quota-<type>） */
+  var TYPE_QUOTA_FIELDS = ["image", "font", "style", "script", "media", "other"];
   var state = { jobId: null, current: null, es: null, skippedScreen3: false };
 
   /** 建节点并设置文本：所有服务端文本一律走 textContent，不拼 innerHTML */
@@ -307,6 +309,11 @@
     var limitAssets = $("limit-assets");
     if (limitPages) limitPages.disabled = pending;
     if (limitAssets) limitAssets.disabled = pending;
+    // 第 142 轮：按类型配额的 6 个输入同样在提交期间禁用
+    TYPE_QUOTA_FIELDS.forEach(function (t) {
+      var q = $("quota-" + t);
+      if (q) q.disabled = pending;
+    });
     Array.prototype.forEach.call(document.querySelectorAll('input[name="job-mode"]'), function (r) { r.disabled = pending; });
   }
 
@@ -333,6 +340,24 @@
     return n;
   }
 
+  /**
+   * 第 142 轮：读「按类型配额」6 个输入框（#quota-image … #quota-other）。
+   * 复用 limitInt（空 / 0 / 非法 / 越界一律忽略，等价于不限该类）；一个有效值都没有时返回
+   * undefined——调用方据此不发送 maxAssetsByType 字段（而不是发空对象）。
+   */
+  function typeQuotas() {
+    var out = null;
+    for (var i = 0; i < TYPE_QUOTA_FIELDS.length; i++) {
+      var t = TYPE_QUOTA_FIELDS[i];
+      var n = limitInt("quota-" + t, 5000);
+      if (n !== undefined) {
+        if (!out) out = {};
+        out[t] = n;
+      }
+    }
+    return out === null ? undefined : out;
+  }
+
   /** 提交任务（表单与「重试」共用） */
   function submitJob(url, mode) {
     if ($("start-btn").disabled) return;
@@ -348,11 +373,13 @@
     var budgetAssets = budgetBytes("budget-assets");
     var maxPages = limitInt("limit-pages", 50);
     var assetLimit = limitInt("limit-assets", 5000);
+    var typeQuota = typeQuotas();
     var payload = { url: url, mode: chosen };
     if (budgetArchive !== undefined) payload.maxArchiveBytes = budgetArchive;
     if (budgetAssets !== undefined) payload.maxTotalBytes = budgetAssets;
     if (maxPages !== undefined) payload.maxPages = maxPages;
     if (assetLimit !== undefined) payload.assetLimit = assetLimit;
+    if (typeQuota !== undefined) payload.maxAssetsByType = typeQuota;
     return fetch("/api/jobs", {
       method: "POST",
       headers: { "content-type": "application/json" },

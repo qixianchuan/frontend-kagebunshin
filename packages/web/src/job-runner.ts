@@ -9,8 +9,10 @@ import {
   verifyMirror,
   summarizeArchive,
   ARCHIVE_META_FILE,
+  RESOURCE_TYPES,
   isAbortError,
   throwIfAborted,
+  type ResourceType,
   type VerifyReport,
 } from "@kage/core";
 import { failureFor, isTerminal, transition, type JobState, type StepRecord } from "./job-state.js";
@@ -113,6 +115,30 @@ export function resolveArchiveLimits(
   };
 }
 
+/**
+ * 第 142 轮：任务级按类型资源配额（`maxAssetsByType`）。
+ *
+ * 没有服务端默认值：只在任务显式设置时下发，未设置/空对象都返回 `{}`（不给 runArchive 传该字段）。
+ * 路由层已白名单校验并只保留 1~5000 的整数；这里按 `RESOURCE_TYPES` 固定顺序重建新对象
+ * （不把任务对象引用直接交给 core，也顺带剔除显式 undefined 值），core 的 `runArchive` 入口还会再校验一次。
+ */
+export function resolveArchiveTypeQuotas(
+  job: Pick<RunnableJob, "maxAssetsByType">,
+): { maxAssetsByType?: Partial<Record<ResourceType, number>> } {
+  const raw = job.maxAssetsByType;
+  if (!raw) return {};
+  const out: Partial<Record<ResourceType, number>> = {};
+  let count = 0;
+  for (const t of RESOURCE_TYPES) {
+    const v = raw[t];
+    if (typeof v === "number") {
+      out[t] = v;
+      count++;
+    }
+  }
+  return count > 0 ? { maxAssetsByType: out } : {};
+}
+
 /** 从 report.json 里读保真度（d5 之后才有，可能不存在） */
 async function readFidelity(jobDir: string, outDirName: string): Promise<number | null> {
   try {
@@ -184,8 +210,10 @@ export async function runPipeline<J extends RunnableJob>(
       let lastProgress = "";
       // 第 137 轮：预算优先级 = 任务级参数 > 服务端配置 > 不限（见 resolveArchiveBudgets）。
       // 第 139 轮：最多页数 / 资源上限同样支持任务级覆盖（见 resolveArchiveLimits）。
+      // 第 142 轮：按类型资源配额（本轮新增，无服务端默认值，见 resolveArchiveTypeQuotas）。
       const budgets = resolveArchiveBudgets(job, cfg);
       const limits = resolveArchiveLimits(job, cfg);
+      const typeQuotas = resolveArchiveTypeQuotas(job);
       const arc = await runArchive({
         url: job.url,
         outRoot: cfg.jobsRoot,
@@ -196,6 +224,7 @@ export async function runPipeline<J extends RunnableJob>(
         assetLimit: limits.assetLimit,
         ...(budgets.maxTotalBytes === undefined ? {} : { maxTotalBytes: budgets.maxTotalBytes }),
         ...(budgets.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: budgets.maxArchiveBytes }),
+        ...(typeQuotas.maxAssetsByType === undefined ? {} : { maxAssetsByType: typeQuotas.maxAssetsByType }),
         signal,
         onProgress: (msg) => {
           const clean = msg.replace(/\s+/g, " ").trim().slice(0, 120);

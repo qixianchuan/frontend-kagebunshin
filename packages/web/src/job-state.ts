@@ -14,7 +14,7 @@
  * （前端按 `singlePage` 标记决定是否展示那一屏）。
  */
 
-import type { ArchiveSummary, IntegrityGate } from "@kage/core";
+import type { ArchiveSummary, IntegrityGate, ResourceType } from "@kage/core";
 
 /** 第 109 轮：归档摘要/门禁类型归 core 的 artifacts 契约层，这里复用并保持旧导入路径可用 */
 export type { ArchiveSummary, IntegrityGate };
@@ -58,6 +58,12 @@ export interface JobState {
   maxPages?: number;
   /** 第 139 轮：任务级资源上限（1~5000，缺省 = 用服务端配置 `KAGE_ARCHIVE_ASSET_LIMIT`） */
   assetLimit?: number;
+  /**
+   * 第 142 轮：任务级按类型资源配额（缺省 = 不启用；对应 core `ArchiveOptions.maxAssetsByType`）。
+   * 键为 `image` / `font` / `style` / `script` / `media` / `other` 之一，值为 1~5000 的整数；
+   * 路由层校验通过后只保留白名单键，空对象折成「未设置」。没有服务端默认值。
+   */
+  maxAssetsByType?: Partial<Record<ResourceType, number>>;
   status: JobStatus;
   /** 单调递增，SSE 用它做断线重连后的增量拉取（Last-Event-ID） */
   seq: number;

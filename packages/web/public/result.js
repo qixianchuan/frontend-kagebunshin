@@ -139,6 +139,16 @@
       rows.push(["归档预算", fmtBytes(bb.usedBytes) + " / " + fmtBytes(bb.limit) + (bb.usedBytes > bb.limit ? "（已超出）" : "")]);
       rows.push(["预算跳过", "截图 " + bb.skippedShots + " · 子页 " + bb.skippedPages + " · 资源 " + bb.skippedResources]);
     }
+    // 第 142 轮：任务设置了按类型资源配额时，把生效的配置回显在摘要里（中文类型名与高级选项一致）
+    if (job.maxAssetsByType) {
+      var typeLabels = { image: "图片", font: "字体", style: "样式", script: "脚本", media: "媒体", other: "其他" };
+      var quotaParts = [];
+      ["image", "font", "style", "script", "media", "other"].forEach(function (t) {
+        var n = job.maxAssetsByType[t];
+        if (typeof n === "number") quotaParts.push(typeLabels[t] + " " + n);
+      });
+      if (quotaParts.length) rows.push(["类型配额", quotaParts.join(" · ")]);
+    }
     rows.forEach(function (pair) {
       var c = document.createElement("div");
       c.className = "card";

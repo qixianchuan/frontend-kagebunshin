@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { strictRelPath, checkCaptureUrl, ARCHIVE_META_FILE, diffArchives } from "@kage/core";
+import { strictRelPath, checkCaptureUrl, ARCHIVE_META_FILE, diffArchives, RESOURCE_TYPES, type ResourceType } from "@kage/core";
 import { createJob, isTerminal, type JobMode, type JobState } from "./job-state.js";
 import type { Job } from "./job-runner.js";
 import { decodePathComponent, readBody, safeResolve, sendJson, serveFile } from "./http-io.js";
@@ -76,6 +76,40 @@ function parseLimitField(
   return { ok: true, ...(n > 0 ? { value: n } : {}) };
 }
 
+/**
+ * 第 142 轮：解析任务级按类型资源配额（`maxAssetsByType`）。
+ *
+ * 口径：JSON 对象，键必须是 core 的 6 个资源类型（image/font/style/script/media/other），
+ * 值必须是 `1~5000` 的整数（接受数字字符串，方便调用方从表单透传）。`null`/缺省/`{}` 都表示
+ * 「不启用按类型配额」——与 core `normalizeMaxAssetsByType` 把空对象折成 undefined 保持一致。
+ * 未知类型（含 `__proto__` 这类非白名单键）、数组/字符串/数字、0/负数/小数/超界/布尔/空串
+ * 一律在建任务之前 400；返回的新对象只含白名单键，不会把请求体里的原型链带进任务状态。
+ */
+function parseTypeQuotaField(
+  raw: unknown,
+): { ok: true; value?: Partial<Record<ResourceType, number>> } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: `maxAssetsByType 必须是「资源类型 → 正整数」对象（可选类型：${RESOURCE_TYPES.join("/")}）` };
+  }
+  const record = raw as Record<string, unknown>;
+  const out: Partial<Record<ResourceType, number>> = {};
+  let count = 0;
+  for (const key of Object.keys(record)) {
+    if (!(RESOURCE_TYPES as readonly string[]).includes(key)) {
+      return { ok: false, error: `maxAssetsByType 含未知资源类型：${key}（可选：${RESOURCE_TYPES.join("/")}）` };
+    }
+    const v = record[key];
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+    if (!Number.isInteger(n) || n < 1 || n > 5000) {
+      return { ok: false, error: `maxAssetsByType.${key} 必须是 1~5000 的整数` };
+    }
+    out[key as ResourceType] = n;
+    count++;
+  }
+  return count > 0 ? { ok: true, value: out } : { ok: true };
+}
+
 export async function handleRequest(req: IncomingMessage, res: ServerResponse, deps: HttpRouteDeps): Promise<void> {
   const { jobs, subscribers, jobsRoot, outDirName, emit, snapshot, makeJobId, resolveJobDir, evictOldJobs, startPipeline, writeSse } = deps;
 
@@ -98,6 +132,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       maxTotalBytes?: unknown;
       maxPages?: unknown;
       assetLimit?: unknown;
+      maxAssetsByType?: unknown;
     };
     try {
       body = JSON.parse(rawBody || "{}") as typeof body;
@@ -118,6 +153,9 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     if (!limitPages.ok) return sendJson(res, 400, { error: limitPages.error });
     const limitAssets = parseLimitField(body.assetLimit, "assetLimit", 5000);
     if (!limitAssets.ok) return sendJson(res, 400, { error: limitAssets.error });
+    // 第 142 轮：任务级按类型资源配额（对象形式，6 类各 1~5000 或省略），同样先校验后建任务
+    const typeQuota = parseTypeQuotaField(body.maxAssetsByType);
+    if (!typeQuota.ok) return sendJson(res, 400, { error: typeQuota.error });
     const mode: JobMode = body.mode === "rebuild" ? "rebuild" : "archive";
     const url = (body.url ?? "").trim();
     if (!url) return sendJson(res, 400, { error: "缺少 url" });
@@ -135,6 +173,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       ...(budgetTotal.value === undefined ? {} : { maxTotalBytes: budgetTotal.value }),
       ...(limitPages.value === undefined ? {} : { maxPages: limitPages.value }),
       ...(limitAssets.value === undefined ? {} : { assetLimit: limitAssets.value }),
+      ...(typeQuota.value === undefined ? {} : { maxAssetsByType: typeQuota.value }),
     };
     job.jobDir = path.join(jobsRoot, id);
     jobs.set(id, job);
@@ -150,6 +189,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
       ...(job.maxTotalBytes === undefined ? {} : { maxTotalBytes: job.maxTotalBytes }),
       ...(job.maxPages === undefined ? {} : { maxPages: job.maxPages }),
       ...(job.assetLimit === undefined ? {} : { assetLimit: job.assetLimit }),
+      ...(job.maxAssetsByType === undefined ? {} : { maxAssetsByType: job.maxAssetsByType }),
     });
   }
 
