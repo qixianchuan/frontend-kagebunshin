@@ -5,6 +5,14 @@
 
 ---
 
+## 第 142 轮：Web 任务级按类型资源配额（maxAssetsByType）
+
+- 背景：第 141 轮在 core 与 CLI 落地了按类型资源配额（`ArchiveOptions.maxAssetsByType` / `--max-type-assets image=20,font=4`），但 Web 工作台只有总数 `assetLimit` 与两档字节预算——「只下前 20 张图，字体照常」在 Web 上做不到。本轮把 `maxAssetsByType` 接通 Web：API 校验 → 任务状态 → 运行器 → 工作台高级选项 → 结果屏回显。
+- 源码（API）：`web/src/http-routes.ts`（332→372 行）新增 `parseTypeQuotaField(raw)`：`POST /api/jobs` 接受 `maxAssetsByType` 对象，键必须是 `RESOURCE_TYPES`（image/font/style/script/media/other），值 1~5000 整数或数字字符串；`{}`/null/缺省不启用；未知类型（含 `__proto__`）、数组/字符串/数字、0/负数/小数/超 5000/布尔/null/空串 400 `maxAssetsByType …`；校验与第 137/139 轮参数同处、先于 URL 准入与建任务；合法值只含白名单键，写进任务并在 201 回显。
+- 源码（状态/运行器）：`web/src/job-state.ts`（242→248 行）`JobState.maxAssetsByType?: Partial<Record<ResourceType, number>>`（`ResourceType` 从 `@kage/core` 导入）；`web/src/job-runner.ts`（326→355 行）新增 `resolveArchiveTypeQuotas(job)`（无服务端默认值；未设/空对象/仅 undefined → `{}`；按 `RESOURCE_TYPES` 固定顺序重建新对象），`runPipeline` 以条件展开 `...(typeQuotas.maxAssetsByType === undefined ? {} : { maxAssetsByType: typeQuotas.maxAssetsByType })` 传给 `runArchive`。
+- 源码（前端）：`public/index.html`（347→361 行）高级选项 `.adv-grid` 里新增整行 `.adv-quota` / `.quota-grid` 的 6 个 `type=number` 输入（`quota-image`/`quota-font`/`quota-style`/`quota-script`/`quota-media`/`quota-other`，`min=0 max=5000`，placeholder 不限）；`public/style.css`（1467→1486 行）新增 `.adv-quota` / `.quota-grid` 样式；`public/app.js`（539→566 行）新增 `TYPE_QUOTA_FIELDS`、`typeQuotas()`（复用 `limitInt("quota-" + t, 5000)`，全空返回 undefined 不发字段）、`submitJob` 按需附带 `payload.maxAssetsByType`、`setSubmitting` 禁用 6 个输入；`public/result.js`（342→352 行）`renderArchiveSummary` 在任务带 `maxAssetsByType` 时回显「类型配额：图片 20 · 字体 4」（未设/空对象不显示）。
+- 测试：新增 `packages/web/test/job-type-quota-r142.test.ts` 31 条（路由校验与回显 21、`resolveArchiveTypeQuotas` 4、前端结构守卫 4、结果屏 VM 假 DOM 2）；定向 10 个 web 文件 106 条 + `ui.test.ts` 真实 Chrome 18 条全过；`typecheck:all` 绿；全量 **1253 条 / 121 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md`（编号文档 139→140 篇，源文件仍 85 个）；同步 README/docs/README/CHANGELOG/docs/22/docs/115/docs/116 及 `docs/en/` 的 README/usage/cli-reference/architecture/development/limitations/web-workbench/real-site-test/release-history。
 ## 第 141 轮：按资源类型独立配额（maxAssetsByType / --max-type-assets）
 
 - 背景：镜像归档的资源限制只有「总数」（`assetLimit`）与「字节」（`--max-bytes` / `--max-archive-bytes`），都不区分资源类型：图片几百张的站会把总名额吃光，想「只砍图片」做不到。
@@ -738,6 +746,7 @@
 | 140 | `feat(第139轮): Web任务级采集上限(maxPages/assetLimit + resolveArchiveLimits + 工作台高级选项)` | 代码+文档 | `137` | `POST /api/jobs` 新增 `maxPages`(1~50)/`assetLimit`(1~5000) 先校验后建任务；`resolveArchiveLimits` 任务级>服务端配置；`http-routes.ts` 296→332 行、`job-runner.ts` 308→326 行、`job-state.ts` 235→242 行、`index.html` 334→345 行、`app.js` 829→848 行；1201 条/118 文件；文档 137 篇 |
 | 141 | `feat(第140轮): 前端按屏拆分（结果屏/交付屏独立 result.js，window.KageResult，无构建）` | 代码+文档 | `138` | 结果屏/交付屏渲染从 `app.js` 拆到 `public/result.js`（342 行，`{render}`），`app.js` 848→539 行，`result.js` 342 行，`index.html`（345→347）按 compare.js → result.js → app.js 加载；结构守卫 + VM 假 DOM 渲染 4 条；1205 条/119 文件；文档 138 篇 |
 | 142 | `feat(第141轮): 按资源类型独立配额(maxAssetsByType/--max-type-assets + resource-type 归类 + 门禁类型跳过文案)` | 代码+文档 | `139` | 新增 `util/resource-type.ts`（109 行，6 类资源归一与 `normalizeMaxAssetsByType`）；`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`summary.ts` 163→174、`pipeline/index.ts` 237→241、`index.ts` 79→85；worker 与 external CSS 各自计数、超出不占总上限名额；1222 条/120 文件；文档 139 篇 |
+| 143 | `feat(第142轮): Web 任务级按类型资源配额(maxAssetsByType 校验/回显 + resolveArchiveTypeQuotas + 高级选项 6 输入 + 结果屏类型配额)` | 代码+文档 | `140` | `http-routes.ts` 332→372、`job-state.ts` 242→248、`job-runner.ts` 326→355、`index.html` 347→361、`app.js` 539→566、`result.js` 342→352、`style.css` 1467→1486；新增 `job-type-quota-r142.test.ts` 31 条；1253 条/121 文件；文档 140 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -750,6 +759,15 @@
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
 
+### 2026-12-22 · 第 142 轮（Web 任务级按类型资源配额 maxAssetsByType）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1222 条 / 120 文件 | **1253 条 / 121 文件** | 新增 `job-type-quota-r142.test.ts` 31 条；全量实测 |
+| 编号文档篇数 | 139 篇（01~139） | **140 篇（01~140）** | 新增 `docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md` |
+| Web 任务级参数 | 预算 `maxArchiveBytes`/`maxTotalBytes`（第137轮）、上限 `maxPages`/`assetLimit`（第139轮） | **新增 `maxAssetsByType` 对象**（6 类资源键、值 1~5000 或数字字符串；白名单校验先于建任务；`{}`/null/缺省不启用；0 直接 400） | `web/src/http-routes.ts` 332→372、`job-runner.ts` 326→355、`job-state.ts` 242→248、测试 `job-type-quota-r142.test.ts` |
+| 工作台高级选项与结果屏 | 4 个输入（整站/资源预算、最多页数、资源上限）；镜像摘要无类型配额回显 | **新增 6 个按类型配额输入**（`quota-image`…`quota-other`，`typeQuotas()` 复用 `limitInt`）+ **结果屏镜像摘要回显「类型配额」卡片**（`图片 20 · 字体 4`） | `index.html` 347→361、`app.js` 539→566、`style.css` 1467→1486、`result.js` 342→352 |
+| 架构总览架构基线 | 第141轮 / 代码基线 `e40d266` / `docs/01–139`；http-routes 332、job-state 242、job-runner 326；index.html 347 / app.js 539 / result.js 342 / style.css 1467 | **第142轮 / 代码基线 `3ec1c47` / `docs/01–140`；http-routes 372、job-state 248、job-runner 355；index.html 361 / app.js 566 / result.js 352 / style.css 1486** | 代码实测行数 + `git log` |
 ### 2026-12-20 · 第 141 轮（按资源类型独立配额 maxAssetsByType / --max-type-assets）
 
 | 项 | 旧值 | 新值 | 依据 |
