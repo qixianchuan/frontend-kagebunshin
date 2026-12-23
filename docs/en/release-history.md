@@ -1,13 +1,13 @@
 # Release Highlights (English Summary)
 
 > **English** | [简体中文](../README.md)
-> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–140`. This page gives English readers a compact map of what the current code does and which round introduced it — the Chinese records and code/tests remain the source of truth.
+> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–141`. This page gives English readers a compact map of what the current code does and which round introduced it — the Chinese records and code/tests remain the source of truth.
 
-## 1. Current baseline (round 142)
+## 1. Current baseline (round 143)
 
 - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
-- Latest code commit: `9bbcf61` (round 142 code: Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (round 141: per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (round 140 code: result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (round 139 code: per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
-- Verification baseline: `npm test` = **1253 tests / 121 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
+- Latest code commit: `79e0b93` (round 143 code: rebuild-route capture cooperative cancellation — `CaptureOptions.signal`/`CaptureRequest.signal`/`DownloadOptions.signal`, 23 capture boundary checks, `downloadAssets` `AbortSignal.any`); round 142 code is `9bbcf61` (round 142 code: Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (round 141: per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (round 140 code: result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (round 139 code: per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
+- Verification baseline: `npm test` = **1266 tests / 123 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
 - Recent rounds:
 
 | Round | Commit | Summary |
@@ -35,6 +35,7 @@
 | 140 | `23cfb37` | Frontend screen split: S4 result/handoff rendering moved out of `app.js` into `public/result.js` (`window.KageResult={render}`, 342 lines), `app.js` 848→539 lines, `index.html` loads compare.js → result.js → app.js, still vanilla JS no build |
 | 141 | `cad3920` | Per-type asset quotas: `ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`; `util/resource-type.ts` classifies assets into 6 types (image/font/style/script/media/other, URL extension first then kind fallback); worker and external CSS per-type limits, over-quota `skipped` / `超过类型配额（type）` does not consume `assetLimit`; gate reports「超过类型配额被跳过：N 个」separately |
 | 142 | `9bbcf61` | Web task-level per-type asset quotas: `POST /api/jobs` accepts `maxAssetsByType` (six `RESOURCE_TYPES` keys, values 1–5000 integers or numeric strings, validated before job creation, echoed in 201); `resolveArchiveTypeQuotas` forwards it to `runArchive`; workbench「高级选项」adds six quota inputs; result screen echoes a「类型配额」card |
+| 143 | `79e0b93` | Rebuild-route capture cooperative cancellation: CaptureOptions.signal/CaptureRequest.signal/DownloadOptions.signal; 23 	hrowIfAborted(signal) capture boundary checks (first before creating directories); downloadAssets merges cancellation with per-fetch timeout via AbortSignal.any, external abort throws AbortError without retry or per-asset fail; Web rebuild unCapture passes signal; core 12 + web 1 tests |
 
 ## 2. Earlier milestones (rounds 103–119)
 
@@ -43,7 +44,15 @@
 - **Round 116** (`ada1a9f`): real-site fixes from Baidu — bare-domain normalization and ignoring empty tracking-beacon responses; Baidu home page measured 142 ok / 0 failed resources, 564 localized references, 100% pixel similarity.
 - **Rounds 117–119**: documentation upgrades — usage guide and architecture overview, Chinese/English bilingual docs, 18-check `check-docs` gate including English link/switch/orphan checks.
 
-## 3. What changed in round 142
+## 3. What changed in round 143
+
+- Background: round 121 added Web cooperative cancellation (`POST /api/jobs/:id/cancel` → shared `AbortController`), wired through preflight/archive/verify and the archive resource queue only; the rebuild route (`runCapture` → `runBuild` → `verifyJob`) had no `signal` in `capture()`/`downloadAssets()`, so cancelling a rebuild job still ran the full capture before the next checkpoint and in-flight asset fetches were not aborted.
+- Core capture: `packages/core/src/capture/capture.ts` (362→400 lines) adds `CaptureOptions.signal?: AbortSignal`, imports `throwIfAborted`, and performs 23 `throwIfAborted(signal)` boundary checks — the first after `checkCaptureUrl` and before validating `jobId`/creating directories (an already-aborted call creates nothing); then after `launchBrowser`, before every `goto` attempt, after the retry sleep, inside the navigation-failure `catch` (no retry or misleading failure once cancelled), after the 300 ms post-`goto` wait, before fonts, after `autoScrollFully`, after settle/freeze, around `extract`, before the 1440 screenshot, after `setViewportSize`, before the 375 screenshot, after mobile `extract`, around both `downloadAssets` calls, before `capture-mobile.json` and before `capture.json`; both `downloadAssets(...)` calls forward `...(signal ? { signal } : {})`.
+- Core assets: `packages/core/src/capture/assets.ts` (180→199 lines) adds `DownloadOptions.signal?: AbortSignal`; each fetch uses `signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout`; both the per-attempt inner catch and the per-task outer catch start with `if (opts.signal?.aborted) throw abortError();` — an external abort throws `AbortError` without retry and without recording `status=fail`, while a local per-fetch timeout (external signal not aborted) still retries once and returns `status=fail`; 6 `throwIfAborted(opts.signal)` checkpoints (worker loop start, retry loop start and after the 800 ms sleep, after `arrayBuffer()`, outer catch, after `Promise.all`).
+- Wiring: `packages/core/src/pipeline/index.ts` (241→245 lines) adds `CaptureRequest.signal?: AbortSignal` and `runCapture` forwards `...(req.signal === undefined ? {} : { signal: req.signal })`; `packages/web/src/job-runner.ts` (355→357 lines) passes `signal` into the rebuild branch's `runCapture({...})` (same as `runArchive`); cancellation is still recorded as `FAILED/CANCELLED` via `isAbortError(err) || signal.aborted`.
+- Tests: new `packages/core/test/capture-abort-r143.test.ts` (12 tests: 5 `downloadAssets` cancellation cases; 3 `capture`/`runCapture` cases including a real-Chrome end-to-end where a hung asset request is aborted and `capture()` rejects with `AbortError` in under 8 s without `capture.json`; 4 structure guards) and `packages/web/test/capture-abort-r143.test.ts` (1 real-server integration: rebuild job → hung asset request → cancel → `FAILED/CANCELLED`, `message="已取消"`, under 8000 ms, no `capture.json`); targeted regression 6 files / 56 tests pass; `typecheck:all` green; full suite **1266 tests / 123 files**; `check-docs` 18/18.
+- Docs: new `docs/141-第143轮重建路线采集接入AbortSignal.md` (numbered records 140→141; 141 numbered docs; source files stay at 85); README, docs/README, CHANGELOG, docs/22, docs/115, docs/116 and `docs/en/` README/usage/architecture/development/limitations/web-workbench/real-site-test/release-history updated; also fixed two stray CR characters in README line 207 and a typo in docs/README.
+## 4. What changed in round 142
 
 - Background: round 141 added per-type asset quotas (`ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets`) in core and the CLI, but the Web workbench still exposed only the total `assetLimit` and the two byte budgets. Round 142 wires `maxAssetsByType` through the Web stack: API validation → job state → runner → workbench advanced options → result screen.
 - API: `web/src/http-routes.ts` (332→372 lines) adds `parseTypeQuotaField(raw)`. `POST /api/jobs` accepts `maxAssetsByType` as an object whose keys must be in `RESOURCE_TYPES` (image/font/style/script/media/other) and whose values are integers 1–5000 or numeric strings; `{}`/null/absent = disabled; unknown keys (including `__proto__`), arrays/strings/numbers, 0/negative/fraction/over-5000/boolean/null/empty-string values return 400 `maxAssetsByType …`; validation runs before URL admission and job creation, the stored object only contains whitelisted keys and is echoed in 201.
@@ -51,7 +60,7 @@
 - Frontend: `public/index.html` (347→361 lines) adds a full-row `.adv-quota`/`.quota-grid` block with six `type=number` inputs (`quota-image`/`quota-font`/`quota-style`/`quota-script`/`quota-media`/`quota-other`, `min=0 max=5000`, placeholder 不限); `public/style.css` (1467→1486 lines) adds `.adv-quota`/`.quota-grid`; `public/app.js` (539→566 lines) adds `TYPE_QUOTA_FIELDS`, `typeQuotas()` (reusing `limitInt("quota-" + t, 5000)`, all-empty returns undefined so the field is omitted), conditionally attaches `payload.maxAssetsByType` in `submitJob`, and disables the six inputs in `setSubmitting`; `public/result.js` (342→352 lines) echoes a「类型配额」card (e.g.「图片 20 · 字体 4」) in `renderArchiveSummary` when the job carries `maxAssetsByType` (hidden when unset/empty).
 - Tests: new `packages/web/test/job-type-quota-r142.test.ts` (31 tests: 21 `POST /api/jobs` validation/echo cases, 4 `resolveArchiveTypeQuotas` cases, 4 frontend structure guards, 2 `result.js` fake-DOM echoes); targeted run 106 tests in 10 web files + `ui.test.ts` (real Chrome) 18 tests pass; `typecheck:all` green; full suite **1253 tests / 121 files**; `check-docs` 18/18.
 - Docs: new `docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md` (numbered records 139→140; source files stay at 85); README, docs/README, CHANGELOG, docs/22, docs/115, docs/116 and `docs/en/` README/usage/architecture/development/limitations/web-workbench/real-site-test/release-history updated.
-## 4. What changed in round 141
+## 5. What changed in round 141
 
 - Background: archive resource limits were count-only (`assetLimit`) and byte-only (`--max-bytes` / `--max-archive-bytes`), neither aware of resource type — a site with hundreds of images would exhaust the total quota and fonts/styles were skipped as「超过资源上限」; there was no way to say “only keep the first 20 images”.
 - New `core/src/util/resource-type.ts` (109 lines, exported via `@kage/core`): `RESOURCE_TYPES` = image / font / style / script / media / other; `classifyResourceType(kind, url)` looks at the URL extension first (`.css`, `.js/.mjs/.cjs`, images, fonts, audio/video; case-insensitive, query excluded) and falls back to the collected `kind` (`js-dep` → script, everything else → other) because source kinds such as `css-ref` / `js-dep` / `style-or-font` do not carry the real type; `normalizeMaxAssetsByType(raw)` (undefined/null/empty → undefined; unknown type, non-≥1 integer or non-object throw); `countTypeQuotaSkipped(assets)` / `formatTypeQuotaLimits(limits)` for the CLI summary; `index.ts` 79→85 lines.
@@ -60,7 +69,7 @@
 - Tests: new `packages/core/test/archive-type-quota-r141.test.ts` (17 tests: classification 3, normalize & summary helpers 3, worker/CSS quotas 6, gate summary 2, library & CLI validation 2, local-serve + browser integration 1). Targeted: 17 new + 46 existing core + 9 budget + 41 web = all green; `typecheck:all` green; full `npm test` = **1222 tests / 120 files**; `check-docs` 18/18.
 - Docs: new `docs/139-第141轮按资源类型独立配额-max-type-assets.md` (numbered records 138→139; source files 84→85 with `util/resource-type.ts`); README, docs/README, CHANGELOG, docs/115, docs/116 and `docs/en/` README/usage/cli-reference/architecture/development/limitations/real-site-test/release-history updated.
 
-## 5. What changed in round 140
+## 6. What changed in round 140
 
 - Background: after round 128 split out the compare panel, `public/app.js` grew back to 848 lines (round 135 archive budget cards, round 137/139 advanced-option inputs) with the S4 result/handoff screen rendering and the screenshot review block mixed into the same closure as the state machine and SSE client.
 - Frontend split (pure refactor, no behavior/DOM/CSS change): new `public/result.js` (342 lines, vanilla JS IIFE, `"use strict"`, still no build step) owns the S4 result/handoff rendering — `PAGE_CHECK_KEYS`, `fmtBytes`, `gradeClass`, `renderScore`, `renderGate`, `renderArchiveSummary` (incl. the round-135「归档预算」/「预算跳过」cards), `renderArtifacts`, the review block (`wipe`/`wipeRange`/`viewButtons`/`shots`/`viewHints`/`chosenView`/`updateReview`/`checkNumbers`/`showPageChecks`/`setupReview` + listeners) and its own minimal `$`/`el` helpers. It exposes only `window.KageResult = { render: renderResult }`; `renderResult(job)` sets `currentJob` (module-local, replacing the old `state.current` stale-response guard), sets `#result-title` (「镜像影分身」 vs 「分身评分」), calls `renderScore(job)` for non-archive jobs and `renderArtifacts(job)` always; all server-provided text still goes through `textContent` (no `innerHTML`).
@@ -68,7 +77,7 @@
 - Tests: new `packages/web/test/frontend-result-split-r140.test.ts` (4 tests: 1 structure guard — script order, 10 functions no longer defined in `app.js`, `window.KageResult.render(job)` call, `{ render: renderResult }` export, no `state.current` comparison, no `innerHTML`, `node --check` on both files; 3 `node:vm` fake-DOM runs of `KageResult.render()`: archive job with budget cards/artifact link/handoff text, rebuild job with failed gate badges + page-checks report fetch + screenshot loading state, rebuild job with empty artifacts showing the placeholders); `packages/web/test/budget-summary-r135.test.ts` now reads `result.js` and asserts `app.js` no longer inlines the budget card. Targeted: 4 + 1 + 2 (`frontend-compare-split`) + 18 (`ui.test.ts`, real Chrome) = 25 passed; `typecheck:all` green; full `npm test` = **1205 tests / 119 files**; `check-docs` 18/18.
 - Docs: new `docs/138-第140轮前端按屏拆分-结果屏独立result.js.md` (numbered records 137→138); README, docs/README, CHANGELOG, docs/115, docs/116 and `docs/en/` README/architecture/development/limitations/web-workbench/real-site-test/release-history updated.
 
-## 6. What changed in round 139
+## 7. What changed in round 139
 
 - Routes (`packages/web/src/http-routes.ts` 296→332 lines): new `parseLimitField(raw, name, max)` — integers or numeric strings; `0`/omitted/null = use the server config; `1..max` accepted; negative/fraction/NaN/boolean/empty/out-of-range → 400. `POST /api/jobs` accepts optional `maxPages` (1–50) and `assetLimit` (1–5000), validated together with the budgets before any job is created, and echoed in 201 when set.
 - State & runner (`job-state.ts` 235→242 lines, `job-runner.ts` 308→326 lines): `JobState` gains optional `maxPages`/`assetLimit` (pass through `snapshot()`); new exported `resolveArchiveLimits(job, cfg)` returns `job.maxPages ?? cfg.archiveMaxPages` / `job.assetLimit ?? cfg.archiveAssetLimit`; `runPipeline` passes `limits.maxPages` / `limits.assetLimit` to `runArchive` instead of reading the config directly.
@@ -76,7 +85,7 @@
 - Tests: new `packages/web/test/job-limits-r139.test.ts` (19 tests: 12 route — echo, numeric strings & boundaries 1/50 & 1/5000, 9 invalid cases via `it.each` → 400 without creating a job, 0/null/missing; 4 runner — override, fallback, one-side fallback, structure guard; 3 frontend guards). Targeted 52 tests pass (6 files); `typecheck:all` green; full suite **1201 tests / 118 files**; `check-docs` 18/18.
 - Docs: new `docs/137-第139轮Web任务级采集上限-maxPages与assetLimit.md` (numbered records 136→137); README, docs/README, docs/22, docs/115, docs/116, CHANGELOG and `docs/en/` README/architecture/development/limitations/web-workbench/real-site-test/release-history updated.
 
-## 7. What changed in round 138
+## 8. What changed in round 138
 
 - In-flight budget ledger (`core/src/util/bytes.ts` 76→127 lines): new `InFlightLedger` / `createInFlightLedger(committed, limit)` — `available()` = `max(0, limit - committed() - inFlight)`, `tryAcquire(n)` rejects (without charging) when `committed + in-flight + n > limit`, `release(n)` returns in-flight bytes (clamped at 0); `committed` is read through a callback so the caller's `totalBytes` counter stays the single source of truth; limit 0 is valid (exhausted budget), negative/NaN throw.
 - Streaming read (`core/src/capture/archive-resources.ts` 622→665 lines): `readResponseWithLimit(res, maxBytes?, ledger?)` accepts the shared ledger — the Content-Length precheck uses `ledger.available()`, each chunk is `tryAcquire`d, a rejected chunk first releases the bytes already registered synchronously (otherwise other workers would be rejected while `await reader.cancel()` is pending — the CSS budget case turned both 10KB files into `skipped`), then cancels the reader; success/failure/catch all release in `finally`.
@@ -84,7 +93,7 @@
 - Tests: new `packages/core/test/archive-inflight-budget-r138.test.ts` (8 tests: ledger unit semantics; Content-Length precheck with ledger + cancel; concurrent manual-stream read stops after 4 chunks and releases; deterministic manual-stream download where B's 70-byte chunk is cancelled while A holds 40 in flight; 5×100KB files / 50KB budget all skipped with total pulled < 280KB; CSS bytes counted in committed; retry does not leak in-flight bytes; Content-Length equal to available fits). Benchmark (`.test-tmp/dbg-r138b.ts`, not committed): 5×100KB files, 8KB chunks, 50KB budget: old total pulled 280KB → 184KB (stable across 6 runs). Targeted 40 tests pass; `typecheck:all` green; full suite **1182 tests / 117 files**; `check-docs` 18/18.
 - Docs: new `docs/136-第138轮并发在途读取预算账本.md` (numbered records 135→136); README, docs/README, docs/22, docs/115, docs/116, CHANGELOG and `docs/en/` README/limitations/architecture/development/release-history/real-site-test updated.
 
-## 8. What changed in round 137
+## 9. What changed in round 137
 
 - Per-task budgets (`packages/web/src/http-routes.ts` 259→296 lines, `job-runner.ts` 288→308 lines, `job-state.ts` 215→235 lines): `POST /api/jobs` now accepts optional `maxArchiveBytes` (whole archive) and `maxTotalBytes` (resources) as integer bytes or numeric strings in `0..MAX_SAFE_INTEGER`; `0`/`null`/omitted means "use the server config", and invalid values (negative/fraction/NaN/boolean/overflow) return **400 before any job is created**. `JobState` records the effective per-task budgets, and `resolveArchiveBudgets(job, cfg)` implements **task > server config > unlimited** (using `??`, so an explicit 0 in config is not confused with "unset").
 - Workbench (`public/index.html` 322→334 lines, `app.js` 808→829 lines, `style.css` 1450→1467 lines): the input screen has a collapsed「高级选项」section with two MB inputs (whole archive / resources). `budgetBytes(id)` converts MB→bytes and treats empty/0/invalid as "do not send"; the JSON body only carries the fields when set, and both inputs are disabled while a request is in flight.
@@ -92,7 +101,7 @@
 - Integrity gate calibration (`artifacts/summary.ts` 140→163 lines): a browser-requested `/favicon.ico` that returns an external 4xx (i.e. the page never referenced it) no longer counts as a gate failure. `archive.assetsFail` still counts it truthfully and a warning is appended (`源站缺少 favicon（N 个 4xx），未计入完整性门禁`). favicon 5xx/timeouts, `<link rel="icon">` targets that 404, and any other failing resource still turn the gate red. Before this change a minimal page with no favicon was reported as「完成，但完整性未通过」.
 - Tests: new `packages/core/test/archive-css-retry-r137.test.ts` (4), `packages/core/test/archive-gate-favicon-r137.test.ts` (5), `packages/web/test/job-budget-r137.test.ts` (15: 9 route validation, 4 runner priority, 3 frontend guards); `archive-total-bytes-r136.test.ts` guards updated to assert the request budget comes from `resolveArchiveBudgets()`. Full suite **1174 tests / 116 files**; `typecheck:all` green; `check-docs` 18/18. A real smoke run (local static site + Web + Chrome, `maxArchiveBytes=120000`) ended `S4` with `byteBudget.limit=120000`, `usedBytes=50269`, no skips and `gate.pass=true`. Chinese record: [docs/135](../135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md).
 
-## 9. What changed in round 136
+## 10. What changed in round 136
 
 - `capture/archive.ts` (1134→1139 lines): the per-page reservation now uses the HTML actually written — `const reserveHtml = options.keepScripts ? outer : stripExecutableScripts(outer)` plus content-snapshot bytes — instead of the raw `outer`. Previously a page with a few hundred KB of inline scripts reserved that size even though scripts are stripped by default, so screenshots and resources were skipped as "over budget" while the written HTML was a few hundred bytes. `keepScripts: true` still reserves the raw HTML because scripts are written.
 - `capture/archive-resources.ts` (565→578 lines): optional `budgetTotalBytes` (passed from `archive()` as `options.maxTotalBytes`) feeds a `budgetNote` used by the three CSS skip warnings — when the remaining quota differs from the configured budget the message reads「剩余额度 X B / 资源总预算 N B」instead of「超出总字节预算 0 B」.
@@ -100,7 +109,7 @@
 - Cleanups: `ArchiveCrawlSummary.remaining` comment now says it covers `maxPages` **and** whole-archive budget stops; `util/bytes.ts` gets a trailing newline; `archive.ts` uses `budget.overLimit` instead of comparing numbers by hand; CSS timer comment documents that it covers header + body with no transient retry (docs updated instead of changing behavior).
 - Tests: new `packages/core/test/archive-budget-reserve-r136.test.ts` (4 tests) + `packages/web/test/archive-total-bytes-r136.test.ts` (2 structure guards); `config.test.ts` extended to 4 tests (defaults, env override, invalid fallback). Full suite **1174 tests / 116 files**; `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/134](../134-第136轮评审修复-预算预占对齐与Web整站预算配置.md).
 
-## 10. What changed in round 135
+## 11. What changed in round 135
 
 - `ArchiveSummary` gains optional `byteBudget?: ArchiveByteBudgetSummary` (`artifacts/types.ts` 288→290 lines); `summarizeArchive()` accepts optional `byteBudget` and copies it into `summary.archive.byteBudget` only when provided (`artifacts/summary.ts` 137→140 lines), leaving gate logic and unlimited/legacy summaries unchanged.
 - Added exported `parseArchiveByteBudget(v)` in `artifacts/store.ts` (267→291 lines): requires finite `limit ≥ 1` and non-negative finite `usedBytes`/`skippedShots`/`skippedPages`/`skippedResources`; `readArchiveArtifact()` validates `archive.meta.json` `byteBudget` and passes valid budgets into the restored summary (missing/corrupt values are dropped without blocking recovery).
@@ -108,14 +117,14 @@
 - Parallel review fix (`capture/archive-resources.ts` 542→565 lines): `readResponseWithLimit` now calls `await res.body?.cancel()` before returning on an oversized `Content-Length`; `fetchAttempt` and external CSS `!res.ok` branches cancel their response bodies too; stream-read error paths cancel the reader as a fallback (cancel errors are ignored) so undici does not retain unconsumed response connections.
 - Tests: new `packages/core/test/budget-summary-r135.test.ts` (4 tests: `summarizeArchive` pass-through/omission; `parseArchiveByteBudget` valid and invalid shapes; `readArchiveArtifact` restores valid budget into summary; corrupt budget dropped without breaking recovery) + `packages/web/test/budget-summary-r135.test.ts` (1 structure guard + `node --check`) + `packages/core/test/archive-response-cancel-r135.test.ts` (3 tests: Content-Length early return cancels body without calling `arrayBuffer`; 404 resource cancels body; external CSS 404 cancels body); `archive-stream-abort-r134.test.ts` first assertion updated to `bodyUsed === true` after cancel (still no content read); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/133](../133-第135轮Web工作台展示归档预算摘要-byteBudget.md).
 
-## 11. What changed in round 134
+## 12. What changed in round 134
 
 - Added exported `readResponseWithLimit(res, maxBytes?)` in `packages/core/src/capture/archive-resources.ts` (file 451→542 lines): an oversized `Content-Length` returns `{ ok:false, budgetExceeded:true, declaredBytes }` without touching the body; otherwise `res.body.getReader()` accumulates chunks and calls `reader.cancel()` immediately when exceeding `maxBytes`; exact fit is allowed; without a budget it reads fully; responses without a body fall back to `arrayBuffer()`.
 - Resource queue: `fetchAttempt`/`fetchOne` accept `maxBytes?`; budget overflow maps to `{ skipped:true, error:"超过总字节预算" }` and is not retried; each worker passes `max(0, maxTotalBytes - totalBytes)` as the per-request cap; skipped results are recorded directly without writing. External CSS fetch computes remaining budget before fetching (≤0 skips with the existing warning, no request), uses `readResponseWithLimit` for the body, and keeps the timeout timer active through body reading.
 - Timeout semantics: `fetchAttempt` and CSS catch only throw `abortError()` when the external `signal.aborted` is set; local timeout/stream AbortError is returned as a normal error (then classified by `util/asset-error.ts` and retried once if transient) instead of cancelling the whole job.
 - Tests: new `packages/core/test/archive-stream-abort-r134.test.ts` (4 tests: `readResponseWithLimit` Content-Length precheck/chunk cancel/exact fit/unlimited; local serve 64KB resource skipped while 4-byte resource succeeds under a 4-byte budget; external CSS early stop + warning; no-length mock stream cancelled without retry and repeated AbortError recorded as `fail`); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/132](../132-第134轮归档资源预算流式早停与Content-Length预判.md).
 
-## 12. What changed in round 133
+## 13. What changed in round 133
 
 - Added whole-archive written-bytes budget `--max-archive-bytes <size>` (CLI, B/KB/MB/GB 1024-base, positive safe integer bytes), `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes` (API), validated before job-directory creation and before CLI network preflight.
 - New `packages/core/src/util/bytes.ts` (`createByteBudget`, 76 lines): `tryReserve` rejects overflow without mutating `used`, `reserveForced` preserves required entry bytes, `settle` converts reservations to actual bytes, `release` rolls back, `add`/`adjust` account for resources and CSS rewrite deltas.
@@ -123,34 +132,34 @@
 - `archive.meta.json` and `archive()` result gain optional `byteBudget` `{limit, usedBytes, skippedShots, skippedPages, skippedResources}`; skipped resource warnings and screenshot-skip warnings are emitted; when unlimited, behavior and metadata remain unchanged.
 - Tests: new `packages/core/test/archive-byte-budget-r133.test.ts` (5 tests: budget tracker unit semantics; invalid API/CLI flags fast-fail without job directory; local serve tight-budget entry preservation + skipped shot/resource + `byteBudget`; multi-page budget stop `remaining=skippedPages=1`; exact `usedBytes` equals actual `shots/ + content/ + site/` bytes under sufficient budget); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/131](../131-第133轮整站归档总字节预算-max-archive-bytes.md).
 
-## 13. What changed in round 132
+## 14. What changed in round 132
 
 - Added exported `pageIdentityKey(u, keepQuery, ignoreParams)` in `util/query.ts` (default `origin+pathname`; with `keepQuery` appends `normalizeQuerySearch` result), exported from `@kage/core`.
 - Extracted multi-page BFS queue/dedupe/filter/depth accounting into `packages/core/src/capture/page-frontier.ts` (`createPageFrontier`, 99 lines); `capture/archive.ts` shrank from 1054 to 1016 lines while preserving include/exclude, maxDepth, sitemap ordering and warning counters.
 - `discoverSitemapUrls` now accepts `keepQuery` / `ignoreQueryParams` (validated and paired; `keepQuery: true` dedupes candidates via `pageIdentityKey`, keeping the first raw URL; default behavior still dedupes by raw href). `archive()` passes both options to sitemap discovery.
 - Tests: new `packages/core/test/page-frontier-r132.test.ts` (5 tests: `pageIdentityKey` public export/normalization; `createPageFrontier` semantics; sitemap keepQuery dedupe vs default; pairing/wildcard validation errors; local serve sitemap-only query-variant archive integration with 3 pages and `sitemapSeeds=2`); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/130](../130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md).
 
-## 14. What changed in round 131
+## 15. What changed in round 131
 
 - Removed the dead `NormalizeQueryOptions` interface from `util/query.ts` and its public export from `index.ts`; the four query helpers remain exported.
 - `archive()` now creates `site/`, `shots/` and `shots/pages/` only after all option validation succeeds (invalid options leave no empty job directory), and throws `ignoreQueryParams 需要 keepQuery=true 才生效（未启用 keepQuery 时所有 query 均被忽略）` when `ignoreQueryParams` is non-empty without `keepQuery: true`.
 - CLI `kage archive` parses/validates all local flags (viewport/pages/include/exclude/depth/ignore-query-params/max-bytes/verify-viewports) before the `preflight` network request; `--ignore-query-params` without `--keep-query` fails with `--ignore-query-params 需要与 --keep-query 一起使用`.
 - Tests: new `packages/core/test/review-r131.test.ts` (2 tests: API guard + no job directory; CLI subprocess fast-fail cases); full suite was 1,121 tests in 105 files at that round (now 1150/113 after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/129](../129-第131轮代码评审修复.md).
 
-## 15. What changed in round 130
+## 16. What changed in round 130
 
 - Added `packages/core/src/util/query.ts`: `normalizeQuerySearch` (drop ignored params, sort by parameter name with stable order for duplicate keys), `canonicalUrlWithNormalizedQuery`, `normalizeQueryParamPatterns`, `isIgnoredQueryParam`; exported from `@kage/core`.
 - Under `--keep-query` (`ArchiveOptions.keepQuery`), BFS dedupe keys, page aliases and anchor localization now use the normalized query; `--ignore-query-params <names>` / `ArchiveOptions.ignoreQueryParams` accepts exact names or trailing-`*` prefix patterns (`utm_*,spm`; max 50 patterns, each ≤100 chars); `archive.meta.json` records `crawl.ignoredQueryParams` when patterns are present. Unarchived query links still stay pointed at the origin.
 - Fixed HTML attribute URL handling in `capture/rewrite.ts`: decode `&amp;`/`&#38;`/`&#x26;` before URL resolution and re-escape `&` when writing remote URLs back, so multi-parameter links and resources localize correctly.
 - Tests: new `packages/core/test/query-normalize-r130.test.ts` (5 tests incl. local serve archive integration); the round-130 baseline had 1,119 tests in 104 files (now 1150/113 after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/128](../128-第130轮查询参数规范化与忽略规则.md).
 
-## 16. What changed in round 129 (documentation round)
+## 17. What changed in round 129 (documentation round)
 
 - Added English guides for quick start, CLI reference, Web workbench/API, artifact contracts, verification gates, security, development, troubleshooting and this release summary.
 - Updated `docs/en/README.md` into a full English hub with reading paths and Chinese↔English mapping.
 - Corrected stale English architecture/usage/limitations details (Web config, compare panel/ignore rules, current file sizes, follow-up list).
 
-## 17. Where to read more
+## 18. Where to read more
 
 - Full history and decision log: [CHANGELOG.md](../../CHANGELOG.md) (Chinese)
 - Numbered Chinese records: [docs/README.md](../README.md)

@@ -5,6 +5,14 @@
 
 ---
 
+## 第 143 轮：重建路线采集接入 AbortSignal（取消细化）
+
+- 背景：第 121 轮的 Web 协作取消（`POST /api/jobs/:id/cancel` → 共享 `AbortController`）只接通了镜像归档路线；重建路线（Web `mode=rebuild`：`runCapture` → `runBuild` → `verifyJob`）的采集函数 `capture()` 没有 `signal` 参数，`downloadAssets()` 的 fetch 只带单次超时 `AbortSignal.timeout`——取消后重建任务仍会跑完整轮采集直到下一个检查点，在途素材请求也不会中止。本轮把 `signal` 贯穿重建路线的采集段（docs/116 §7 item 3 取消细化的收尾）。
+- 源码（采集编排）：`core/src/capture/capture.ts`（362→400 行）新增 `CaptureOptions.signal?: AbortSignal`，导入 `throwIfAborted`，在 `checkCaptureUrl` 之后、校验 `jobId`/`mkdir(shotsDir)` 之前做首次取消检查（已取消不建目录），全函数共 23 处 `throwIfAborted(signal)`：`launchBrowser` 后、`goto` 每次尝试前/重试 `sleep` 后/失败 `catch` 内（取消后不重试不误报导航失败）、goto 后 300ms 后、fonts 前、`autoScrollFully` 后、settle/freeze 后、extract 前后、1440 截图前、`setViewportSize` 后、375 截图前、移动端 extract 后、两处 `downloadAssets` 前后、写 `capture-mobile.json` 前、写 `capture.json` 前；两处 `downloadAssets(...)` 以 `...(signal ? { signal } : {})` 透传。
+- 源码（素材下载）：`core/src/capture/assets.ts`（180→199 行）新增 `DownloadOptions.signal?: AbortSignal`；每次 fetch 的 `signal` 改为 `opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout`（外部取消与单次超时任一触发即中止在途请求）；重试循环内层 `catch` 与 per-task 外层 `catch` 首行均判 `if (opts.signal?.aborted) throw abortError();`——外部取消抛 `AbortError`、不重试、不记 `status=fail`；本机单次超时（外部未取消）仍按第 134 轮口径重试一次记失败；worker 循环/重试前后/`arrayBuffer()` 后/`Promise.all` 后共 6 处 `throwIfAborted(opts.signal)`。
+- 源码（透传）：`core/src/pipeline/index.ts`（241→245 行）`CaptureRequest.signal?: AbortSignal`，`runCapture` 以 `...(req.signal === undefined ? {} : { signal: req.signal })` 传给 `capture()`；`web/src/job-runner.ts`（355→357 行）重建分支 `runCapture({...})` 新增 `signal,`（与归档分支 `runArchive` 一致），取消仍由 `isAbortError(err) || signal.aborted` 记为 `FAILED/CANCELLED`。
+- 测试：新增 `packages/core/test/capture-abort-r143.test.ts` 12 条（`downloadAssets` 5：已取消不 fetch、等响应头阶段取消 <3s 且不重试不写文件、读响应体阶段取消、单次超时仍重试一次返回 fail、无 signal 正常下载；`capture`/`runCapture` 3：已取消不建目录、`runCapture` 透传、真实 Chrome 端到端——本地站按 `sec-fetch-dest` 分流让素材请求挂起→abort→`capture()` <8s 以 AbortError 结束且无 `capture.json`；结构守卫 4：capture.ts 23 处检查/首次早于建目录、assets.ts `AbortSignal.any` 与两处 `throw abortError()`、pipeline 透传、job-runner 重建分支传 signal）+ `packages/web/test/capture-abort-r143.test.ts` 1 条（真实服务集成：`POST /api/jobs {mode:"rebuild"}` → 素材请求挂起 → `POST /api/jobs/:id/cancel` → `FAILED/CANCELLED`、`message="已取消"`、<8000ms、无 `capture.json`）。定向回归 6 文件 56 条全过；`typecheck:all` 绿；全量 **1266 条 / 123 文件**；`check-docs` 18/18。
+- 文档：新增 `docs/141-第143轮重建路线采集接入AbortSignal.md`（编号文档 140→141 篇，源文件仍 85 个）；同步 README/docs/README/CHANGELOG/docs/22/docs/115/docs/116 及 `docs/en/` 的 README/usage/architecture/development/limitations/web-workbench/real-site-test/release-history；顺手修复 README 第 207 行 2 个孤立 CR 字符与 docs/README「或略」错字。
 ## 第 142 轮：Web 任务级按类型资源配额（maxAssetsByType）
 
 - 背景：第 141 轮在 core 与 CLI 落地了按类型资源配额（`ArchiveOptions.maxAssetsByType` / `--max-type-assets image=20,font=4`），但 Web 工作台只有总数 `assetLimit` 与两档字节预算——「只下前 20 张图，字体照常」在 Web 上做不到。本轮把 `maxAssetsByType` 接通 Web：API 校验 → 任务状态 → 运行器 → 工作台高级选项 → 结果屏回显。
@@ -747,6 +755,7 @@
 | 141 | `feat(第140轮): 前端按屏拆分（结果屏/交付屏独立 result.js，window.KageResult，无构建）` | 代码+文档 | `138` | 结果屏/交付屏渲染从 `app.js` 拆到 `public/result.js`（342 行，`{render}`），`app.js` 848→539 行，`result.js` 342 行，`index.html`（345→347）按 compare.js → result.js → app.js 加载；结构守卫 + VM 假 DOM 渲染 4 条；1205 条/119 文件；文档 138 篇 |
 | 142 | `feat(第141轮): 按资源类型独立配额(maxAssetsByType/--max-type-assets + resource-type 归类 + 门禁类型跳过文案)` | 代码+文档 | `139` | 新增 `util/resource-type.ts`（109 行，6 类资源归一与 `normalizeMaxAssetsByType`）；`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`summary.ts` 163→174、`pipeline/index.ts` 237→241、`index.ts` 79→85；worker 与 external CSS 各自计数、超出不占总上限名额；1222 条/120 文件；文档 139 篇 |
 | 143 | `feat(第142轮): Web 任务级按类型资源配额(maxAssetsByType 校验/回显 + resolveArchiveTypeQuotas + 高级选项 6 输入 + 结果屏类型配额)` | 代码+文档 | `140` | `http-routes.ts` 332→372、`job-state.ts` 242→248、`job-runner.ts` 326→355、`index.html` 347→361、`app.js` 539→566、`result.js` 342→352、`style.css` 1467→1486；新增 `job-type-quota-r142.test.ts` 31 条；1253 条/121 文件；文档 140 篇 |
+| 144 | `feat(第143轮): 重建路线采集接入AbortSignal(capture关键边界检查 + downloadAssets AbortSignal.any/取消不记fail + pipeline/runCapture/web job-runner透传)` | 代码+文档 | `141` | `capture.ts` 362→400、`assets.ts` 180→199、`pipeline/index.ts` 241→245、`job-runner.ts` 355→357；新增 `capture-abort-r143.test.ts`（core 12 + web 1）；1266 条/123 文件；文档 141 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -759,6 +768,14 @@
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
 
+### 2026-12-23 · 第 143 轮（重建路线采集接入协作取消 AbortSignal）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1253 条 / 121 文件 | **1266 条 / 123 文件** | 新增 `capture-abort-r143.test.ts`（core 12 + web 1）；全量实测 |
+| 编号文档篇数 | 140 篇（01~140） | **141 篇（01~141）** | 新增 `docs/141-第143轮重建路线采集接入AbortSignal.md` |
+| 重建路线取消 | 采集 `capture()` / `downloadAssets()` 不接 signal，取消只在 job-runner 检查点生效 | **重建路线采集接入 `signal`**：`CaptureRequest.signal` → `runCapture` → `capture()` 23 处边界检查（首次在建目录前）+ `downloadAssets` `AbortSignal.any` 中止在途 fetch（外部取消不重试不记 fail；本机单次超时仍重试记 fail） | `capture.ts` 362→400、`assets.ts` 180→199、`pipeline/index.ts` 241→245、`job-runner.ts` 355→357、测试 `capture-abort-r143.test.ts` |
+| 架构总览架构基线 | 第142轮 / 代码基线 `3ec1c47` / `docs/01–140`；capture.ts 362、assets.ts 180、pipeline 241、job-runner 355 | **第143轮 / 代码基线 `9bbcf61` / `docs/01–141`；capture.ts 400、assets.ts 199、pipeline 245、job-runner 357** | 代码实测行数 + `git log` |
 ### 2026-12-22 · 第 142 轮（Web 任务级按类型资源配额 maxAssetsByType）
 
 | 项 | 旧值 | 新值 | 依据 |
