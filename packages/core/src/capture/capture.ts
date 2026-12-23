@@ -19,6 +19,7 @@ import { freezeAutoplay, freezeVerdict } from "./freeze-autoplay";
 import { isErrorStatus, errorStatusLabel } from "../util/page-status";
 import { collectNodeAssetRefs } from "./assetrefs";
 import { EXTRACT_SCRIPT, type RawExtract } from "./script";
+import { throwIfAborted } from "../util/abort";
 
 export interface CaptureOptions {
   url: string;
@@ -38,6 +39,8 @@ export interface CaptureOptions {
   idleTimeoutMs?: number;
   /** 仅授权本地试用允许环回入口与素材；默认 false，不能放宽其它私网 */
   allowLoopback?: boolean;
+  /** 第 143 轮：协作取消信号（重建路线采集；关键边界检查，单次 goto / 截图内部不会瞬间中断） */
+  signal?: AbortSignal;
   onProgress?: (msg: string) => void;
 }
 
@@ -60,6 +63,10 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
   if (!checked.ok) {
     throw new Error(checked.reason ?? "URL 校验失败");
   }
+
+  const signal = options.signal;
+  // 第 143 轮：取消检查放在建目录之前——已取消的任务不留下半成品目录
+  throwIfAborted(signal);
 
   const alertBox = new AlertCollector();
   const started = Date.now();
@@ -89,6 +96,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const tLaunch = Date.now();
     browser = await launchBrowser(options.channel);
     timings.launch = Date.now() - tLaunch;
+    throwIfAborted(signal);
+
 
     context = await browser.newContext({
       viewport,
@@ -110,9 +119,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     let lastGotoErr: unknown = null;
     let httpStatus = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
+      throwIfAborted(signal);
       if (attempt > 0) {
         log(`打开失败，3 秒后重试（第 2 次）…`);
         await page.waitForTimeout(3000);
+        throwIfAborted(signal);
       }
       try {
         const resp = await page.goto(options.url, {
@@ -124,8 +135,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
         break;
       } catch (err) {
         lastGotoErr = err;
+        // 第 143 轮：取消后不再重试，也不把取消误报成打开失败
+        throwIfAborted(signal);
       }
     }
+    throwIfAborted(signal);
     if (lastGotoErr) throw lastGotoErr;
 
     // 跳转后的二次校验。
@@ -150,6 +164,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     await page.waitForLoadState("networkidle", { timeout: options.idleTimeoutMs ?? 12_000 }).catch(() => {});
     await page.waitForTimeout(300);
     timings.goto = Date.now() - tGoto;
+    throwIfAborted(signal);
+
 
     // 必须记录：这段样式负责冻结动画/过渡/光标闪烁。注入失败时截图可能截到
     // 动画中间帧，像素分与人工看都会抖 —— 不是「无所谓」的失败。
@@ -169,12 +185,14 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       );
     }
 
+    throwIfAborted(signal);
     log(`等待字体与懒加载…`);
     const tSettle = Date.now();
     // 可忽略：字体没就绪时由后面的 autoScroll + settleMs 兜底，
     // 且字体缺失会在截图里表现为「字宽略偏」，不影响结构采集。
     await page.evaluate(() => document.fonts.ready.then(() => true)).catch(() => {});
     const scrollResult = await autoScroll(page);
+    throwIfAborted(signal);
     if (!scrollResult.scrollable) {
       // 「没有可滚动的东西」必须成为一个可见的事实，而不是静默的 0。
       // 这可能是正常的（单屏页），也可能是采集到的是空壳（内容全靠 JS 运行时）。
@@ -198,6 +216,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     settleSignature = settleRes.signature;
     settleDeviation = settleRes.deviation;
     timings.settle = Date.now() - tSettle;
+    throwIfAborted(signal);
+
 
     // ⛔ R79：冻住 JS 轮播/跑马灯，否则截图与后续提取的 DOM 会落在不同帧。
     // 必须在 settle **之后**——先让页面自然加载完，再冻运动元素；
@@ -207,6 +227,8 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const tFreeze = Date.now();
     const freezeResult = await freezeAutoplay(page);
     timings.freeze = Date.now() - tFreeze;
+    throwIfAborted(signal);
+
     const freezeCheck = freezeVerdict(freezeResult);
     if (!freezeCheck.ok) {
       // 冻结没成功不阻断采集，但必须如实告警：
@@ -218,9 +240,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       );
     }
 
+    throwIfAborted(signal);
     log(`提取 DOM 与样式…`);
     const tExtract = Date.now();
     const raw = (await page.evaluate(EXTRACT_SCRIPT)) as RawExtract;
+    throwIfAborted(signal);
     timings.extract = Date.now() - tExtract;
 
     log(`截图 ${viewport.width} …`);
@@ -228,12 +252,14 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const shots: Record<string, string> = {};
     const mobileShots: Record<string, string> = {};
     const shot1440 = path.join(shotsDir, `${viewport.width}.png`);
+    throwIfAborted(signal);
     await page.screenshot({ path: shot1440, fullPage: true, animations: "disabled", timeout: 60_000 });
     shots[String(viewport.width)] = `shots/${viewport.width}.png`;
 
     // 移动端：截图 + 另存一份 DOM 快照。
     // 只截图不出分身，是之前明确的盲区——移动端还原度完全未知。这里补上快照，
     // 让 out-mobile/ 有据可依（也顺手验证了「同一套采集脚本在窄视口是否还准」）。
+    throwIfAborted(signal);
     await page.setViewportSize(mobileViewport);
     // ⛔ 改视口会触发重排 + 懒加载（响应式图/媒体查询），固定 600ms 同样是固定 sleep（R73）。
     // 用状态化 settle：地板 600ms（保持原语义）+ 签名连续不变。
@@ -242,21 +268,27 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       alertBox.warn("mobile-settle-timeout", "移动端视口切换后页面未稳定", mobileSettle.reason);
     }
     const shot375 = path.join(shotsDir, `${mobileViewport.width}.png`);
+    throwIfAborted(signal);
     await page.screenshot({ path: shot375, fullPage: true, animations: "disabled", timeout: 60_000 });
     shots[String(mobileViewport.width)] = `shots/${mobileViewport.width}.png`;
 
     log(`提取移动端 DOM（${mobileViewport.width}）…`);
     const rawMobile = (await page.evaluate(EXTRACT_SCRIPT)) as RawExtract;
+    throwIfAborted(signal);
     timings.shots = Date.now() - tShots;
 
+    throwIfAborted(signal);
     log(`下载素材 ${raw.assets.length} 个…`);
     const tAssets = Date.now();
     const assets = await downloadAssets(raw.assets, assetsDir, {
       referer: raw.meta.url,
       ua: raw.meta.ua,
       allowLoopback: options.allowLoopback,
+      ...(signal ? { signal } : {}),
     });
     timings.assets = Date.now() - tAssets;
+    throwIfAborted(signal);
+
 
     // 移动端快照必须带上素材清单，否则 out-mobile/ 里所有图片都退回远程 URL：
     // 产物看着能打开，断网就全是破图，且移动端还原度秘密依赖原站可访问。
@@ -271,13 +303,16 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     const knownUrls = new Set(assets.map((a) => a.url));
     const missing = mobileRefs.filter((r) => !knownUrls.has(r.url) && !r.url.startsWith("data:"));
     if (missing.length > 0) {
+      throwIfAborted(signal);
       log(`补下移动端独有素材 ${missing.length} 个…`);
       const extra = await downloadAssets(missing, assetsDir, {
         referer: raw.meta.url,
         ua: raw.meta.ua,
         allowLoopback: options.allowLoopback,
+        ...(signal ? { signal } : {}),
       });
       mobileAssets.push(...extra);
+      throwIfAborted(signal);
     }
 
     const mobileCapture: CaptureResult = {
@@ -306,6 +341,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
       risks: rawMobile.risks as CaptureResult["risks"],
       stats: rawMobile.stats,
     };
+    throwIfAborted(signal);
     await writeFile(path.join(dir, "capture-mobile.json"), JSON.stringify(mobileCapture), "utf8");
 
     // 错误页判定收敛到 util/page-status（与 archive 共用，R58）。
@@ -351,6 +387,7 @@ export async function capture(options: CaptureOptions): Promise<CaptureOutput> {
     timings.total = Date.now() - started;
     result.meta.timings = timings;
 
+    throwIfAborted(signal);
     await writeFile(path.join(dir, "capture.json"), JSON.stringify(result), "utf8");
 
     return { jobId, dir, result, timings, alerts: alertBox.all };

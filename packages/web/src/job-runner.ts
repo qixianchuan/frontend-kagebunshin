@@ -269,6 +269,8 @@ export async function runPipeline<J extends RunnableJob>(
       jobId: job.id,
       channel: process.env.KAGE_CHANNEL || "chrome",
       allowLoopback: cfg.allowLoopback,
+      // 第 143 轮：重建路线采集接入协作取消（capture 关键边界 + 素材下载在途 fetch 可被中止）
+      signal,
     });
     throwIfAborted(signal);
     stepEnd(true, `${cap.result.nodes.length} 个节点`);

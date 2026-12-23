@@ -3,6 +3,7 @@ import path from "node:path";
 import type { AssetKind, CaptureAsset } from "../ir/schema";
 import { shortHash } from "../util/hash";
 import { checkAssetUrl } from "../util/urlguard";
+import { abortError, throwIfAborted } from "../util/abort";
 
 const CT_EXT: Record<string, string> = {
   "image/png": ".png",
@@ -40,6 +41,8 @@ export interface DownloadOptions {
   fallback?: "remote" | "none";
   /** 仅授权本地试用允许环回素材；默认 false，不能放宽其它私网 */
   allowLoopback?: boolean;
+  /** 第 143 轮：协作取消信号（中止在途 fetch 并抛 AbortError，不把取消记成单个素材失败） */
+  signal?: AbortSignal;
 }
 
 /** 每个素材的重试次数（首次 + 1 次重试，间隔 800ms） */
@@ -88,6 +91,8 @@ export async function downloadAssets(
       if (i >= tasks.length) return;
       const task = tasks[i];
       if (!task) continue;
+      // 第 143 轮：取消信号——已取消时尽快退出，不再发起新素材请求
+      throwIfAborted(opts.signal);
 
       const id = shortHash(task.url, 10);
 
@@ -117,19 +122,28 @@ export async function downloadAssets(
         let res: Response | null = null;
         // 首次 + 重试：反爬/慢响应站常见「第一枪超时」，失败重试一次能把成功率拉回两位数
         for (let attempt = 0; attempt <= RETRIES; attempt++) {
-          if (attempt > 0) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+          throwIfAborted(opts.signal);
+          if (attempt > 0) {
+            await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+            throwIfAborted(opts.signal);
+          }
           try {
+            const timeout = AbortSignal.timeout(timeoutFor(task.kind, opts.timeoutMs));
             res = await fetch(task.url, {
               headers: { "user-agent": opts.ua, referer: opts.referer, accept: "*/*" },
-              signal: AbortSignal.timeout(timeoutFor(task.kind, opts.timeoutMs)),
+              // 第 143 轮：外部取消与单次超时合并——取消时立刻中止在途 fetch（含响应体读取）
+              signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
               redirect: "follow",
             });
             break;
           } catch (err) {
+            // 第 143 轮：取消不是瞬时失败，不重试、不记 fail
+            if (opts.signal?.aborted) throw abortError();
             lastErr = err instanceof Error ? err.message : String(err);
             res = null;
           }
         }
+        throwIfAborted(opts.signal);
         if (!res) {
           results[i] = {
             id,
@@ -146,6 +160,7 @@ export async function downloadAssets(
         }
         const contentType = res.headers.get("content-type") ?? "";
         const buf = Buffer.from(await res.arrayBuffer());
+        throwIfAborted(opts.signal);
         if (buf.byteLength === 0) {
           results[i] = { id, url: task.url, kind: task.kind as AssetKind, status: "fail", error: "空响应" };
           continue;
@@ -163,6 +178,8 @@ export async function downloadAssets(
           contentType,
         };
       } catch (err) {
+        // 第 143 轮：协作取消向上抛给调用方（capture → runCapture），不降级成 status=fail
+        if (opts.signal?.aborted) throw abortError();
         const msg = err instanceof Error ? err.message : String(err);
         results[i] = {
           id,
@@ -176,5 +193,6 @@ export async function downloadAssets(
   };
 
   await Promise.all(Array.from({ length: Math.min(opts.concurrency, tasks.length || 1) }, worker));
+  throwIfAborted(opts.signal);
   return results.filter(Boolean);
 }

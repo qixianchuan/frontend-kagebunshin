@@ -77,6 +77,8 @@ export interface CaptureRequest {
   navTimeoutMs?: number;
   /** 仅授权本地试用允许环回入口与素材 */
   allowLoopback?: boolean;
+  /** 第 143 轮：协作取消信号（重建路线采集；关键边界检查，单次 goto / 截图内部不会瞬间中断） */
+  signal?: AbortSignal;
 }
 
 /**
@@ -119,6 +121,7 @@ export async function runCapture(req: CaptureRequest): Promise<CaptureOutput> {
     ...(req.settleMs === undefined ? {} : { settleMs: req.settleMs }),
     ...(req.navTimeoutMs === undefined ? {} : { navTimeoutMs: req.navTimeoutMs }),
     ...(req.allowLoopback === undefined ? {} : { allowLoopback: req.allowLoopback }),
+    ...(req.signal === undefined ? {} : { signal: req.signal }),
   });
 }
 
