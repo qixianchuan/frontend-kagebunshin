@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { buildMirrorPlan } from "../verify/mirror-plan";
 import path from "node:path";
 import { isInsideDir, strictRelPath } from "../util/pathsafe";
 import { summarizeArchive } from "./summary";
@@ -241,7 +241,7 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
     const actualJob = await realpath(jobDir);
     if (!isInsideDir(actualRoot, actualJob)) return null;
     const htmlFile = await realpath(path.join(jobDir, "site", htmlRel));
-    if (!isInsideDir(actualJob, htmlFile) || !statSync(htmlFile).isFile()) return null;
+    if (!isInsideDir(actualJob, htmlFile) || !(await stat(htmlFile)).isFile()) return null;
 
     const rawAssets = Array.isArray(raw.assets) ? raw.assets : [];
     const assets = rawAssets.map((a) => {
@@ -263,9 +263,24 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
     const pageCount = num(raw.pageCount) || (Array.isArray(raw.pages) ? raw.pages.length : 1);
     const byteBudget = parseArchiveByteBudget(raw.byteBudget);
     const mirror = await readMirrorReport(jobDir, htmlRel);
+    // 恢复时不重新启动浏览器；按路径核对历史报告和当前子页文件，不能只比较数量。
+    const siteDir = path.join(jobDir, "site");
+    const plan = buildMirrorPlan({ pages: raw.pages }, jobDir, siteDir, htmlRel, "shots/1440.png");
+    const reported = new Set(mirror?.pages?.map(p => p.htmlRel));
+    const unavailablePages: string[] = [];
+    const exists = async (file: string) => {
+      const resolved = await realpath(file).catch(() => null);
+      return !!resolved && isInsideDir(actualJob, resolved) && await stat(resolved).then(s => s.isFile(), () => false);
+    };
+    for (const page of plan.checks.slice(1)) {
+      if (!reported.has(page.htmlRel) || !(await exists(path.join(siteDir, page.htmlRel))) ||
+          !(await exists(path.join(jobDir, page.shotRel)))) unavailablePages.push(page.htmlRel);
+    }
     const summary = summarizeArchive(
       {
         htmlRel,
+        unavailablePages,
+        planFailures: plan.failures,
         pageCount,
         assets,
         rewrite,
@@ -279,7 +294,7 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
       htmlRel,
       pageCount,
       ...(typeof raw.capturedAt === "string" ? { capturedAt: raw.capturedAt } : {}),
-      updatedAt: new Date(statSync(metaPath).mtimeMs).toISOString(),
+      updatedAt: (await stat(metaPath)).mtime.toISOString(),
       assets,
       rewrite,
       warnings,

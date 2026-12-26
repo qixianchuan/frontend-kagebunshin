@@ -161,6 +161,28 @@ describe("第 120 轮：镜像内容一致性 / 多视口 / Shadow DOM", () => {
     expect(bad.content?.missingSamples.join("")).toContain("第二段文字也不应该丢失");
   }, 120_000);
 
+  it.each(["完整", "缺少 HTML", "缺少截图", "截图损坏"])("双页归档：%s", async (scenario) => {
+    const dir = path.join(outRoot, `multi-${scenario}`);
+    await cp(baseOut.dir, dir, { recursive: true });
+    const meta = await stripExtraShots(dir);
+    const entry = meta.pages[0]!;
+    const htmlRel = "other.html";
+    const shot = "shots/other.png";
+    meta.pages.push({ ...entry, htmlRel, shot });
+    meta.pageCount = 2;
+    await writeFile(path.join(dir, "archive.meta.json"), JSON.stringify(meta));
+    if (scenario !== "缺少 HTML") await cp(path.join(dir, "site", entry.htmlRel), path.join(dir, "site", htmlRel));
+    if (scenario === "截图损坏") await writeFile(path.join(dir, shot), "invalid");
+    else if (scenario !== "缺少截图") await cp(path.join(dir, entry.shot!), path.join(dir, shot));
+    const report = await verifyMirror(dir, { threshold: 0 });
+    const complete = scenario === "完整";
+    expect(report.pass).toBe(complete);
+    expect(report.pages).toHaveLength(2);
+    expect(report.pages?.[0]?.pass).toBe(true);
+    expect(report.pages?.[1]).toMatchObject({ htmlRel, verified: complete, pass: complete });
+    if (!complete) expect(report.failures.join("；")).toContain("子页 other.html");
+  }, 120_000);
+
   it("已声明的移动截图缺失时不能降级为仅校验主视口", async () => {
     const dir = path.join(outRoot, "missing-mobile");
     await cp(baseOut.dir, dir, { recursive: true });

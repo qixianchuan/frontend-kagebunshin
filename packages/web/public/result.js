@@ -157,6 +157,14 @@
       cards.appendChild(c);
     });
     box.appendChild(cards);
+    if (Array.isArray(a.unverifiedPages) && a.unverifiedPages.length) {
+      var missing = document.createElement("ul");
+      missing.className = "warn";
+      a.unverifiedPages.forEach(function (page) {
+        missing.appendChild(el("li", null, "未完成校验：" + page));
+      });
+      box.appendChild(missing);
+    }
     if (a.warnings && a.warnings.length) {
       var ul = document.createElement("ul");
       ul.className = "warn";

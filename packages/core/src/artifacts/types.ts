@@ -94,6 +94,8 @@ export interface ArchiveSummary {
   htmlRel: string;
   /** 本次抓到的页面数（第 103 轮：同域多页） */
   pages: number;
+  /** 已声明校验但证据缺失或未完成校验的页面。 */
+  unverifiedPages?: string[];
   assetsOk: number;
   assetsFail: number;
   assetsSkipped: number;

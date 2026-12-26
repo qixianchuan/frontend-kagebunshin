@@ -333,6 +333,12 @@ describe("第 140 轮：前端按屏拆分 result.js（无构建）", () => {
     expect(elements["entry-guide-text"]!.textContent).toBe("下载 ZIP 解压后，用本地 HTTP 服务打开");
     expect(elements["download-btn"]!.href).toBe("/api/jobs/J9/download");
     expect(elements["handoff-score"]!.textContent).toBe("镜像副本 · 完整性通过");
+    api.render({ ...job, gate: { pass: false, failures: ["子页 b.html 缺失"] },
+      archive: { ...job.archive, pages: 2, unverifiedPages: ["b.html"] } });
+    expect(textOf(elements["archive-summary"]!)).toContain("未完成校验：b.html");
+    expect(elements["handoff-score"]!.textContent).toContain("未通过");
+    api.render(job);
+    expect(textOf(elements["archive-summary"]!)).not.toContain("未完成校验：b.html");
     expect((elements["handoff-shot"]!.closest("figure") as FakeEl).hidden).toBe(true);
   });
 

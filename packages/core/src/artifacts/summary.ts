@@ -20,6 +20,8 @@ export function summarizeArchive(
     rewrite: ArchiveSummaryInput["rewrite"];
     warnings: readonly string[];
     pages?: readonly unknown[];
+    unavailablePages?: readonly string[];
+    planFailures?: readonly string[];
     pageCount?: number;
     /** 第 135 轮：archive()/恢复读取传入的整站预算摘要 */
     byteBudget?: ArchiveByteBudgetSummary;
@@ -57,6 +59,13 @@ export function summarizeArchive(
     if (mirror.failures.length === 0) failures.push("画面校验未通过（原因未记录）");
   }
   const mirrorPages = Array.isArray(mirror?.pages) ? mirror.pages : [];
+  const unavailable = new Set(res.unavailablePages);
+  for (const p of mirrorPages) {
+    if (p?.verified !== true && typeof p?.htmlRel === "string") unavailable.add(p.htmlRel);
+  }
+  const coverageFailures = [...(res.planFailures ?? [])];
+  if (unavailable.size) coverageFailures.push(`未完成校验：${[...unavailable].join("、")}`);
+  failures.push(...coverageFailures);
   const extraViewportsOf = (p: unknown): Array<{ pass?: unknown; verified?: unknown }> => {
     if (!p || typeof p !== "object") return [];
     const ev = (p as { extraViewports?: unknown }).extraViewports;
@@ -65,6 +74,7 @@ export function summarizeArchive(
   const viewportsChecked = mirrorPages.reduce((n, p) => n + 1 + extraViewportsOf(p).length, 0);
   const viewportsPassed = mirrorPages.reduce((n, p) => {
     // 历史报告只保留了整页结论，不能反推主视口通过。
+    if (unavailable.has(p?.htmlRel)) return n;
     const primaryPass = typeof p?.primaryPass === "boolean"
       ? Number(p.verified === true && p.primaryPass)
       : Number(isPassedPage(p));
@@ -78,6 +88,7 @@ export function summarizeArchive(
     archive: {
       htmlRel: res.htmlRel,
       pages: res.pageCount ?? (Array.isArray(res.pages) && res.pages.length > 0 ? res.pages.length : 1),
+      ...(unavailable.size ? { unverifiedPages: [...unavailable] } : {}),
       assetsOk,
       assetsFail,
       assetsSkipped,
@@ -90,14 +101,14 @@ export function summarizeArchive(
         ? {
             mirror: {
               verified: mirror.verified,
-              pass: mirror.pass,
+              pass: mirror.pass && coverageFailures.length === 0,
               pixelSimilarity: mirror.pixelSimilarity,
               images: mirror.images,
               brokenImages: mirror.brokenImages,
               fontErrors: mirror.fontErrors,
               localFailedRequests: mirror.localFailedRequests,
               localFailedUrls: mirror.localFailedUrls.slice(0, 5),
-              failures: mirror.failures.slice(0, 5),
+              failures: [...mirror.failures, ...coverageFailures].slice(0, 5),
               mirrorShotRel: mirror.mirrorShotRel,
               diffRel: mirror.diffRel,
               ...(typeof mirror.content?.textSimilarity === "number"
@@ -110,7 +121,7 @@ export function summarizeArchive(
               ...(mirrorPages.length > 0
                 ? {
                     pagesChecked: mirrorPages.length,
-                    pagesPassed: mirrorPages.filter((p) => isPassedPage(p)).length,
+                    pagesPassed: mirrorPages.filter((p) => isPassedPage(p) && !unavailable.has(p.htmlRel)).length,
                     viewportsChecked,
                     viewportsPassed,
                   }

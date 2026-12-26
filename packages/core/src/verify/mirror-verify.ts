@@ -1,3 +1,4 @@
+import { buildMirrorPlan } from "./mirror-plan";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { BrowserContext } from "playwright-core";
@@ -407,87 +408,8 @@ export async function verifyMirror(
     return save(report);
   }
 
-  // 收集 meta.pages 里每页的额外视口截图与内容快照引用（按 htmlRel 建索引）
-  type RawPageMeta = { htmlRel?: unknown; shot?: unknown; url?: unknown; finalUrl?: unknown; extraShots?: unknown; content?: unknown };
-  const rawPageList: RawPageMeta[] = Array.isArray(meta.pages)
-    ? meta.pages.filter((x): x is RawPageMeta => !!x && typeof x === "object" && !Array.isArray(x))
-    : [];
-  const pageMetaByRel = new Map<string, RawPageMeta>();
-  for (const rec of rawPageList) {
-    if (typeof rec.htmlRel === "string" && !pageMetaByRel.has(rec.htmlRel)) pageMetaByRel.set(rec.htmlRel, rec);
-  }
-  const parseExtraShots = (rec: RawPageMeta | undefined): Array<{ width: number; shotRel: string }> => {
-    if (!rec || !Array.isArray(rec.extraShots)) return [];
-    const out: Array<{ width: number; shotRel: string }> = [];
-    const seen = new Set<number>();
-    for (const raw of rec.extraShots) {
-      if (!raw || typeof raw !== "object") continue;
-      const x = raw as { width?: unknown; shot?: unknown };
-      if (typeof x.width !== "number" || !Number.isFinite(x.width) || x.width < 240 || x.width > 3840) continue;
-      if (typeof x.shot !== "string" || x.shot.trim() === "") continue;
-      const width = Math.floor(x.width);
-      if (seen.has(width)) continue;
-      let shotRel = "";
-      try {
-        shotRel = strictRelPath(x.shot, "", "pages[].extraShots[].shot");
-      } catch {
-        continue;
-      }
-      const abs = path.join(dir, shotRel);
-      // 声明过的截图必须进入校验；缺失与损坏统一由读取分支记录失败。
-      if (!isInsideDir(dir, abs)) continue;
-      seen.add(width);
-      out.push({ width, shotRel });
-    }
-    return out.sort((a, b) => a.width - b.width);
-  };
-
-  // 第 108 轮：收集所有带原站截图的归档页（入口页固定排第 0；旧任务无 pages[].shot 时只校验入口）
-  const entryRec = pageMetaByRel.get(htmlRel) ?? rawPageList[0];
-  const checks: Array<{
-    htmlRel: string;
-    shotRel: string;
-    sourceUrl?: string;
-    extraShots: Array<{ width: number; shotRel: string }>;
-    contentRel?: unknown;
-  }> = [
-    {
-      htmlRel,
-      shotRel: entryShotRel,
-      ...(typeof meta.sourceUrl === "string" ? { sourceUrl: meta.sourceUrl } : {}),
-      extraShots: parseExtraShots(entryRec),
-      contentRel: entryRec?.content,
-    },
-  ];
-  const seenRel = new Set<string>([htmlRel]);
-  for (const rec of rawPageList) {
-    if (typeof rec.htmlRel !== "string" || typeof rec.shot !== "string" || rec.shot.trim() === "") continue;
-    let pageRel = "";
-    let shotRel = "";
-    try {
-      pageRel = strictRelPath(rec.htmlRel, "", "pages[].htmlRel");
-      shotRel = strictRelPath(rec.shot, "", "pages[].shot");
-    } catch {
-      continue;
-    }
-    if (seenRel.has(pageRel)) continue;
-    if (!pageRel || !shotRel) continue;
-    // 文件不存在时跳过该子页（旧/失败截图不阻塞入口；新任务正常都有截图）
-    const pagePath = path.join(siteDir, pageRel);
-    const shotPath = path.join(dir, shotRel);
-    if (!isInsideDir(siteDir, pagePath) || !(await stat(pagePath).catch(() => null))) continue;
-    if (!isInsideDir(dir, shotPath) || !(await stat(shotPath).catch(() => null))) continue;
-    seenRel.add(pageRel);
-    const srcUrl =
-      typeof rec.finalUrl === "string" ? rec.finalUrl : typeof rec.url === "string" ? rec.url : undefined;
-    checks.push({
-      htmlRel: pageRel,
-      shotRel,
-      ...(srcUrl ? { sourceUrl: srcUrl } : {}),
-      extraShots: parseExtraShots(rec),
-      contentRel: rec.content,
-    });
-  }
+  const { checks, failures } = buildMirrorPlan(meta, dir, siteDir, htmlRel, entryShotRel);
+  report.failures.push(...failures);
 
   let server: Awaited<ReturnType<typeof serve>> | undefined;
   let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
@@ -515,14 +437,22 @@ export async function verifyMirror(
       const isEntry = i === 0;
       let shotPath = entryShotPath;
       if (!isEntry) {
+        const file = await stat(path.join(siteDir, c.htmlRel)).catch(() => null);
+        if (!file?.isFile()) {
+          const pr = basePageReport(c.htmlRel);
+          if (c.sourceUrl) pr.sourceUrl = c.sourceUrl;
+          pr.failures.push("镜像 HTML 缺失或不可访问");
+          pageReports.push(pr);
+          continue;
+        }
         shotPath = path.join(dir, c.shotRel);
       }
       let originalPng: PNG;
       try {
         originalPng = isEntry ? entryOriginal : PNG.sync.read(await readFile(shotPath));
-      } catch (e) {
+      } catch {
         const pr = basePageReport(c.htmlRel);
-        pr.failures.push(`读取原站截图失败：${e instanceof Error ? e.message.slice(0, 100) : "未知错误"}`);
+        pr.failures.push(`读取原站截图失败：${c.shotRel}（缺失、不可读或格式错误）`);
         if (c.sourceUrl) pr.sourceUrl = c.sourceUrl;
         pageReports.push(pr);
         continue;

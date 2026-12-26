@@ -1,7 +1,7 @@
 # Development Guide: Layout, Tests and Contribution Rules
 
 > **English** | [简体中文](../README.md)
-> This page is for maintainers. It reflects the repository after the mirror integrity review (2026-12-26): 1278 unit tests in 125 files, 18 documentation checks, and 141 numbered Chinese records plus the maintained English docs under `docs/en/`.
+> This page is for maintainers. It reflects the repository after the mirror integrity review (2026-12-26): 1282 unit tests in 125 files, 18 documentation checks, and 141 numbered Chinese records plus the maintained English docs under `docs/en/`.
 
 ## 1. Repository layout
 
@@ -38,7 +38,7 @@ Dependency rule: **Web → `@kage/core` public entry only**; `packages/web/src/*
 | `npm run kage -- <command>` | Run the CLI via `tsx packages/core/src/cli.ts` |
 | `npm run web` | Start the local Web workbench (`tsx packages/web/src/server.ts`) |
 | `npm run typecheck` / `npm run typecheck:web` / `npm run typecheck:all` | Strict TypeScript for core, Web, or both |
-| `npm test` | Full Vitest suite (**1278 tests / 125 files**) |
+| `npm test` | Full Vitest suite (**1282 tests / 125 files**) |
 | `npm run e2e` | Six-site end-to-end regression (desktop 1440 + mobile 375) |
 | `npm run fidelity` | Rebuild content-fidelity audit |
 | `npm run check-docs` | 18 documentation consistency checks (runs the full test suite inside) |

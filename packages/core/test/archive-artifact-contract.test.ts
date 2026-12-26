@@ -237,6 +237,17 @@ describe("镜像归档产物契约（第 109 轮）", () => {
       });
       await writeArchiveMeta(jobDir, meta);
       await writeMirrorReport(jobDir, report);
+      const missing = await readArchiveArtifact(root, jobDir);
+      expect(missing?.summary.gate.pass).toBe(false);
+      expect(missing?.summary.gate.failures.join(" ")).toContain("b.html");
+      expect(missing?.summary.archive.unverifiedPages).toEqual(["b.html"]);
+      expect(missing?.summary.archive.mirror).toMatchObject({ pass: false, pagesPassed: 1, viewportsPassed: 1 });
+      await writeFile(path.join(jobDir, "site", "b.html"), "<body>Example</body>");
+      await mkdir(path.join(jobDir, "shots", "pages"), { recursive: true });
+      await writeFile(path.join(jobDir, "shots", "pages", "page-2.png"), "fixture");
+      await writeMirrorReport(jobDir, makeMirror({ pages: [makePage({ htmlRel: "index.html" })] }));
+      expect((await readArchiveArtifact(root, jobDir))?.summary.gate.pass).toBe(false);
+      await writeMirrorReport(jobDir, report);
 
       const art = await readArchiveArtifact(root, jobDir);
       expect(art).not.toBeNull();

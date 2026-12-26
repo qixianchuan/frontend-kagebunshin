@@ -3,6 +3,10 @@
 > **English** | [简体中文](../22-已知限制清单.md)
 > This is the maintained English companion to the full Chinese master list [docs/22](../22-已知限制清单.md). If anything differs, the Chinese master list and current code/tests are authoritative. Detailed verification, API and security behavior: [verification.md](verification.md) · [web-workbench.md](web-workbench.md) · [security.md](security.md).
 
+## Multi-page evidence (CR-15)
+
+Declared child checks fail on missing HTML or missing or corrupt screenshots. Restore checks report membership and file presence, not image decoding or rendering. Reverify after changes. Legacy children without a declared shot are outside the verification plan.
+
 ## Mirror limits · fixed 2026-12-26
 
 External CSS runs first. It shares URL deduplication and assetLimit with queued assets. Failed downloads consume a slot; retries and type-quota rejections consume no additional slots. With one slot, a CSS 404 prevents the second stylesheet and image from starting.
