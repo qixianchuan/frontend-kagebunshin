@@ -79,15 +79,16 @@
          第 142 轮：加「按类型配额」6 个输入（quota-image/font/style/script/media/other），留空 = 不限该类型。 -->
     <details class="adv" id="adv-box">
       <summary>高级选项（预算与上限，可选）</summary>
+      <small>仅镜像模式生效。预算和上限留空或填 0 使用服务端默认值，单类配额留空或填 0 表示不单独限制。</small>
       <div class="adv-grid">
         <label class="adv-field" for="budget-total">
           <span>整站预算（MB）</span>
-          <input id="budget-total" type="number" min="0" step="1" inputmode="numeric" placeholder="不限">
+          <input id="budget-total" type="number" min="0" step="any" inputmode="numeric" placeholder="服务端默认">
           <small>页面 HTML/截图/内容快照/资源都算在内</small>
         </label>
         <label class="adv-field" for="budget-assets">
           <span>资源预算（MB）</span>
-          <input id="budget-assets" type="number" min="0" step="1" inputmode="numeric" placeholder="不限">
+          <input id="budget-assets" type="number" min="0" step="any" inputmode="numeric" placeholder="服务端默认">
           <small>只算 CSS/图片/字体等资源写盘体积</small>
         </label>
         <label class="adv-field" for="limit-pages">

@@ -358,28 +358,70 @@
     return out === null ? undefined : out;
   }
 
+  function restoreInputs(job) {
+    var mode = job.mode === "archive" ? "archive" : "rebuild";
+    var radio = document.querySelector('input[name="job-mode"][value="' + mode + '"]');
+    if (radio) radio.checked = true;
+    $("budget-total").value = job.maxArchiveBytes ? job.maxArchiveBytes / 1048576 : "";
+    $("budget-assets").value = job.maxTotalBytes ? job.maxTotalBytes / 1048576 : "";
+    $("limit-pages").value = job.maxPages || "";
+    $("limit-assets").value = job.assetLimit || "";
+    TYPE_QUOTA_FIELDS.forEach(function (type) {
+      $("quota-" + type).value = (job.maxAssetsByType || {})[type] || "";
+    });
+  }
+
   /** 提交任务（表单与「重试」共用） */
-  function submitJob(url, mode) {
+  function submitJob(url, mode, retryJob) {
     if ($("start-btn").disabled) return;
     var err = $("url-error");
     clearUrlError();
+    var picked = document.querySelector('input[name="job-mode"]:checked');
+    var chosen = mode || (picked && picked.value) || "archive";
+    var payload = { url: url, mode: chosen };
+    if (retryJob) {
+      // 只复制原任务显式覆盖项，字节值不经过 MB 往返换算。
+      ["maxArchiveBytes", "maxTotalBytes", "maxPages", "assetLimit", "maxAssetsByType"].forEach(function (key) {
+        if (retryJob[key] !== undefined) payload[key] = retryJob[key];
+      });
+    } else if (chosen === "archive") {
+      // 高级选项在表单外，浏览器不会随 URL 提交自动校验。
+      ["budget-total", "budget-assets"].forEach(function (id) {
+        var field = $(id);
+        var bytes = Math.round(field.valueAsNumber * 1024 * 1024);
+        field.setCustomValidity(field.valueAsNumber > 0 && (!Number.isSafeInteger(bytes) || bytes < 1)
+          ? "预算换算后必须在 1 字节与安全整数上限之间" : "");
+      });
+      var invalid = document.querySelector("#adv-box input:invalid");
+      if (invalid) {
+        $("adv-box").open = true;
+        invalid.focus();
+        invalid.reportValidity();
+        return;
+      }
+      applyArchiveOptions(payload);
+    }
     opening++;
     $("recent-error").hidden = true;
     setSubmitting(true);
-    var picked = document.querySelector('input[name="job-mode"]:checked');
-    var chosen = mode || (picked && picked.value) || "archive";
     var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
+    return postJob(url, payload, signal, err);
+  }
+
+  function applyArchiveOptions(payload) {
     var budgetArchive = budgetBytes("budget-total");
     var budgetAssets = budgetBytes("budget-assets");
     var maxPages = limitInt("limit-pages", 50);
     var assetLimit = limitInt("limit-assets", 5000);
     var typeQuota = typeQuotas();
-    var payload = { url: url, mode: chosen };
     if (budgetArchive !== undefined) payload.maxArchiveBytes = budgetArchive;
     if (budgetAssets !== undefined) payload.maxTotalBytes = budgetAssets;
     if (maxPages !== undefined) payload.maxPages = maxPages;
     if (assetLimit !== undefined) payload.assetLimit = assetLimit;
     if (typeQuota !== undefined) payload.maxAssetsByType = typeQuota;
+  }
+
+  function postJob(url, payload, signal, err) {
     return fetch("/api/jobs", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -535,9 +577,11 @@
     // 采集失败：URL 本身可能有问题，回输入页保留 URL 让用户改；
     // 其它阶段：采集数据/URL 没问题，直接重跑一次
     if (code.indexOf("CAPTURE_FAILED") === 0 || !job.url) {
+      restoreInputs(job);
       backToInput(job.url || "");
     } else {
-      submitJob(job.url, job.mode || "rebuild");
+      restoreInputs(job);
+      submitJob(job.url, job.mode || "rebuild", job);
     }
   });
   $("act-fallback").addEventListener("click", function () {
@@ -550,9 +594,21 @@
       if (!job || !job.id) return;
       this.disabled = true;
       this.textContent = "正在取消…";
-      fetch("/api/jobs/" + encodeURIComponent(job.id) + "/cancel", { method: "POST" }).catch(function () {
-        /* SSE 会推送最终状态；失败时由用户再次点击重试 */
-      });
+      var button = this;
+      var signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
+      fetch("/api/jobs/" + encodeURIComponent(job.id) + "/cancel", { method: "POST", signal: signal })
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+        })
+        .catch(function () {
+          // 终态或已收到取消确认时，不让迟到的网络错误重新打开按钮。
+          var current = state.current;
+          if (state.jobId !== job.id || !current || current.id !== job.id || current.status === "S4" ||
+              current.status === "FAILED" || current.message === "正在取消…") return;
+          button.disabled = false;
+          button.textContent = "取消任务";
+          $("progress-msg").textContent = "取消请求失败，请重试或核对任务状态";
+        });
     });
   }
 

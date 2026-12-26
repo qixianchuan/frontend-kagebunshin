@@ -306,6 +306,8 @@ export async function runPipeline<J extends RunnableJob>(
 
     const report: VerifyReport = verify.report;
     const fidelity = await readFidelity(cap.dir, cfg.outDirName);
+    // 读取报告期间仍可受理取消；提交终态前做最后一次检查。
+    throwIfAborted(signal);
 
     // 产物相对路径（供前端 ⑤ 下载/预览屏使用）
     const artifacts = {

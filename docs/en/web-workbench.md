@@ -3,6 +3,10 @@
 > **English** | [简体中文](../README.md)
 > The Web workbench is a local, dependency-free `node:http` server (`packages/web`) that consumes `@kage/core` only through its public entry. It wraps the same mirror/rebuild pipeline as the CLI with a job queue, SSE progress, artifact preview/download and archive comparison.
 
+## Recovery and retries (2026-12-26)
+
+Rebuild recovery preserves the report's integrity verdict and failure reasons. Missing legacy verdicts stay unknown; malformed or contradictory pass reports are not registered as complete. Direct retries reuse explicit limits in bytes, page and asset counts, and per-type quotas. Capture failures restore editable inputs instead. Unset overrides follow current server defaults. Mirror-only inputs are validated before submission; zero or blank means no override in the UI. A failed cancellation request can be retried. Cancellation is cooperative, including a final check after reading the rebuild report.
+
 ## 1. Running the server
 
 ```powershell

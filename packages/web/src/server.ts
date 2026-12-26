@@ -156,6 +156,7 @@ export async function restoreCompletedJobsFromDisk(root = JOBS_ROOT): Promise<nu
         score?: unknown;
         total?: unknown;
         grade?: unknown;
+        contentGate?: { pass?: unknown; failures?: unknown } | null;
         breakdown?: { visual?: unknown; structure?: unknown };
       };
       const manifest = JSON.parse(await readFile(path.join(jobDir, OUT_DIR_NAME, "kage.manifest.json"), "utf8")) as {
@@ -178,6 +179,15 @@ export async function restoreCompletedJobsFromDisk(root = JOBS_ROOT): Promise<nu
       ) continue;
       if (report.grade !== gradeOf(total)) continue;
 
+      // 旧报告允许缺少门禁；损坏或矛盾的结论不能静默降级为普通高分。
+      const rawGate = report.contentGate;
+      let gate: JobState["gate"];
+      if (rawGate !== undefined) {
+        if (!rawGate || typeof rawGate.pass !== "boolean" || !Array.isArray(rawGate.failures)
+          || !rawGate.failures.every((reason: unknown) => typeof reason === "string")
+          || (rawGate.pass && rawGate.failures.length > 0)) continue;
+        gate = { pass: rawGate.pass, failures: rawGate.failures };
+      }
       const htmlRel = strictRelPath(manifest.file, "index.html", "manifest.file");
       const cssRel = typeof manifest.css === "string"
         ? strictRelPath(manifest.css, "css/style.css", "manifest.css")
@@ -212,7 +222,9 @@ export async function restoreCompletedJobsFromDisk(root = JOBS_ROOT): Promise<nu
         seq: 1,
         createdAt,
         updatedAt: scoredAt,
-        message: "已从磁盘恢复已完成任务",
+        mode: "rebuild",
+        ...(gate ? { gate } : {}),
+        message: gate?.pass === false ? "已恢复，但完整性未通过" : "已从磁盘恢复已完成任务",
         steps: [], // 磁盘没有各步骤耗时，不伪造运行记录。
         singlePage: typeof viewportHeight === "number" && typeof scrollHeight === "number"
           ? scrollHeight <= viewportHeight * 1.2

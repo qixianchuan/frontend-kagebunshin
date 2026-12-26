@@ -99,6 +99,49 @@ async function openWithJob(job: Job): Promise<import("playwright-core").Page> {
 }
 
 describe("工作台前端 · 失败交互与安全（R41）", () => {
+  it("历史任务重试沿用原任务参数，不读取当前输入框", async () => {
+    const limits = { maxArchiveBytes: 12345, maxTotalBytes: 5000, maxPages: 2, assetLimit: 80, maxAssetsByType: { image: 3 } };
+    const page = await openWithJob({ ...BASE_JOB, ...limits, mode: "archive", failure: { code: "VERIFY_FAILED", reason: "失败" } });
+    try {
+      await page.click("#act-retry");
+      const calls = await page.evaluate(() => Reflect.get(window, "__fetchCalls"));
+      expect(calls[1]).toEqual({ ...limits, mode: "archive", url: BASE_JOB.url });
+    } finally { await page.close(); }
+  });
+
+  it("取消请求失败可以再次点击", async () => {
+    const page = await openWithJob({ id: "J1", status: "S1", steps: [] });
+    try {
+      await page.route("**/cancel", route => route.fulfill({ status: 503 }));
+      await page.click("#act-cancel");
+      await page.waitForFunction(() => document.querySelector("#act-cancel:enabled"), null, { timeout: 2000 });
+      expect(await page.textContent("#progress-msg")).toContain("取消请求失败");
+    } finally { await page.close(); }
+  });
+
+  it("高级选项越界时不发送任务，展开并定位出错字段", async () => {
+    const page = await browser!.newPage();
+    try {
+      let submitted = false;
+      await page.route("**/api/jobs", route => {
+        if (route.request().method() === "POST") submitted = true;
+        return route.fulfill({ json: { jobs: [] } });
+      });
+      await page.goto(server!.url);
+      await page.fill("#url-input", "https://example.com");
+      await page.click("#adv-box summary");
+      await page.fill("#budget-total", "0.00000001");
+      await page.click("#start-btn");
+      expect(await page.locator("#budget-total").evaluate(el => document.activeElement === el)).toBe(true);
+      await page.fill("#budget-total", "1");
+      await page.fill("#quota-image", "5001");
+      await page.click("#adv-box summary");
+      await page.click("#start-btn");
+      expect(await page.locator("#quota-image").evaluate(el => document.activeElement === el)).toBe(true);
+      expect(submitted).toBe(false);
+    } finally { await page.close(); }
+  });
+
   it("比对失败不能显示完成100%，包括无效的超额步骤", async () => {
     expect(browser, skipReason).not.toBeNull();
     const page = await openWithJob({
@@ -181,9 +224,12 @@ describe("工作台前端 · 失败交互与安全（R41）", () => {
   });
   it("CAPTURE_FAILED 点「重试」回输入页、保留 URL、不重复提交", async () => {
     if (!browser) return void expect(skipReason).toBeTruthy();
-    const page = await openWithJob(BASE_JOB);
+    const page = await openWithJob({ ...BASE_JOB, mode: "archive", maxPages: 3, maxArchiveBytes: 524288, maxAssetsByType: { font: 2 } });
     await page.waitForSelector("#failure-box:not([hidden])");
     await page.click("#act-retry");
+    expect(await page.inputValue("#limit-pages")).toBe("3");
+    expect(await page.inputValue("#budget-total")).toBe("0.5");
+    expect(await page.inputValue("#quota-font")).toBe("2");
     await page.waitForTimeout(100);
     expect(await page.locator("#screen-1").isVisible()).toBe(true);
     expect(await page.inputValue("#url-input")).toBe("https://bad.test/path");

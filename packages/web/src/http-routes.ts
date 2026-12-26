@@ -139,6 +139,12 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse, d
     } catch {
       return sendJson(res, 400, { error: "请求体不是合法 JSON" });
     }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return sendJson(res, 400, { error: "请求体必须是 JSON 对象" });
+    }
+    if (body.url != null && typeof body.url !== "string") {
+      return sendJson(res, 400, { error: "url 必须是字符串" });
+    }
     // 第 102 轮：默认走镜像影分身（archive）；可显式选 rebuild（可编辑重建）
     if (body.mode !== undefined && body.mode !== "archive" && body.mode !== "rebuild") {
       return sendJson(res, 400, { error: "mode 只接受 archive 或 rebuild" });

@@ -60,6 +60,17 @@ function makeDeps(overrides: Partial<HttpRouteDeps> = {}): {
 }
 
 describe("http-routes：Web 路由处理模块（第 114 轮）", () => {
+  it("非对象或非字符串地址均为客户端错误，不启动任务", async () => {
+    const { deps, started } = makeDeps();
+    for (const body of [null, [], 42, { url: 123 }, { url: {} }]) {
+      const { res, read } = fakeRes();
+      await handleRequest(fakeReq("POST", "/api/jobs", JSON.stringify(body)), res, deps);
+      expect(read().status).toBe(400);
+    }
+    expect(deps.jobs.size).toBe(0);
+    expect(started).toHaveLength(0);
+  });
+
   it("POST /api/jobs：非法 URL 返回 400，不建任务、不 emit、不启动运行器", async () => {
     const { deps, emitted, started } = makeDeps();
     const { res, read } = fakeRes();

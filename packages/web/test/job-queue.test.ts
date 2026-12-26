@@ -56,6 +56,7 @@ describe("第 121 轮：Web 任务队列 JobQueue", () => {
     gates.get("a")!.resolve();
     await flush();
     expect(starts).toEqual(["a", "b"]);
+    expect(queued.at(-1)).toEqual(["d", 1]);
     expect(q.stats()).toEqual({ maxConcurrent: 1, active: 1, queued: 1 });
 
     gates.get("b")!.resolve();

@@ -7,7 +7,7 @@
 
 - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
 - Latest code commit: `79e0b93` (round 143 code: rebuild-route capture cooperative cancellation — `CaptureOptions.signal`/`CaptureRequest.signal`/`DownloadOptions.signal`, 23 capture boundary checks, `downloadAssets` `AbortSignal.any`); round 142 code is `9bbcf61` (round 142 code: Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (round 141: per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (round 140 code: result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (round 139 code: per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
-- Verification baseline: `npm test` = **1266 tests / 123 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
+- Verification baseline: `npm test` = **1271 tests / 124 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
 - Recent rounds:
 
 | Round | Commit | Summary |

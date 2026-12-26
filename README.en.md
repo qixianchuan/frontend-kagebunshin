@@ -118,7 +118,7 @@ Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`,
 
 ```bash
 npm run typecheck:all       # strict TypeScript for core + web
-npm test                    # 1266 unit tests / 123 files
+npm test                    # 1271 unit tests / 124 files
 npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
 npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
 npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)

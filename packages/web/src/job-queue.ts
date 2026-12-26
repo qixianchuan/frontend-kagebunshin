@@ -70,12 +70,16 @@ export class JobQueue<J extends { id: string }> {
     const idx = this.waiting.findIndex((j) => j.id === id);
     if (idx < 0) return false;
     this.waiting.splice(idx, 1);
-    // 后面等待者的位置前移
-    for (let i = idx; i < this.waiting.length; i++) {
-      this.onQueued?.(this.waiting[i]!, i + 1);
-    }
+    this.refreshPositions(idx);
     this.onChanged?.();
     return true;
+  }
+
+  private refreshPositions(from: number): void {
+    if (!this.onQueued) return;
+    for (let i = from; i < this.waiting.length; i++) {
+      this.onQueued(this.waiting[i]!, i + 1);
+    }
   }
 
   stats(): QueueStats {
@@ -103,5 +107,6 @@ export class JobQueue<J extends { id: string }> {
       if (!this.shouldStartFn(next)) continue;
       this.launch(next);
     }
+    this.refreshPositions(0);
   }
 }

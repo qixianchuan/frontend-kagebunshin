@@ -59,6 +59,7 @@ describe("磁盘回退：重启后产物仍可访问（R59）", () => {
       },
     }));
     await writeFile(path.join(jobDir, "out", "report.json"), JSON.stringify({
+      contentGate: { pass: false, failures: ["缺字"], version: 2 },
       total: 97.5,
       grade: "优秀",
       breakdown: { visual: 0.98, structure: 0.94 },
@@ -93,6 +94,7 @@ describe("磁盘回退：重启后产物仍可访问（R59）", () => {
       singlePage?: boolean;
     };
     expect(restored.status).toBe("S4");
+    expect(restored).toMatchObject({ mode: "rebuild", gate: { pass: false, failures: ["缺字"] } });
     expect(restored.score).toMatchObject({ total: 97.5, pixel: null });
     expect(restored.artifacts.html).toBe("out/index.html");
     expect((await get(`/files/${id}/${restored.artifacts.html}`)).status).toBe(200);
@@ -110,6 +112,14 @@ describe("磁盘回退：重启后产物仍可访问（R59）", () => {
     expect(listed.jobs.map((job) => job.id)).toContain(id);
     expect(listed.jobs.map((job) => job.id)).not.toContain(incompleteId);
     expect(await mod.restoreCompletedJobsFromDisk()).toBe(0); // 幂等，不覆盖内存任务
+    const reportPath = path.join(jobDir, "out", "report.json");
+    const score = { total: 97.5, grade: "优秀", breakdown: { visual: 0.98, structure: 0.94 } };
+    jobs.clear();
+    await writeFile(reportPath, JSON.stringify({ ...score, contentGate: { pass: "false", failures: [] } }));
+    expect(await mod.restoreCompletedJobsFromDisk()).toBe(0);
+    await writeFile(reportPath, JSON.stringify(score));
+    expect(await mod.restoreCompletedJobsFromDisk()).toBe(1);
+    expect(jobs.get(id)).not.toHaveProperty("gate");
     jobs.clear();
     await writeFile(path.join(jobDir, "out", "kage.manifest.json"), JSON.stringify({ file: "../capture.json" }));
     expect(await mod.restoreCompletedJobsFromDisk()).toBe(0); // 清单越界不可恢复
