@@ -315,6 +315,10 @@ describe("第 140 轮：前端按屏拆分 result.js（无构建）", () => {
     expect(summary).toContain("64.0 KB / 128.0 KB");
     expect(summary).toContain("预算跳过");
     expect(summary).toContain("截图 1 · 子页 0 · 资源 2");
+    expect(summary).toContain("入口主视口画面相似度");
+    expect(summary).toContain("99.1%");
+    expect(summary).toContain("视口校验（通过 / 总数）");
+    expect(summary).toContain("2 / 2");
     expect(summary).toContain("文字内容相似度");
     expect(summary).toContain("99.5%");
     expect(summary).toContain("源站缺少 favicon");

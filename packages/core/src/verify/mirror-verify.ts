@@ -416,7 +416,7 @@ export async function verifyMirror(
   for (const rec of rawPageList) {
     if (typeof rec.htmlRel === "string" && !pageMetaByRel.has(rec.htmlRel)) pageMetaByRel.set(rec.htmlRel, rec);
   }
-  const parseExtraShots = async (rec: RawPageMeta | undefined): Promise<Array<{ width: number; shotRel: string }>> => {
+  const parseExtraShots = (rec: RawPageMeta | undefined): Array<{ width: number; shotRel: string }> => {
     if (!rec || !Array.isArray(rec.extraShots)) return [];
     const out: Array<{ width: number; shotRel: string }> = [];
     const seen = new Set<number>();
@@ -434,7 +434,8 @@ export async function verifyMirror(
         continue;
       }
       const abs = path.join(dir, shotRel);
-      if (!isInsideDir(dir, abs) || !(await stat(abs).catch(() => null))) continue;
+      // 声明过的截图必须进入校验；缺失与损坏统一由读取分支记录失败。
+      if (!isInsideDir(dir, abs)) continue;
       seen.add(width);
       out.push({ width, shotRel });
     }
@@ -454,7 +455,7 @@ export async function verifyMirror(
       htmlRel,
       shotRel: entryShotRel,
       ...(typeof meta.sourceUrl === "string" ? { sourceUrl: meta.sourceUrl } : {}),
-      extraShots: await parseExtraShots(entryRec),
+      extraShots: parseExtraShots(entryRec),
       contentRel: entryRec?.content,
     },
   ];
@@ -483,7 +484,7 @@ export async function verifyMirror(
       htmlRel: pageRel,
       shotRel,
       ...(srcUrl ? { sourceUrl: srcUrl } : {}),
-      extraShots: await parseExtraShots(rec),
+      extraShots: parseExtraShots(rec),
       contentRel: rec.content,
     });
   }
@@ -556,6 +557,7 @@ export async function verifyMirror(
           pr.pass = false;
         }
         // 第 120 轮：额外视口逐页校验（旧任务没有 extraShots 时跳过）
+        if (c.extraShots.length) pr.primaryPass = pr.pass;
         const extras: MirrorViewportReport[] = [];
         for (const ex of c.extraShots) {
           throwIfAborted(options.signal);

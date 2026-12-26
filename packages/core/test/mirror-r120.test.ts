@@ -5,6 +5,7 @@ import path from "node:path";
 import { archive, type ArchiveResult } from "../src/capture/archive";
 import { serve } from "../src/capture/serve";
 import { verifyMirror } from "../src/verify/mirror-verify";
+import { parseMirrorReport } from "../src/artifacts/store";
 import type { ArchiveMetaFile } from "../src/artifacts/types";
 
 /**
@@ -160,6 +161,18 @@ describe("第 120 轮：镜像内容一致性 / 多视口 / Shadow DOM", () => {
     expect(bad.content?.missingSamples.join("")).toContain("第二段文字也不应该丢失");
   }, 120_000);
 
+  it("已声明的移动截图缺失时不能降级为仅校验主视口", async () => {
+    const dir = path.join(outRoot, "missing-mobile");
+    await cp(baseOut.dir, dir, { recursive: true });
+    const meta = await stripExtraShots(dir);
+    meta.pages[0]!.extraShots = [{ width: 375, shot: "shots/missing.png" }];
+    await writeFile(path.join(dir, "archive.meta.json"), JSON.stringify(meta));
+    const report = await verifyMirror(dir, { threshold: 0 });
+    expect(report.pass).toBe(false);
+    expect(report.pages?.[0]?.extraViewports?.[0]).toMatchObject({ width: 375, verified: false, pass: false });
+    expect(report.failures.join("；")).toContain("子视口 375px");
+  }, 120_000);
+
   it("只改坏移动端响应式样式：主视口通过，375 子视口单独判失败", async () => {
     const badDir = path.join(outRoot, "bad-mobile");
     await cp(baseOut.dir, badDir, { recursive: true });
@@ -170,6 +183,8 @@ describe("第 120 轮：镜像内容一致性 / 多视口 / Shadow DOM", () => {
     expect(bad.verified).toBe(true);
     expect(bad.pass).toBe(false);
     expect(bad.pages![0]!.pass).toBe(false);
+    expect(bad.pages![0]!.primaryPass).toBe(true);
+    expect(parseMirrorReport(JSON.parse(JSON.stringify(bad)), "index.html")?.pages?.[0]?.primaryPass).toBe(true);
     const ev = bad.pages![0]!.extraViewports![0]!;
     expect(ev.width).toBe(375);
     expect(ev.verified).toBe(true);

@@ -1,6 +1,6 @@
 # frontend-kagebunshin · Front-end Shadow Clone
 
-> **Known limitation at `13350b2`:** external stylesheets do not yet count toward the mirror `assetLimit`. See [Limitations](docs/en/limitations.md).
+> External stylesheets take priority and share `assetLimit` with queued resources. This counts resources, not HTTP requests. See [Limitations](docs/en/limitations.md).
 
 > **简体中文** | **English**
 > Also see the Chinese README: [README.md](README.md) · Chinese docs index: [docs/README.md](docs/README.md)
@@ -120,7 +120,7 @@ Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`,
 
 ```bash
 npm run typecheck:all       # strict TypeScript for core + web
-npm test                    # 1271 unit tests / 124 files
+npm test                    # 1278 unit tests / 125 files
 npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
 npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
 npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)

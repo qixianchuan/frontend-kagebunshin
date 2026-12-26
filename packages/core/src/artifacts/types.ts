@@ -214,6 +214,8 @@ export interface ArchiveCrawlSummary {
 
 /** 第 120 轮：单页主视口 + 额外视口校验明细；顶层字段仍描述入口页以兼容旧 UI */
 export interface MirrorPageReport {
+  /** 合并子视口之前的主视口结论；历史报告可能缺失。 */
+  primaryPass?: boolean;
   htmlRel: string;
   sourceUrl?: string;
   pass: boolean;

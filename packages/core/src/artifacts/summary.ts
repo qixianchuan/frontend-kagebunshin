@@ -64,7 +64,10 @@ export function summarizeArchive(
   };
   const viewportsChecked = mirrorPages.reduce((n, p) => n + 1 + extraViewportsOf(p).length, 0);
   const viewportsPassed = mirrorPages.reduce((n, p) => {
-    const primaryPass = isPassedPage(p) ? 1 : 0;
+    // 历史报告只保留了整页结论，不能反推主视口通过。
+    const primaryPass = typeof p?.primaryPass === "boolean"
+      ? Number(p.verified === true && p.primaryPass)
+      : Number(isPassedPage(p));
     const extraPass = extraViewportsOf(p).filter(
       (v) => v && typeof v === "object" && v.pass === true && v.verified === true,
     ).length;

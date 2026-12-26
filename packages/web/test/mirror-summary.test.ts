@@ -62,6 +62,16 @@ describe("summarizeArchive · 第 107 轮镜像画面校验并入门禁", () => 
     expect(r.archive.mirror?.viewportsPassed).toBe(3);
   });
 
+  it("移动端失败不能抹掉主视口的通过记录", () => {
+    const r = summarizeArchive(baseArchive, {
+      ...mirrorBase, pass: false, failures: ["子视口 375px 未通过"],
+      pages: [{ htmlRel: "index.html", pass: false, verified: true, primaryPass: true,
+        extraViewports: [{ pass: false, verified: true }] }] as never,
+    });
+    expect(r.gate.pass).toBe(false);
+    expect(r.archive.mirror).toMatchObject({ pagesPassed: 0, viewportsChecked: 2, viewportsPassed: 1 });
+  });
+
   it("资源完整但镜像校验失败 → 门禁未通过，失败原因写明画面校验", () => {
     const r = summarizeArchive(baseArchive, {
       ...mirrorBase,

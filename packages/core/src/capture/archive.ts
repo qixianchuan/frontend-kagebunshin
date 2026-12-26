@@ -957,6 +957,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     budget.add(resourceResult.totalBytes);
 
     log("重写引用路径（镜像路径 + 相对化）…");
+    throwIfAborted(signal);
     const assetMap = buildAssetMap(assets);
     // 「本想抓但失败了」的 URL 集合：用于区分「下载失败（会破图）」与「本来就不本地化的外链」
     const urlKey = (raw: string): string => {
@@ -1008,7 +1009,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     let cssFilesRewritten = 0;
     for (const [cssUrl, cssRel] of Object.entries(cssLocalMap)) {
       const full = path.join(siteDir, cssRel);
+      throwIfAborted(signal);
       const text = await readFile(full, "utf8").catch(() => "");
+      throwIfAborted(signal);
       if (!text) continue;
       const beforeCssBytes = Buffer.byteLength(text, "utf8");
       const cr = rewriteCssText(text, cssUrl, cssRel, assetMap, failedUrlSet);
@@ -1031,13 +1034,16 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
     const remoteDeps = { count: remoteDepUrls.length, urls: remoteDepUrls.slice(0, 50) };
 
     log("写出产物…");
+    throwIfAborted(signal);
     const writtenPageBytes = new Map<PageCapture, number>();
     for (const p of pages) {
       const rel = pageRelMap.get(p)!;
       const file = path.join(siteDir, rel);
       const htmlText = renderedHtml.get(p)!;
       await mkdir(path.dirname(file), { recursive: true });
+      throwIfAborted(signal);
       await writeFile(file, htmlText, "utf8");
+      throwIfAborted(signal);
       writtenPageBytes.set(p, Buffer.byteLength(htmlText, "utf8"));
     }
     // 第 120 轮：原站内容快照落盘（content/page-N.json，供离线内容一致性校验比对）
@@ -1048,6 +1054,7 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
       if (!p.content) continue;
       p.contentRel = `content/page-${i + 1}.json`;
       const contentJson = JSON.stringify(p.content);
+      throwIfAborted(signal);
       await writeFile(path.join(dir, p.contentRel), contentJson, "utf8");
       writtenPageBytes.set(p, (writtenPageBytes.get(p) ?? 0) + Buffer.byteLength(contentJson, "utf8"));
     }
@@ -1123,7 +1130,9 @@ export async function archive(options: ArchiveOptions): Promise<ArchiveResult> {
         " + open Shadow DOM/adoptedStyleSheets 声明式序列化" +
         (options.keepScripts ? " + 保留原站脚本" : " + 冻结可执行脚本（避免二次注入）"),
     };
+    throwIfAborted(signal);
     await writeArchiveMeta(dir, metaFile);
+    throwIfAborted(signal);
 
     log(`完成：${path.basename(htmlPath)}（${(Buffer.byteLength(outer) / 1024).toFixed(0)}KB）${pages.length > 1 ? `，共 ${pages.length} 页` : ""}`);
 

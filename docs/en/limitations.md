@@ -3,11 +3,11 @@
 > **English** | [简体中文](../22-已知限制清单.md)
 > This is the maintained English companion to the full Chinese master list [docs/22](../22-已知限制清单.md). If anything differs, the Chinese master list and current code/tests are authoritative. Detailed verification, API and security behavior: [verification.md](verification.md) · [web-workbench.md](web-workbench.md) · [security.md](security.md).
 
-## Review note · 2026-12-26 · Open at `13350b2`
+## Mirror limits · fixed 2026-12-26
 
-In mirror mode, external stylesheets are processed before the queue counter starts. They respect the style quota and byte budget but do not consume `assetLimit` slots. With a limit of one, two distinct CSS URLs were both requested in a simulated 404 test. This demonstrates two attempted resources, not two saved files.
+External CSS runs first. It shares URL deduplication and assetLimit with queued assets. Failed downloads consume a slot; retries and type-quota rejections consume no additional slots. With one slot, a CSS 404 prevents the second stylesheet and image from starting.
 
-Expected behavior: share one limit across external CSS and queued assets. A failed attempt consumes a slot; internal retries do not consume additional slots, and type-quota rejections consume none. This is not an HTTP request or byte cap. A regression test should confirm that neither the second stylesheet nor a subsequent image is requested once the first stylesheet consumes the only slot.
+Missing declared viewport screenshots fail verification. Legacy jobs without extra shots check the primary viewport only. Reports without primaryPass use the page verdict for primary counts. Cancellation does not roll back files already written.
 
 ## 1. What the project guarantees
 

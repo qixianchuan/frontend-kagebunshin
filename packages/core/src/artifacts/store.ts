@@ -160,6 +160,7 @@ function parseMirrorPage(p: Record<string, unknown>, fallbackHtmlRel: string): M
     mirrorShotRel: nullableString(p.mirrorShotRel),
     diffRel: nullableString(p.diffRel),
     ...(content ? { content } : {}),
+    ...(typeof p.primaryPass === "boolean" ? { primaryPass: p.primaryPass } : {}),
     ...(extraViewports && extraViewports.length > 0 ? { extraViewports } : {}),
   };
 }

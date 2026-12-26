@@ -120,7 +120,7 @@ describe("archive-resources：资源图下载模块（第 110 轮）", () => {
         finalUrl: fx.base,
         userAgent: "kage-test",
         allowLoopback: true,
-        assetLimit: 1,
+        assetLimit: 2,
         keepScripts: false,
         cssLinks: [`${fx.base}/empty.css`],
         inlineStyles: [],
@@ -138,7 +138,7 @@ describe("archive-resources：资源图下载模块（第 110 轮）", () => {
       // 冻结脚本：script 资源完全不进入资产清单
       expect(out.assets.some((a) => a.url.endsWith("/app.js"))).toBe(false);
       expect((await readFile(path.join(fx.dir, "src", "app.js"), "utf8")).length).toBeGreaterThan(0);
-      // assetLimit=1：两个 image 中一个 ok，另一个 skipped
+      // 两个名额：空 CSS 已占一个，两个 image 中一个 ok，另一个 skipped
       const imgs = out.assets.filter((a) => a.kind === "image");
       expect(imgs.map((a) => a.status).sort()).toEqual(["ok", "skipped"]);
       expect(imgs.find((a) => a.status === "skipped")?.error).toContain("超过资源上限");

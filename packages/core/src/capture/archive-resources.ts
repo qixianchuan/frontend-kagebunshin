@@ -452,8 +452,15 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   let totalBytes = 0;
   const cssExtraRefs: string[] = [];
   const cssLocalMap: Record<string, string> = {}; // 原站 CSS URL -> 本地相对路径（重写 url() 时要用）
-  for (const href of cssLinks) {
+  let processed = 0;
+  const seen = new Set(cssLinks);
+  for (const href of seen) {
     throwIfAborted(signal);
+    if (processed >= assetLimit) {
+      warnings.push(`CSS 跳过（超过资源上限）：${href}`);
+      assets.push({ url: href, kind: "style", status: "skipped", error: "超过资源上限" });
+      continue;
+    }
     // 第 141 轮：external CSS 也计入 style 类型配额（页面必需样式也不例外：超了如实 skipped、门禁判红）
     if (typeLimits?.style !== undefined && (typeUsed.style ?? 0) >= typeLimits.style) {
       warnings.push(`CSS 跳过（超过类型配额（style））：${href}`);
@@ -473,6 +480,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       continue;
     }
     // 进入尝试即占用 style 名额（与资源 worker 的 processed 同口径：失败也计数）
+    processed++;
     if (typeLimits?.style !== undefined) typeUsed.style = (typeUsed.style ?? 0) + 1;
     // 第 137 轮：CSS 抓取补一次瞬时重试（与资源下载 `fetchOne` 同一套分类）。
     // 起因（第 136 轮评审 R134-3）：第 134 轮起计时器覆盖「响应头 + 响应体」，慢链路上的大体积 CSS
@@ -514,10 +522,7 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       assets.push({ url: href, kind: "style", status: "skipped", error: "超过总字节预算" });
       continue;
     }
-    cssDownloaded++;
-    cssExtraRefs.push(...cssResourceRefs(text, href));
     const rel = localRelFor(href);
-    cssLocalMap[href] = rel;
     try {
       await mkdir(path.dirname(path.join(siteDir, rel)), { recursive: true });
       await writeFile(path.join(siteDir, rel), text, "utf8");
@@ -527,6 +532,9 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
       assets.push({ url: href, kind: "style", status: "fail", error: e instanceof Error ? e.message.slice(0, 80) : "异常" });
       continue;
     }
+    cssDownloaded++;
+    cssLocalMap[href] = rel;
+    cssExtraRefs.push(...cssResourceRefs(text, href));
     totalBytes += cssBytes;
     assets.push({ url: href, kind: "style", status: "ok", localPath: rel, bytes: cssBytes });
   }
@@ -547,7 +555,6 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   // 必须下载后再解析、发现新依赖就继续下，直到闭包稳定。
   // 实测不做这步：vuejs 缺 4 个 chunk（PartnerJoin/ReplLoading/PartnerCard/config），
   // 点开对应功能 404、交互静默失效。
-  const seen = new Set<string>();
   const queue: Array<{ url: string; kind: string }> = [];
   const enqueue = (url: string, kind: string): void => {
     if (seen.has(url) || url.startsWith("data:") || url.startsWith("blob:")) return;
@@ -559,15 +566,10 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
   };
   // CSS 文件在上面已经单独抓取并写盘；任务队列里从 <link rel=stylesheet> 扫到的同 URL
   // 不能再下一次，否则 localRelFor 会把它去重成 `style~hash.css`，assetMap 被覆盖成重复文件。
-  const cssLinkSet = new Set(cssLinks);
-  for (const t of tasks) {
-    if (cssLinkSet.has(t.url)) continue;
-    enqueue(t.url, t.kind);
-  }
+  for (const t of tasks) enqueue(t.url, t.kind);
   for (const u of cssExtraRefs) enqueue(u, "css-ref");
 
   log("下载资源（含 JS 依赖递归）…");
-  let processed = 0;
   let qi = 0;
   const concurrency = 5;
   const worker = async (): Promise<void> => {
@@ -623,10 +625,10 @@ export async function downloadArchiveResources(input: ArchiveResourceInput): Pro
         const pathname = (() => { try { return new URL(t.url).pathname; } catch { return ""; } })();
         // 第 107 轮：递归处理 CSS @import 链。此前 @import 的 CSS 只当普通素材下载，
         // 它内部的 url()（字体/背景图）和更深层 @import 不会入队，也不会被重写。
-        const isCssAsset =
-          t.kind === "css-ref" ||
-          /\.css$/i.test(pathname) ||
-          (r.contentType ?? "").toLowerCase().includes("text/css");
+        // css-ref 仅表示发现来源；图片和字体不能送入 UTF-8 重写器。
+        const mime = r.contentType?.split(";", 1)[0]?.trim().toLowerCase();
+        const isCssAsset = mime === "text/css" ||
+          ((!mime || mime === "text/plain" || mime === "application/octet-stream") && /\.css$/i.test(pathname));
         if (isCssAsset) {
           if (!cssLocalMap[t.url]) cssLocalMap[t.url] = rel;
           try {
