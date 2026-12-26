@@ -1,5 +1,7 @@
 # frontend-kagebunshin · Front-end Shadow Clone
 
+> **Known limitation at `13350b2`:** external stylesheets do not yet count toward the mirror `assetLimit`. See [Limitations](docs/en/limitations.md).
+
 > **简体中文** | **English**
 > Also see the Chinese README: [README.md](README.md) · Chinese docs index: [docs/README.md](docs/README.md)
 
