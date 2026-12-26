@@ -5,7 +5,8 @@ import path from "node:path";
 import { archive, type ArchiveResult } from "../src/capture/archive";
 import { serve } from "../src/capture/serve";
 import { verifyMirror } from "../src/verify/mirror-verify";
-import { parseMirrorReport } from "../src/artifacts/store";
+import { parseMirrorReport, readArchiveArtifact } from "../src/artifacts/store";
+import { buildMirrorPlan } from "../src/verify/mirror-plan";
 import type { ArchiveMetaFile } from "../src/artifacts/types";
 
 /**
@@ -182,6 +183,61 @@ describe("第 120 轮：镜像内容一致性 / 多视口 / Shadow DOM", () => {
     expect(report.pages?.[1]).toMatchObject({ htmlRel, verified: complete, pass: complete });
     if (!complete) expect(report.failures.join("；")).toContain("子页 other.html");
   }, 120_000);
+
+  it.each(["页数不一致", "子视口声明非法"])("清单异常：%s，实时与恢复均拒绝", async reason => {
+    const dir = path.join(outRoot, reason);
+    await cp(baseOut.dir, dir, { recursive: true });
+    const meta = await stripExtraShots(dir);
+    if (reason === "页数不一致") meta.pageCount = 2;
+    else meta.pages[0]!.extraShots = [{ width: 375, shot: "" }];
+    await writeFile(path.join(dir, "archive.meta.json"), JSON.stringify(meta));
+    const live = await verifyMirror(dir);
+    expect(live.pass).toBe(false);
+    expect(live.failures.join()).toContain(reason);
+    // 旧报告可能写着通过，恢复时仍应独立检查清单。
+    await writeFile(path.join(dir, "mirror/mirror-report.json"), JSON.stringify({ ...live, pass: true, failures: [] }));
+    const restored = await readArchiveArtifact(outRoot, dir);
+    expect(restored?.summary.gate.pass).toBe(false);
+    expect(restored?.summary.gate.failures.join()).toContain(reason);
+  }, 120_000);
+
+  it("恢复时按视口宽度核对报告和文件，主视口独立计数", async () => {
+    const dir = path.join(outRoot, "restore-mobile");
+    await cp(baseOut.dir, dir, { recursive: true });
+    const live = await verifyMirror(dir);
+    expect(live.pass).toBe(true);
+    const restore = async () => (await readArchiveArtifact(outRoot, dir))?.summary;
+    const baseline = await restore();
+    expect(baseline?.gate).toEqual({ pass: true, failures: [] });
+    const primary = path.join(dir, "shots/1440.png");
+    const original = await readFile(primary);
+    await rm(primary);
+    expect((await restore())?.gate.pass).toBe(false);
+    await writeFile(primary, original);
+    const file = path.join(dir, "mirror/mirror-report.json");
+    const saved = JSON.stringify(live);
+    live.pages![0]!.extraViewports![0]!.width = 768;
+    await writeFile(file, JSON.stringify(live));
+    expect((await restore())?.gate.pass).toBe(false);
+    await writeFile(file, saved);
+    await rm(path.join(dir, "shots/375.png"));
+    const stale = await restore();
+    expect(stale?.gate.pass).toBe(false);
+    expect(stale?.gate.failures.join()).toContain("375px");
+    expect(stale?.archive.mirror).toMatchObject({ pagesPassed: 0, viewportsChecked: 2, viewportsPassed: 1 });
+    expect(await readFile(file, "utf8")).toBe(saved);
+  }, 120_000);
+
+  it("清单拒绝重复页面、无效宽度和重复视口，兼容未声明视口的旧任务", () => {
+    const entry = { htmlRel: "index.html" };
+    const shot = { width: 375, shot: "shots/375.png" };
+    const plan = (pages: unknown[]) => buildMirrorPlan({ pages }, outRoot, baseOut.siteDir, entry.htmlRel, "shots/1440.png");
+    expect(plan([entry]).failures).toEqual([]);
+    expect(plan([entry, entry]).failures.length).toBeGreaterThan(0);
+    for (const extraShots of [[shot, shot], [{ ...shot, width: 0 }], [null], "invalid"]) {
+      expect(plan([{ ...entry, extraShots }]).failures.join()).toContain("子视口声明非法");
+    }
+  });
 
   it("已声明的移动截图缺失时不能降级为仅校验主视口", async () => {
     const dir = path.join(outRoot, "missing-mobile");

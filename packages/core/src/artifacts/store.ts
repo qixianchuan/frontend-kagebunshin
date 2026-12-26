@@ -222,6 +222,54 @@ async function readMirrorReport(jobDir: string, htmlRel: string): Promise<Mirror
   }
 }
 
+/** 只调整内存报告，不覆盖磁盘上的原始校验记录。 */
+async function reconcileEvidence(
+  plan: ReturnType<typeof buildMirrorPlan>, mirror: MirrorVerifyReport | null,
+  actualJob: string, jobDir: string, htmlRel: string,
+): Promise<string[]> {
+  const siteDir = path.join(jobDir, "site");
+  const reported = new Map(mirror?.pages?.map(p => [p.htmlRel, p]));
+  const unavailablePages: string[] = [];
+  const exists = async (file: string) => {
+    const resolved = await realpath(file).catch(() => null);
+    return !!resolved && isInsideDir(actualJob, resolved) && await stat(resolved).then(s => s.isFile(), () => false);
+  };
+  for (const page of plan.checks) {
+    const record = reported.get(page.htmlRel);
+    if (page.htmlRel !== htmlRel && (!record || !(await exists(path.join(siteDir, page.htmlRel))) ||
+        !(await exists(path.join(jobDir, page.shotRel))))) unavailablePages.push(page.htmlRel);
+    if (page.htmlRel === htmlRel && plan.entryShotDeclared && !(await exists(path.join(jobDir, page.shotRel)))) {
+      unavailablePages.push(page.htmlRel);
+    }
+    if (!page.extraShots.length) continue;
+    if (!record) {
+      plan.failures.push(`${page.htmlRel}：缺少子视口校验报告`);
+      continue;
+    }
+    // 仅修正本次读取的内存副本。按宽度匹配，不能用其他视口的通过记录补位。
+    const previous = record.extraViewports ?? [];
+    const byWidth = new Map(previous.map(v => [v.width, v]));
+    if (byWidth.size !== previous.length) plan.failures.push(`${page.htmlRel}：报告视口重复`);
+    const current: MirrorViewportReport[] = [];
+    for (const { width, shotRel } of page.extraShots) {
+      const view = byWidth.get(width);
+      if (view?.verified && await exists(path.join(jobDir, shotRel))) {
+        current.push(view);
+        if (view.pass) continue;
+      } else {
+        current.push(parseViewport({ width, failures: ["截图或校验记录缺失"] }));
+      }
+      const failure = `${page.htmlRel}：子视口 ${width}px 未通过或校验证据缺失`;
+      plan.failures.push(failure);
+      record.primaryPass ??= record.pass;
+      record.pass = false;
+      record.failures.push(failure);
+    }
+    record.extraViewports = current;
+  }
+  return unavailablePages;
+}
+
 /**
  * 读取并校验一个已完成镜像任务的磁盘产物。
  *
@@ -246,7 +294,12 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
     const rawAssets = Array.isArray(raw.assets) ? raw.assets : [];
     const assets = rawAssets.map((a) => {
       const rec = isRecord(a) ? a : {};
-      return { status: typeof rec.status === "string" ? rec.status : "fail" };
+      // 还原实时统计所需的分类字段，避免自动图标 404 或配额跳过在重启后改变口径。
+      return {
+        status: typeof rec.status === "string" ? rec.status : "fail",
+        ...(typeof rec.url === "string" ? { url: rec.url } : {}),
+        ...(typeof rec.error === "string" ? { error: rec.error } : {}),
+      };
     });
     const rw = isRecord(raw.rewrite) ? raw.rewrite : {};
     const rewrite: ArchiveRewriteSummary = {
@@ -265,17 +318,9 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
     const mirror = await readMirrorReport(jobDir, htmlRel);
     // 恢复时不重新启动浏览器；按路径核对历史报告和当前子页文件，不能只比较数量。
     const siteDir = path.join(jobDir, "site");
-    const plan = buildMirrorPlan({ pages: raw.pages }, jobDir, siteDir, htmlRel, "shots/1440.png");
-    const reported = new Set(mirror?.pages?.map(p => p.htmlRel));
-    const unavailablePages: string[] = [];
-    const exists = async (file: string) => {
-      const resolved = await realpath(file).catch(() => null);
-      return !!resolved && isInsideDir(actualJob, resolved) && await stat(resolved).then(s => s.isFile(), () => false);
-    };
-    for (const page of plan.checks.slice(1)) {
-      if (!reported.has(page.htmlRel) || !(await exists(path.join(siteDir, page.htmlRel))) ||
-          !(await exists(path.join(jobDir, page.shotRel)))) unavailablePages.push(page.htmlRel);
-    }
+    const plan = buildMirrorPlan({ pages: raw.pages, pageCount: raw.pageCount }, jobDir, siteDir, htmlRel,
+      typeof raw.entryShot === "string" ? raw.entryShot : "shots/1440.png");
+    const unavailablePages = await reconcileEvidence(plan, mirror, actualJob, jobDir, htmlRel);
     const summary = summarizeArchive(
       {
         htmlRel,
@@ -289,6 +334,10 @@ export async function readArchiveArtifact(root: string, jobDir: string): Promise
       },
       mirror,
     );
+    if (mirror && (plan.failures.length || unavailablePages.length)) {
+      mirror.pass = false;
+      mirror.failures.push(...plan.failures, ...unavailablePages.map(rel => `未完成校验：${rel}`));
+    }
     return {
       sourceUrl: raw.sourceUrl,
       htmlRel,

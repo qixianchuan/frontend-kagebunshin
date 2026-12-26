@@ -286,7 +286,7 @@ export interface RestoredArchiveArtifact {
   /** archive.meta.json 的 mtime（ISO） */
   updatedAt: string;
   /** 归一化后的元信息（只含 summary 需要的字段；完整 meta 仍可从文件读取） */
-  assets: Array<{ status: string }>;
+  assets: Array<{ status: string; url?: string; error?: string }>;
   rewrite: ArchiveRewriteSummary;
   warnings: string[];
   mirror: MirrorVerifyReport | null;

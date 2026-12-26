@@ -3,6 +3,10 @@
 > **English** | [简体中文](../22-已知限制清单.md)
 > This is the maintained English companion to the full Chinese master list [docs/22](../22-已知限制清单.md). If anything differs, the Chinese master list and current code/tests are authoritative. Detailed verification, API and security behavior: [verification.md](verification.md) · [web-workbench.md](web-workbench.md) · [security.md](security.md).
 
+## Manifest and restore checks (CR-16 to CR-18)
+
+Counts use unique pages, not screenshot totals. Duplicate pages or widths, empty paths and noninteger or out-of-range widths (240–3840) fail validation. Restore matches page and width, checks declared screenshot files and preserves independent primary results. Legacy manifests need not declare extra viewports. No decoding or report rewrite occurs during restore.
+
 ## Multi-page evidence (CR-15)
 
 Declared child checks fail on missing HTML or missing or corrupt screenshots. Restore checks report membership and file presence, not image decoding or rendering. Reverify after changes. Legacy children without a declared shot are outside the verification plan.

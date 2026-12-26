@@ -282,6 +282,13 @@ describe("镜像归档产物契约（第 109 轮）", () => {
       expect(art!.summary.gate.pass).toBe(true);
       expect(art!.summary.archive.mirror).toBeUndefined();
       expect(art!.pageCount).toBe(1);
+      for (const [file, pass] of [["favicon.ico", true], ["logo.png", false]] as const) {
+        await writeArchiveMeta(jobDir, makeMeta({ assets: [
+          { url: `https://example.com/${file}`, kind: "image", status: "fail", error: "HTTP 404" },
+        ] }));
+        const restored = await readArchiveArtifact(root, jobDir);
+        expect(restored?.summary.gate.pass).toBe(pass);
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

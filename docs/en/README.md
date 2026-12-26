@@ -89,7 +89,7 @@ Measured Baidu home page result (Chrome 1440×900 + mobile 375×812): **142 reso
 ## Verification & maintenance checklist
 
 - **Documentation gate:** `npm run check-docs` runs 18 checks including English doc link validity, Chinese/English switcher pairs, and no orphan English docs (every file in `docs/en/` is registered in this hub). Current status: 18/18.
-- **Code gates:** `npm run typecheck:all`; `npm test` (1282 tests / 125 files).
+- **Code gates:** `npm run typecheck:all`; `npm test` (1286 tests / 125 files).
 - **When changing behavior:** update the Chinese current doc (`docs/22`, `docs/115`, `docs/116`, …) **and** the matching English page in the same change; keep commands, flags, JSON keys and filenames identical; add every new `docs/en/*.md` to this index.
 - **New numbered round record:** see [development.md](development.md) §4.
 

@@ -354,11 +354,13 @@ export async function verifyMirror(
     htmlRel?: unknown;
     entryShot?: unknown;
     pages?: unknown;
+    pageCount?: unknown;
     rewrite?: unknown;
     remoteDeps?: unknown;
   };
   try {
     meta = JSON.parse(await readFile(path.join(dir, "archive.meta.json"), "utf8")) as typeof meta;
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("归档清单必须是对象");
   } catch (e) {
     const r = baseReport(htmlRel, threshold, contentThreshold);
     r.failures.push(`读取 archive.meta.json 失败：${e instanceof Error ? e.message.slice(0, 100) : "未知错误"}`);
