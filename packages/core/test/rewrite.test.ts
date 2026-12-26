@@ -83,6 +83,14 @@ describe("rewriteHtmlRefs（镜像结构 + 相对化）", () => {
     expect(text).toContain('src="../assets/app.js"');
   });
 
+  it("链接关系按完整词识别，与 href 顺序无关", () => {
+    const input = `<link href="/assets/style.css" rel="PRELOAD stylesheet"><link rel="dns-prefetch" href="/origin"><link data-rel="icon" rel="prev" href="/prev">`;
+    const out = rewriteHtmlRefs(input, docUrl, docRel, map);
+    expect(out.text).toContain(`href="../assets/style.css"`);
+    expect(out.rewritten).toBe(1);
+    expect(out.keptRemote).toBe(0);
+  });
+
   it("非 stylesheet 的 link（canonical）不改", () => {
     const { text } = rewriteHtmlRefs(`<link rel="canonical" href="https://cn.vuejs.org/assets/app.js">`, docUrl, docRel, map);
     expect(text).toContain('href="https://cn.vuejs.org/assets/app.js"');
@@ -283,6 +291,11 @@ describe("urlToSitePath · 末段无扩展名时补回（R57）", () => {
 });
 
 describe("stripExecutableScripts · 镜像冻结脚本（R107）", () => {
+  it("URL 参数、带空格的属性值和 data-type 不是脚本类型", () => {
+    const data = `<script title="a > b" type="application/ld+json">{"id":1}</script>`;
+    const html = `<script src="/main.js?from=site&amp;type=top"></script><script data-type="plain"></script><script title="x type=top" type="module"></script>` + data;
+    expect(stripExecutableScripts(html)).toBe(data);
+  });
   it("移除可执行 script 与内联 on* 事件，保留 JSON-LD/模板等非可执行块", () => {
     const html =
       `<!DOCTYPE html><html><head>` +

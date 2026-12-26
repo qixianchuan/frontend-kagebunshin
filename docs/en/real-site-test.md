@@ -1,5 +1,13 @@
 # Real-site Verification: Baidu Home Page & Fixes (Round 116)
 
+## 2026-12-26: three independent live samples
+
+Chrome, one page, frozen scripts, no sitemap, 180 assets, 24 MiB. Normal verification measured 100% at both 1440 and 375 px and 100% entry text for each sample. Live captures are not fixed fixtures. Separate replay blocked nonlocal requests and service workers.
+
+- https://example.com/ passed before and after (0 assets).
+- https://docs.python.org/3/tutorial/index.html changed from failed to passed (8 OK, 0 failed) after excluding navigation links. Both static samples loaded without external requests, but tested outbound links required network access.
+- https://vuejs.org/ still failed (131 OK, 1 failed). No third-party script remained. /vp-icons.css returned HTTP 200 with zero bytes and was blocked during offline replay. A zero-width image had no src. Search and mobile menu clicks showed no visible expansion with scripts frozen.
+
 Local synthetic run (2026-12-26; not a public-site benchmark): 10 pages, 1000 one-pixel PNGs, 500 text blocks per page, primary viewport only. All images matched byte-for-byte in 67.07 s; sampled Node RSS peaked at 166.3 MiB excluding Chromium. The separate 1024 × 128 KiB download run peaked at five concurrent requests and 35.48 MiB/s average throughput. With a 16 MiB budget, 129 requests yielded 128 saved files.
 
 > **English** | [简体中文](../114-第116轮真实站点落地实测与百度修复.md)
@@ -46,6 +54,6 @@ After fixes: **142 ok / 0 failed / 0 skipped**, visual gate 100%.
 ## 4. Tests & evidence
 
 - Tests added in existing files: `cssurl-url.test.ts` (bare-domain normalization) and `archive-resources.test.ts` (empty-response predicate).
-- Current full suite: **1286 tests / 125 files**; `check-docs` 18/18; `typecheck:all` green.
+- Current full suite: **1288 tests / 125 files**; `check-docs` 18/18; `typecheck:all` green.
 - Chinese full record with all numbers and fixes: [docs/114](../114-第116轮真实站点落地实测与百度修复.md) · content/multi-viewport follow-up: [docs/118](../118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md).
 - Usage guide: [usage.md](usage.md) · Verification: [verification.md](verification.md) · Boundaries: [limitations.md](limitations.md).

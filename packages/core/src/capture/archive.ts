@@ -8,7 +8,7 @@ import { launchBrowser } from "./launch";
 import { waitForSettle } from "../util/settle";
 import { errorStatusWarning } from "../util/page-status";
 import { freezePageForScreenshot } from "./page-snapshot";
-import { buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
+import { RESOURCE_LINK_RELS, buildAssetMap, rewriteHtmlRefs, rewriteCssText, rewriteAnchorHrefs, assetRelPath, dedupeRelPath, stripExecutableScripts } from "./rewrite";
 import { downloadArchiveResources, isIgnorableEmptyResponse } from "./archive-resources";
 import { extractPageContent } from "./page-content";
 import { serializeDocumentWithShadowDom } from "./shadow-dom";
@@ -289,11 +289,13 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
     ["image","href","image"],["image","xlink:href","image"]
   ];
   const pushUrl = (u, kind) => { if (u && !u.startsWith("data:") && !u.startsWith("blob:")) out.push({ url: u, kind: kind }); };
+  const resourceRels = new Set(${JSON.stringify(RESOURCE_LINK_RELS)});
   for (const t of RES_ATTRS) {
     const tag=t[0], attr=t[1], kind=t[2];
     for (const root of roots) {
       const els = Array.from(root.querySelectorAll(tag));
       for (const el of els) {
+        if (tag === "link" && !Array.from(el.relList).some(rel => resourceRels.has(rel.toLowerCase()))) continue;
         const v = el.getAttribute(attr);
         if (!v) continue;
         if (attr === "srcset" || attr === "data-srcset") {
@@ -329,7 +331,7 @@ const COLLECT_RESOURCES_SCRIPT = `(() => {
   const cssLinks = [];
   const inlineStyles = [];
   for (const root of roots) {
-    const links = Array.from(root.querySelectorAll('link[rel~="stylesheet"]'));
+    const links = Array.from(root.querySelectorAll('link[rel~="stylesheet" i]'));
     for (const link of links) {
       const u = abs(link.getAttribute("href"));
       if (u) cssLinks.push(u);

@@ -37,7 +37,10 @@ async function makeSite(): Promise<{ dir: string; site: string; base: string; cl
     path.join(site, "index.html"),
     `<!DOCTYPE html><html><head><meta charset="utf-8"><title>R120</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="assets/main.css">
+<link href="assets/main.css" rel="stylesheet">
+<link rel="index" href="/not-an-asset.html">
+<link rel="prev" href="/previous.html">
+<link rel="preconnect" href="/hint-only">
 </head><body style="margin:0">
 <header id="banner">桌面与移动视口不同的横幅标题</header>
 <main id="app">
@@ -110,6 +113,7 @@ describe("第 120 轮：镜像内容一致性 / 多视口 / Shadow DOM", () => {
       await readFile(path.join(baseOut.dir, "archive.meta.json"), "utf8"),
     ) as ArchiveMetaFile;
     const entry = meta.pages[0]!;
+    expect(meta.assets.filter(a => /not-an-asset|previous\.html|hint-only/.test(a.url))).toEqual([]);
     expect(entry.shot).toBe("shots/1440.png");
     expect(entry.extraShots).toEqual([{ width: 375, shot: "shots/375.png" }]);
     expect(entry.content).toBe("content/page-1.json");

@@ -4,6 +4,22 @@ import { shortHash } from "../util/hash";
 import { sanitizePathSegment } from "../util/pathsafe";
 import { canonicalUrlWithNormalizedQuery } from "../util/query";
 
+/** 采集 DOM 和改写 HTML 共用。导航和连接提示不是要下载的文件。 */
+export const RESOURCE_LINK_RELS = [
+  "stylesheet", "preload", "modulepreload", "prefetch", "icon", "apple-touch-icon",
+  "apple-touch-icon-precomposed", "apple-touch-startup-image", "mask-icon", "manifest",
+] as const;
+
+/** 按完整属性读取，跳过引号里的 URL 参数和其他属性值。 */
+function tagAttribute(attrs: string, name: string) {
+  for (const match of attrs.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+    if (match[1]!.toLowerCase() !== name) continue;
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    const quoted = match[2] !== undefined || match[3] !== undefined;
+    return { value, start: match.index! + match[0].length - value.length - Number(quoted) };
+  }
+}
+
 /**
  * 「扒源码」的引用重写核心（v2：镜像原站目录结构）。
  *
@@ -264,9 +280,8 @@ export interface RewriteOut {
  * 需要保留交互（主题切换、折叠面板等）时用 `keepScripts: true` 显式开启。
  */
 export function stripExecutableScripts(html: string): string {
-  let out = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (full, attrs: string) => {
-    const m = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
-    const type = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim().toLowerCase();
+  let out = html.replace(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>[\s\S]*?<\/script\s*>/gi, (full, attrs: string) => {
+    const type = tagAttribute(attrs, "type")?.value.trim().toLowerCase() ?? "";
     const executable =
       !type ||
       type === "module" ||
@@ -337,10 +352,13 @@ export function rewriteHtmlRefs(
     const got = make(val);
     return got === null ? full : `${sp}${attr}="${got}"`;
   });
-  out = out.replace(/(<link\b[^>]*?)(\s)(href)="([^"]*)"/gi, (full, pre, sp, attr, val: string) => {
-    if (!/rel\s*=\s*["']?[^"'>]*(stylesheet|preload|prefetch|icon|apple-touch|manifest)/i.test(full)) return full;
-    const got = make(val);
-    return got === null ? full : `${pre}${sp}${attr}="${got}"`;
+  out = out.replace(/<link(?=\s)(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (full) => {
+    const rels = tagAttribute(full, "rel")?.value.toLowerCase().split(/\s+/);
+    if (!rels || !RESOURCE_LINK_RELS.some(rel => rels.includes(rel))) return full;
+    const href = tagAttribute(full, "href");
+    if (!href?.value) return full;
+    const got = make(href.value);
+    return got === null ? full : full.slice(0, href.start) + got + full.slice(href.start + href.value.length);
   });
   out = out.replace(/(\s)(srcset|data-srcset)="([^"]*)"/gi, (_full, sp, attr: string, val: string) => {
     const parts = val.split(",").map((p) => {
