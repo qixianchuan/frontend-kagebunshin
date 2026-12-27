@@ -1,3 +1,53 @@
+<!-- HERO -->
+<p align="center">
+  <img src="assets/banner.svg" alt="KAGE BUNSHIN · 前端影分身之术" width="100%" />
+</p>
+
+<div align="center">
+
+### 🥷 前端影分身之术
+
+> 给一个公开网址，把页面的**样式与内容外衣**原样扒下来，在本机落地运行；再用双视口像素 + 文字相似度验收。
+
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-22-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-729B1B?style=flat-square&logo=vitest&logoColor=white)
+![Docs](https://img.shields.io/badge/Docs-141%20篇-22D3EE?style=flat-square&logo=readthedocs&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)
+
+[⚡ 30 秒上手](#-30-秒上手) · [🧭 能力一览](#-能力一览) · [📌 先读边界](#-先读边界) · [📖 完整文档](#-完整文档原样保留) · [English](README.en.md)
+
+</div>
+
+## ⚡ 30 秒上手（镜像路线，默认）
+
+```powershell
+npm install
+npm run kage -- archive www.baidu.com --out .test-tmp/baidu --channel chrome --pages 1
+npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.0.0.1:8123/
+npm run web                                     # 或启动 Web 工作台
+```
+
+## 🧭 能力一览
+
+| 路线 / 能力 | 做什么 | 可核对的指标 |
+|---|---|---|
+| 🪞 **镜像影分身**（默认） | `kage archive` 采集同域多页，样式/图片/字体/内容全部本地化 | 百度首页实测：142 资源 0 失败、564 处引用本地化、双视口画面与文字相似度 **100%** |
+| 🛠️ **可编辑重建** | `kage build` 几何反推干净可读的 `index.html` + `css/` | flow 流式容器把 vuejs 内页文字保留率 **60% → 97%**，文字可改 |
+| 🔍 **双视口硬门** | `verifyMirror` 逐页逐视口校验 | 1440 + 375 双视口；像素阈值 90、文字相似度 95、破图/字体/`remoteDeps=0` |
+| 🆚 **改版对比** | `kage compare <jobA> <jobB>` | 页面增删、正文/画面相似度、资源变化、首个 HTML 差异片段 |
+
+## 📌 先读边界
+
+- 当前只采 **2 种视口**（1440 桌面 / 375 移动）、只采亮色；只生成静态 HTML 或原样镜像副本，不生成 React / Vue3 / 小程序。
+- **默认冻结原站脚本**（避免二次注入）；需要原站交互时显式 `--keep-scripts`。反爬挑战页不绕过。
+- 遇到问题先查 [已知限制清单](docs/22-已知限制清单.md)、[使用指南](docs/115-第117轮使用指南-从URL到落地镜像.md)、[架构总览](docs/116-第117轮架构总览与模块地图.md)。
+
+---
+
+<details>
+<summary>📖 完整文档（原样保留：产品愿景、141 篇文档索引、命令手册、实测数据与边界）</summary>
+
 # 前端影分身之术 · frontend-kagebunshin
 
 > **简体中文** | [English](README.en.md)
@@ -558,3 +608,6 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 ## 边界
 
 仅面向自有项目迁移、学习研究与竞品设计系统分析。导出物会强制写入来源声明，不提供「一键复制他人站点上线」的能力。
+</details>
+
+<p align="center">🥷 一页一影，逐像素验证 · CAPTURE · DISTILL · VERIFY</p>
