@@ -1,0 +1,1110 @@
+From 35dca916f98555a7362555d88615f74e6f458cf8 Mon Sep 17 00:00:00 2001
+From: qixianchuan <qixianchuan@163.com>
+Date: Fri, 1 Jan 2027 11:16:35 +0800
+Subject: [PATCH] =?UTF-8?q?feat(=E7=AC=AC144=E8=BD=AE):=20CLI=20=E8=B5=84?=
+ =?UTF-8?q?=E6=BA=90=E4=B8=8A=E9=99=90=E6=97=97=E6=A0=87=20--max-assets?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+库层 ArchiveOptions.assetLimit（默认 400）与 Web 任务级 assetLimit（1~5000）
+早就有，唯独 CLI archive 缺旗标：大站想把总名额从 400 收紧只能改代码或绕到 Web。
+
+- cli.ts: 新增 parseAssetLimit(1~5000 整数，缺值/0/负数/小数/非数字报错)，
+  解析位置在 preflight() 之前（非法值快速失败、不触网、不留任务目录），
+  以 assetLimit 透传给 archive()；--help 增加一行
+- util/args.ts: max-assets 登记进 VALUE_FLAGS/KNOWN_FLAGS；顺带让 parseArgs
+  支持 --flag=value（此前只 findUnknownFlags 认 =，导致 --max-assets=300 静默失效）
+- 新增 cli-max-assets-r144.test.ts 5 条（非法值/缺值/help/登记与透传结构守卫/
+  本地站 assetLimit=2 → 2 ok + 4 skipped=超过资源上限 且不落盘、门禁判副本不完整）
+- 文档：新增 docs/142，同步 CHANGELOG/README/docs/22/115/116 与 docs/en
+---
+ CHANGELOG.md                                  |  18 ++
+ README.en.md                                  |   4 +-
+ README.md                                     |  14 +-
+ ...75\345\234\260\351\225\234\345\203\217.md" |   7 +-
+ ...41\345\235\227\345\234\260\345\233\276.md" |   6 +-
+ ...220\344\270\212\351\231\220-max-assets.md" |  77 +++++++
+ ...20\345\210\266\346\270\205\345\215\225.md" |   2 +-
+ docs/README.md                                |  86 ++++----
+ docs/en/README.md                             |   6 +-
+ docs/en/architecture.md                       |   8 +-
+ docs/en/cli-reference.md                      |   4 +-
+ docs/en/development.md                        |   6 +-
+ docs/en/limitations.md                        |   2 +-
+ docs/en/real-site-test.md                     |   2 +-
+ docs/en/release-history.md                    |  51 +++--
+ docs/en/usage.md                              |   3 +-
+ packages/core/src/cli.ts                      |  25 +++
+ packages/core/src/util/args.ts                |  22 +-
+ .../core/test/cli-max-assets-r144.test.ts     | 190 ++++++++++++++++++
+ 19 files changed, 436 insertions(+), 97 deletions(-)
+ create mode 100644 "docs/142-\347\254\254144\350\275\256CLI\350\265\204\346\272\220\344\270\212\351\231\220-max-assets.md"
+ create mode 100644 packages/core/test/cli-max-assets-r144.test.ts
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1a535c8..c09060a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -41,6 +41,14 @@
+ 
+ ---
+ 
++## 第 144 轮：CLI 资源上限旗标 `--max-assets`
++
++- 背景：归档的资源限制有三条入口，但「总资源上限」这一档只有库层（`ArchiveOptions.assetLimit`，默认 400）与 Web（`KAGE_ARCHIVE_ASSET_LIMIT`、第 139 轮任务级 `assetLimit`）有，CLI `archive` 一直没有旗标——图片几百张的大站想把名额从 400 收紧到 100（省带宽、缩短归档）只能改代码或绕到 Web 跑；第 141 轮补的是「按类型」配额，总量这一维仍是洞。
++- 源码（解析）：`core/src/cli.ts`（1094→1119 行）新增 `parseAssetLimit(value)`：`undefined` → 不覆盖默认值；裸开关缺值/空白、`0`/`5001`/`-1`/`1.5`/`abc` 一律报错并带区间与原值；合法值限定 1~5000 的整数（与 Web 任务级 `assetLimit` 同区间，避免三条入口两套边界）。`archive` 命令里的解析位置在 `await preflight(url, 15_000)` **之前**（与 `--pages`/`--max-bytes`/`--max-type-assets` 同一段「先校验后触网」），并以 `...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg })` 透传给 `archive()`；`--help` 新增 `--max-assets <n>` 一行。
++- 源码（旗标登记与 `=` 写法）：`core/src/util/args.ts`（131 行）把 `max-assets` 同时登记进 `VALUE_FLAGS`（能取值，不会把数字当位置参数）与 `KNOWN_FLAGS`（不被第 65 轮「未知旗标必须 FATAL」误拦，并保留 did-you-mean 建议）；顺带修掉既有缺口——第 65 轮只让 `findUnknownFlags` 认 `--flag=value`，`parseArgs` 一直不拆 `=`，于是 `--max-assets=300` 会被存成没人读的 `"max-assets=300"` 键、命令静默跑回默认 400 且不报错；本轮让 `parseArgs` 把 `--flag=value` 与 `--flag value` 等价处理（布尔/有值/未知开关一致），`--max-assets=abc` 因此也会快速失败。
++- 语义：库层未改（`options.assetLimit ?? 400` 仍是唯一默认值来源）；超限资源仍记 `skipped` / `超过资源上限`、不写盘、不占字节预算，门禁失败原因仍是「超过资源上限被跳过：N 个，副本不完整」；与第 141 轮类型配额的关系不变（总上限先判，被类型配额拒绝的不占总名额）。
++- 测试：新增 `packages/core/test/cli-max-assets-r144.test.ts` 5 条（非法值 6 例真实 CLI 子进程快速失败 + 不触网 + 不留目录；缺值与 `--max-assets=abc` 内联写法报错；`--help` 含旗标与区间；`args.ts` 登记与 `parseArgs` 取值/`=` 等价；`cli.ts` 解析先于 `preflight()` 且透传 `assetLimit` 的结构守卫；本地站 + 真实浏览器 `assetLimit=2` → 2 ok / 4 skipped=超过资源上限 / 跳过项不落盘 / 门禁判「副本不完整」）。定向：新 5 条 + `args`/`review-r131`/`gate-independence` 28 条全过；`typecheck:all` 绿；全量 **1293 条 / 126 文件**（1286 通过 + 4 跳过 + 3 条环境相关失败：`trial-r84` 缺 `.gitignore` 的本地 `jobs/` 固件、`transpile` R82 子像素断言随 Chrome 版本差异、`http.test.ts` 并发跑偶发 `ECONNRESET` 单跑通过）；`check-docs` **17/18**（第 5 项要求全量全绿才能解析单测数，其余 17 项 PASS，实际 1293 与文档口径一致）。
++- 文档：新增 `docs/142-第144轮CLI资源上限-max-assets.md`（编号文档 141→142 篇，源文件仍 85 个：本轮无新增源码文件）；同步 README/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 的 README/usage/cli-reference/architecture/limitations/release-history；顺手修复 docs/115 第 143 轮条目里被吞掉的换行（`` `n- 第 142 轮``）与 docs/en/release-history 的两处控制字符（`	hrowIfAborted` / `unCapture`）。
+ ## 第 143 轮：重建路线采集接入 AbortSignal（取消细化）
+ 
+ - 背景：第 121 轮的 Web 协作取消（`POST /api/jobs/:id/cancel` → 共享 `AbortController`）只接通了镜像归档路线；重建路线（Web `mode=rebuild`：`runCapture` → `runBuild` → `verifyJob`）的采集函数 `capture()` 没有 `signal` 参数，`downloadAssets()` 的 fetch 只带单次超时 `AbortSignal.timeout`——取消后重建任务仍会跑完整轮采集直到下一个检查点，在途素材请求也不会中止。本轮把 `signal` 贯穿重建路线的采集段（docs/116 §7 item 3 取消细化的收尾）。
+@@ -792,6 +800,7 @@
+ | 142 | `feat(第141轮): 按资源类型独立配额(maxAssetsByType/--max-type-assets + resource-type 归类 + 门禁类型跳过文案)` | 代码+文档 | `139` | 新增 `util/resource-type.ts`（109 行，6 类资源归一与 `normalizeMaxAssetsByType`）；`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`summary.ts` 163→174、`pipeline/index.ts` 237→241、`index.ts` 79→85；worker 与 external CSS 各自计数、超出不占总上限名额；1222 条/120 文件；文档 139 篇 |
+ | 143 | `feat(第142轮): Web 任务级按类型资源配额(maxAssetsByType 校验/回显 + resolveArchiveTypeQuotas + 高级选项 6 输入 + 结果屏类型配额)` | 代码+文档 | `140` | `http-routes.ts` 332→372、`job-state.ts` 242→248、`job-runner.ts` 326→355、`index.html` 347→361、`app.js` 539→566、`result.js` 342→352、`style.css` 1467→1486；新增 `job-type-quota-r142.test.ts` 31 条；1253 条/121 文件；文档 140 篇 |
+ | 144 | `feat(第143轮): 重建路线采集接入AbortSignal(capture关键边界检查 + downloadAssets AbortSignal.any/取消不记fail + pipeline/runCapture/web job-runner透传)` | 代码+文档 | `141` | `capture.ts` 362→400、`assets.ts` 180→199、`pipeline/index.ts` 241→245、`job-runner.ts` 355→357；新增 `capture-abort-r143.test.ts`（core 12 + web 1）；1266 条/123 文件；文档 141 篇 |
++| 145 | `feat(第144轮): CLI 资源上限旗标 --max-assets(解析先于preflight + args登记 + 透传assetLimit)` | 代码+文档 | `142` | `cli.ts` 1094→1119（`parseAssetLimit` 1~5000 校验、`--help` 文案、`assetLimit` 透传）、`util/args.ts` 登记 `VALUE_FLAGS`/`KNOWN_FLAGS`；新增 `cli-max-assets-r144.test.ts` 5 条（非法值快速失败/不触网/旗标透传守卫/本地站超限记 skipped）；1293 条/126 文件；文档 142 篇 |
+ 
+ > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
+ > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
+@@ -804,6 +813,15 @@
+ 
+ > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+ 
++### 2027-01-01 · 第 144 轮（CLI 资源上限旗标 --max-assets）
++
++| 项 | 旧值 | 新值 | 依据 |
++|---|---|---|---|
++| 单测 / 文件数 | 1288 条 / 125 文件 | **1293 条 / 126 文件** | 新增 `cli-max-assets-r144.test.ts` 5 条；全量实测 |
++| 编号文档篇数 | 141 篇（01~141） | **142 篇（01~142）** | 新增 `docs/142-第144轮CLI资源上限-max-assets.md` |
++| CLI 总资源上限 | 无旗标，固定 400（只有库层 `assetLimit` 与 Web 任务级 `assetLimit` 可调） | **`archive --max-assets <n>`（1~5000 的整数，缺省仍 400）**：`parseAssetLimit` 在 `preflight()` 之前校验（非法值/缺值立即失败、不触网、不留目录），透传 `ArchiveOptions.assetLimit`；`util/args.ts` 的 `VALUE_FLAGS`/`KNOWN_FLAGS` 登记 `max-assets` | `cli.ts` 1094→1119、`util/args.ts` 131 行、测试 `cli-max-assets-r144.test.ts` |
++| 架构总览架构基线 | 第143轮 / 代码基线 `9bbcf61` / `docs/01–141`；cli.ts 1094、pipeline 245 | **第144轮 / 代码基线 `9bbcf61` 之后 / `docs/01–142`；cli.ts 1119、pipeline 245（其余 core/web 文件行数不变）** | 代码实测行数 + `git log` |
++
+ ### 2026-12-23 · 第 143 轮（重建路线采集接入协作取消 AbortSignal）
+ 
+ | 项 | 旧值 | 新值 | 依据 |
+diff --git a/README.en.md b/README.en.md
+index 920fe5f..9badbc4 100644
+--- a/README.en.md
++++ b/README.en.md
+@@ -126,7 +126,7 @@ Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`,
+ 
+ ```bash
+ npm run typecheck:all       # strict TypeScript for core + web
+-npm test                    # 1288 unit tests / 125 files
++npm test                    # 1293 unit tests / 126 files
+ npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
+ npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
+ npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)
+@@ -161,7 +161,7 @@ packages/web/src/
+   job-runner.ts               runPipeline + artifactRel + Job/RunnableJob shapes
+   job-state.ts                S0–S4/FAILED state machine
+   public/                     vanilla JS workbench UI (round 142: app.js 566 lines + result.js 352 lines + compare.js 198 lines, no build step; round 135: result screen renders archive `byteBudget` cards when present)
+-docs/                         numbered Chinese engineering records (01–141) + index
++docs/                         numbered Chinese engineering records (01–142) + index
+ docs/en/                      maintained English docs (hub + 13 guides; see docs/en/README.md)
+ ```
+ 
+diff --git a/README.md b/README.md
+index f2ae09b..856b0ed 100644
+--- a/README.md
++++ b/README.md
+@@ -46,7 +46,7 @@ npm run web                                     # 或启动 Web 工作台
+ ---
+ 
+ <details>
+-<summary>📖 完整文档（原样保留：产品愿景、141 篇文档索引、命令手册、实测数据与边界）</summary>
++<summary>📖 完整文档（原样保留：产品愿景、142 篇文档索引、命令手册、实测数据与边界）</summary>
+ 
+ # 前端影分身之术 · frontend-kagebunshin
+ 
+@@ -126,7 +126,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
+ 
+ | 文档 | 说明 | 状态 |
+ | --- | --- | --- |
+-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（141 篇怎么读）| v1 |
++| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（142 篇怎么读）| v1 |
+ | [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（hub + 13 篇英文维护文档：quickstart/usage/cli-reference/web-workbench/artifacts/verification/troubleshooting/limitations/security/development/architecture/real-site-test/release-history；与中文主文档同步维护）| v1 |
+ | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
+ | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
+@@ -139,7 +139,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
+ | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
+ | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
+ | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
+-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1288**）+ 6 站 E2E + 移动端 | v1 |
++| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1293**）+ 6 站 E2E + 移动端 | v1 |
+ | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
+ | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
+ | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
+@@ -270,6 +270,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
+ | [docs/139-第141轮按资源类型独立配额-max-type-assets.md](docs/139-第141轮按资源类型独立配额-max-type-assets.md) | 第141轮：按资源类型独立配额 —— `ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`；`util/resource-type.ts` 把资源归一到 6 类（image/font/style/script/media/other），worker 与 external CSS 各自计数，超出记 `skipped`/`超过类型配额（type）` 且不占总上限名额，门禁失败原因单独列「超过类型配额被跳过」 | v1 |
+ | [docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md](docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) | 第142轮：Web 任务级按类型资源配额 —— POST /api/jobs 接受 maxAssetsByType（6 类资源各 1~5000 或省略，白名单校验先于建任务/启动，非法 400）；JobState.maxAssetsByType + resolveArchiveTypeQuotas 透传 runArchive；工作台高级选项加 6 个输入（quota-image…quota-other），结果屏镜像摘要回显「类型配额」 | v1 |
+ | [docs/141-第143轮重建路线采集接入AbortSignal.md](docs/141-第143轮重建路线采集接入AbortSignal.md) | 第143轮：重建路线采集接入 AbortSignal —— `CaptureRequest.signal` 经 `runCapture` 透传到 `capture()`（23 处关键边界 `throwIfAborted(signal)`，首次在建目录前），`downloadAssets` 用 `AbortSignal.any([timeout, opts.signal])` 中止在途 fetch（外部取消不重试不记 fail，本机单次超时仍重试一次记 fail），Web `job-runner` 重建分支传入共享 `signal`；新增 core 12 + web 1 条测试（真实浏览器双视口 + 真实服务取消集成） | v1 |
++| [docs/142-第144轮CLI资源上限-max-assets.md](docs/142-第144轮CLI资源上限-max-assets.md) | 第144轮：CLI 新增 `archive --max-assets <n>`（1~5000 的整数，默认 400，与 Web 任务级 `assetLimit` 同区间）——`parseAssetLimit` 在 `preflight()` 之前校验（非法值/缺值立即失败、不触网不留目录）、透传 `ArchiveOptions.assetLimit`，超限资源照旧记 `skipped`/`超过资源上限` 并让镜像门禁判「副本不完整」 | v1 |
+ | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
+ 
+ ## 快速开始
+@@ -347,7 +348,7 @@ mirror/mirror-report.json    画面校验报告（入口页 + pages[] 逐页明
+ ## 测试
+ 
+ ```bash
+-npm test                    # 1288 个单测（125 文件：重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型配额/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
++npm test                    # 1293 个单测（126 文件：CLI 资源上限 max-assets/重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型配额/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
+ npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按 regression.json 匹配布局）
+ npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
+ npm run web                 # Web 工作台（默认拒绝环回/私网目标）http://127.0.0.1:5173
+@@ -548,7 +549,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
+ 
+ ### 质量保障
+ 
+-- **1288 个单测**（125 文件），覆盖 重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型独立配额/采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/预算预占对齐/资源预算流式早停/并发在途预算账本/Web 归档预算摘要与整站预算配置/任务级采集上限 maxPages·assetLimit/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
++- **1293 个单测**（126 文件），覆盖 CLI 资源上限 --max-assets/重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型独立配额/采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/预算预占对齐/资源预算流式早停/并发在途预算账本/Web 归档预算摘要与整站预算配置/任务级采集上限 maxPages·assetLimit/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
+ - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
+ - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
+   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
+@@ -575,6 +576,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
+ - **归档对比增强（二）**（第125轮）——`kage compare` 共同页 `extraShots` 额外视口逐个视觉对比（`pages[].extraVisuals`，任一视口 <99.9 即 `visualChanged`/`changed`）；HTML 哈希变化时输出 `pages[].htmlChange` 首个差异片段摘要（`offset`/`removedLength`/`addedLength`/`before`/`after`，每侧 ≤260 字符并 `…` 折叠），并导出纯函数 `htmlChangePreview`（见 [docs/123](docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md)）
+ - **Web 任务对比**（第126轮）——新增 `GET /api/compare?a=<jobA>&b=<jobB>`（缺参 400 / 任务不存在 404 / 缺镜像归档 409 / 对比错误 422，正常返回 `diffArchives` 报告）与首屏「对比两次镜像」面板：仅列出已完成（S4）镜像任务，至少两个时显示，默认旧→新，展示摘要条、入口文字/画面相似度、页面状态与额外视口、`htmlChange` 折叠片段、资源变化列表（见 [docs/124](docs/124-第126轮Web任务对比-API与工作台对比面板.md)）
+ - **Web 配置集中化与对比忽略规则**（第127轮）——新增 `packages/web/src/config.ts`：`parseWebConfig(env)`/`envInt`/`runnerConfigFor` 统一解析端口/主机/任务根/试用开关/镜像页数/资源数/总字节预算/并发上限，非法值安全回落默认（端口不再可能 NaN），`server.ts` 460→446 行；`GET /api/compare` 支持可重复 `ignore=<regex>`（≤20 条、单条 ≤500 字符、非法 400）透传 `ignoreAssetPatterns`，工作台面板新增可选忽略资源正则输入并记忆在 localStorage（见 [docs/125](docs/125-第127轮Web配置集中化与对比忽略规则.md)）
++- **CLI 资源上限旗标 `--max-assets`**（第144轮）——库层 `ArchiveOptions.assetLimit`（默认 400）与 Web 任务级 `assetLimit`（1~5000）早就有，CLI `archive` 却一直没有对应旗标。新增 `--max-assets <n>`（1~5000 的整数，缺省仍 400，与 Web 同区间）：`parseAssetLimit` 在 `preflight()` 之前校验（`0`/负数/小数/非数字/缺值立即报错，不发请求、不创建任务目录），值以 `assetLimit` 透传给 `archive()`；超限资源照旧记 `skipped`/`超过资源上限`，门禁如实判「副本不完整」（见 [docs/142](docs/142-第144轮CLI资源上限-max-assets.md)）。
+ - **重建路线采集接入协作取消**（第143轮）——把第 121 轮的 Web 任务协作取消接通重建路线采集：`CaptureRequest.signal` → `runCapture` → `capture()` 23 处 `throwIfAborted(signal)` 关键边界检查（首次在建目录之前，已取消不建目录；导航重试/滚动/稳定性等待/双视口截图/素材下载前后均检查），`downloadAssets` 用 `AbortSignal.any([timeout, opts.signal])` 中止在途 fetch（外部取消抛 `AbortError`、不重试、不记 `status=fail`；本机单次超时仍重试一次记失败），`web/src/job-runner.ts` 重建分支向 `runCapture` 传入共享 `signal`（见 [docs/141](docs/141-第143轮重建路线采集接入AbortSignal.md)）。
+ - **Web 任务级按类型资源配额**（第142轮）——把第 141 轮的 `maxAssetsByType` 接通 Web 全链路：`POST /api/jobs` 接受 `maxAssetsByType` 对象（6 个 `RESOURCE_TYPES` 键，值 `1~5000` 整数或数字字符串；未知类型/`__proto__`/0/负数/小数/超界/非对象一律 400 且不建任务不启动，`{}`/null/缺省不启用），`JobState.maxAssetsByType` 随任务快照透传，`resolveArchiveTypeQuotas(job)` 条件展开传给 `runArchive`（无服务端默认值）；工作台「高级选项」新增 6 个按类型配额输入（`typeQuotas()` 复用 `limitInt`，全空不发字段，提交期间禁用）；结果屏镜像摘要回显「类型配额：图片 20 · 字体 4」（见 [docs/140](docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md)）
+ - **按资源类型独立配额**（第141轮）——新增 `util/resource-type.ts`（109 行）：`RESOURCE_TYPES`（image/font/style/script/media/other）与 `classifyResourceType(kind, url)`（URL 扩展名优先——`css-ref`/`js-dep` 这类来源 kind 不携带真实类型；认不出再按 kind 兜底）、`normalizeMaxAssetsByType`；`ArchiveOptions.maxAssetsByType` / `ArchiveRequest.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`（未知类型/重复类型/非 ≥1 整数在预检前报错，库层校验先于建目录）；worker 在总上限之后判类型配额，超出记 `skipped`/`超过类型配额（type）` 且**不占 assetLimit 名额**；external CSS 计入 style 配额并告警；门禁失败原因单独写「超过类型配额被跳过：N 个」（见 [docs/139](docs/139-第141轮按资源类型独立配额-max-type-assets.md)）
+@@ -601,7 +603,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
+ | 2 | ~~**混排文字**~~ | ✅ **已完成**（R19~R23，文字 60%→97%，flow 默认开）|
+ | 3 | **图片内文字识别** | apple 类站点保真 **90%**（R27 时 84%）的剩余缺口是位图文字，需 OCR，非克隆范畴 |
+ | 4 | **重建路线 SPA 采集提速 / 深色** | M2 范围（镜像路线第 120 轮已支持 1440/375 双视口校验） |
+-| 5 | **镜像路线后续** | 参数值级 query 白名单/黑名单、重建路线深色/OCR、剩余前端按屏拆分（第 143 轮已完成重建路线采集接入 AbortSignal（capture 关键边界 23 处取消检查 + downloadAssets AbortSignal.any 中止在途 fetch 且取消不重试不记 fail + pipeline/runCapture/web job-runner 透传 signal；Web 真实服务重建取消集成测试）；第 142 轮已完成 Web 任务级按类型资源配额 `maxAssetsByType`（`POST /api/jobs` 校验 + `resolveArchiveTypeQuotas` + 工作台高级选项 6 类输入 + 结果屏「类型配额」回显）；第 141 轮已完成按资源类型独立配额 `maxAssetsByType` / `--max-type-assets`（6 类资源各自名额、超出记 `超过类型配额（type）`、不占总上限名额、门禁单独失败原因）；第 140 轮已完成结果屏/交付屏渲染拆出 `public/result.js`（`window.KageResult={render}`，342 行），`app.js` 848→539 行，`index.html` 按 compare.js → result.js → app.js 加载；第 139 轮已完成 Web 任务级采集上限 `maxPages`/`assetLimit`（API + 工作台高级选项）；第 138 轮已完成并发在途读取预算账本 `createInFlightLedger` 收尾 R134-4；第 137 轮已完成任务级预算参数 / CSS 重试 / favicon 门禁校准；第 135 轮已完成 Web 工作台归档预算摘要 `byteBudget` 展示与恢复校验；第 134 轮已完成归档资源预算流式早停 `readResponseWithLimit`：Content-Length 预检+分块 cancel 与超时 AbortError 语义修复；第 133 轮已完成整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` 与 `byteBudget` 摘要、`util/bytes.ts` 预算追踪器；第 132 轮已完成 `pageIdentityKey` 统一页面身份键、多页 BFS 抽离 `page-frontier.ts` 与 sitemap 查询候选去重联动；第 131 轮已完成 code review 修复：参数边界、死类型清理、校验先于 mkdir/preflight；第 130 轮已完成 keepQuery 参数排序规范化与 `--ignore-query-params` 忽略规则；第 128 轮已完成对比面板拆出为 `public/compare.js`；第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
++| 5 | **镜像路线后续** | 参数值级 query 白名单/黑名单、重建路线深色/OCR、剩余前端按屏拆分（第 144 轮已完成 CLI 资源上限旗标 `archive --max-assets`（1~5000，`parseAssetLimit` 在 preflight 之前校验、透传 `assetLimit`，超限记 `skipped`/`超过资源上限`）；第 143 轮已完成重建路线采集接入 AbortSignal（capture 关键边界 23 处取消检查 + downloadAssets AbortSignal.any 中止在途 fetch 且取消不重试不记 fail + pipeline/runCapture/web job-runner 透传 signal；Web 真实服务重建取消集成测试）；第 142 轮已完成 Web 任务级按类型资源配额 `maxAssetsByType`（`POST /api/jobs` 校验 + `resolveArchiveTypeQuotas` + 工作台高级选项 6 类输入 + 结果屏「类型配额」回显）；第 141 轮已完成按资源类型独立配额 `maxAssetsByType` / `--max-type-assets`（6 类资源各自名额、超出记 `超过类型配额（type）`、不占总上限名额、门禁单独失败原因）；第 140 轮已完成结果屏/交付屏渲染拆出 `public/result.js`（`window.KageResult={render}`，342 行），`app.js` 848→539 行，`index.html` 按 compare.js → result.js → app.js 加载；第 139 轮已完成 Web 任务级采集上限 `maxPages`/`assetLimit`（API + 工作台高级选项）；第 138 轮已完成并发在途读取预算账本 `createInFlightLedger` 收尾 R134-4；第 137 轮已完成任务级预算参数 / CSS 重试 / favicon 门禁校准；第 135 轮已完成 Web 工作台归档预算摘要 `byteBudget` 展示与恢复校验；第 134 轮已完成归档资源预算流式早停 `readResponseWithLimit`：Content-Length 预检+分块 cancel 与超时 AbortError 语义修复；第 133 轮已完成整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` 与 `byteBudget` 摘要、`util/bytes.ts` 预算追踪器；第 132 轮已完成 `pageIdentityKey` 统一页面身份键、多页 BFS 抽离 `page-frontier.ts` 与 sitemap 查询候选去重联动；第 131 轮已完成 code review 修复：参数边界、死类型清理、校验先于 mkdir/preflight；第 130 轮已完成 keepQuery 参数排序规范化与 `--ignore-query-params` 忽略规则；第 128 轮已完成对比面板拆出为 `public/compare.js`；第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
+ 
+ 完整的分期整改记录见 [docs/16](docs/16-CodeReview与分期整改.md)。
+ 
+diff --git "a/docs/115-\347\254\254117\350\275\256\344\275\277\347\224\250\346\214\207\345\215\227-\344\273\216URL\345\210\260\350\220\275\345\234\260\351\225\234\345\203\217.md" "b/docs/115-\347\254\254117\350\275\256\344\275\277\347\224\250\346\214\207\345\215\227-\344\273\216URL\345\210\260\350\220\275\345\234\260\351\225\234\345\203\217.md"
+index 30abf12..f1973a4 100644
+--- "a/docs/115-\347\254\254117\350\275\256\344\275\277\347\224\250\346\214\207\345\215\227-\344\273\216URL\345\210\260\350\220\275\345\234\260\351\225\234\345\203\217.md"
++++ "b/docs/115-\347\254\254117\350\275\256\344\275\277\347\224\250\346\214\207\345\215\227-\344\273\216URL\345\210\260\350\220\275\345\234\260\351\225\234\345\203\217.md"
+@@ -46,7 +46,9 @@ npm run web        # http://127.0.0.1:5173，默认拒绝环回/私网目标
+ - 第 139 轮：工作台「高级选项」新增「最多页数」（1~50）与「资源上限」（1~5000）两个输入；API 侧对应 `POST /api/jobs` 的 `maxPages` / `assetLimit`（整数或数字字符串；`0`/缺省 = 用服务端配置，越界/负数/小数/非数字 400）；优先级：任务级 > 服务端配置（`KAGE_ARCHIVE_MAX_PAGES` / `KAGE_ARCHIVE_ASSET_LIMIT`）（见 [docs/137](137-第139轮Web任务级采集上限-maxPages与assetLimit.md)）；
+ - 第 140 轮：前端按屏拆分（**对用户没有新参数、界面与行为不变**）——S4 结果屏 / 交付屏渲染拆到独立脚本 `result.js`（`window.KageResult={render}`，342 行），`app.js` 848→539 行，`index.html` 按 `compare.js → result.js → app.js` 顺序加载（见 [docs/138](138-第140轮前端按屏拆分-结果屏独立result.js.md)）；
+ - 第 141 轮：新增**按资源类型独立配额**——CLI `--max-type-assets image=20,font=4`（库层 `ArchiveOptions.maxAssetsByType` / `ArchiveRequest.maxAssetsByType`），资源归一到 6 类 `image / font / style / script / media / other`（URL 扩展名优先、采集 kind 兜底）；每类最多处理 N 个（含 external CSS），超出记 `skipped`/`超过类型配额（type）` 且不占 `assetLimit` 总名额，门禁失败原因单独写「超过类型配额被跳过：N 个」（见 [docs/139](139-第141轮按资源类型独立配额-max-type-assets.md)）；
+-- 第 143 轮：重建路线采集接入协作取消（无新参数）——Web 重建任务运行中取消，现在会在采集关键边界停止（导航重试/自动滚动/稳定性等待/双视口截图/素材下载前后；已取消的调用不建任务目录、不写 `capture.json`），`downloadAssets` 用 `AbortSignal.any` 立刻中止在途素材下载而不是等单次超时；任务仍记 `FAILED / failure.code="CANCELLED"`（见 [docs/141](141-第143轮重建路线采集接入AbortSignal.md)）。`n- 第 142 轮：把按类型配额接通 **Web 任务级**——`POST /api/jobs` 接受 `maxAssetsByType` 对象（键须为 6 类 `image / font / style / script / media / other`，值 1~5000 整数或数字字符串；未知类型/`__proto__`/0/负数/小数/超界/非对象 400 且不建任务、不启动，`{}`/null/缺省不启用，201 回显）；`JobState.maxAssetsByType` 随任务快照透传，`resolveArchiveTypeQuotas(job)` 条件展开传给 `runArchive`（无服务端默认值）；工作台「高级选项」新增 6 个按类型配额输入（空/0/非法忽略=该类不限，提交期间禁用），结果屏镜像摘要回显「类型配额：图片 20 · 字体 4」（见 [docs/140](140-第142轮Web任务级按类型资源配额-maxAssetsByType.md)）。
++- 第 143 轮：重建路线采集接入协作取消（无新参数）——Web 重建任务运行中取消，现在会在采集关键边界停止（导航重试/自动滚动/稳定性等待/双视口截图/素材下载前后；已取消的调用不建任务目录、不写 `capture.json`），`downloadAssets` 用 `AbortSignal.any` 立刻中止在途素材下载而不是等单次超时；任务仍记 `FAILED / failure.code="CANCELLED"`（见 [docs/141](141-第143轮重建路线采集接入AbortSignal.md)）。
++- 第 142 轮：把按类型配额接通 **Web 任务级**——`POST /api/jobs` 接受 `maxAssetsByType` 对象（键须为 6 类 `image / font / style / script / media / other`，值 1~5000 整数或数字字符串；未知类型/`__proto__`/0/负数/小数/超界/非对象 400 且不建任务、不启动，`{}`/null/缺省不启用，201 回显）；`JobState.maxAssetsByType` 随任务快照透传，`resolveArchiveTypeQuotas(job)` 条件展开传给 `runArchive`（无服务端默认值）；工作台「高级选项」新增 6 个按类型配额输入（空/0/非法忽略=该类不限，提交期间禁用），结果屏镜像摘要回显「类型配额：图片 20 · 字体 4」（见 [docs/140](140-第142轮Web任务级按类型资源配额-maxAssetsByType.md)）。
++- 第 144 轮：CLI 新增资源总上限旗标 `--max-assets <n>`（1~5000 的整数，默认仍 400，与 Web 任务级 `assetLimit` 同区间）；大站归档想把资源数收紧不必再改代码，超出部分照旧记 `skipped`/`超过资源上限` 并由镜像门禁判「副本不完整」；非法值/缺值在 `preflight()` 之前报错，不触网也不留空任务目录（见 [docs/142](142-第144轮CLI资源上限-max-assets.md)）。
+ - 第 121 轮：Web 任务默认**串行排队**（`KAGE_WEB_MAX_CONCURRENCY` 1~8 可调）；运行中屏 2 右上角「取消任务」调用 `POST /api/jobs/:id/cancel`（排队中立即 `FAILED/CANCELLED`，运行中协作取消，终态再取消 409）；`GET /api/jobs` 附带 `queue: { maxConcurrent, active, queued }`；
+ - 显式授权本地样例试用：`npm run trial:r84` + `npm run web:trial`（仅额外放行环回地址，仍拦截其他私网/元数据地址）。
+ 
+@@ -70,10 +72,11 @@ npm run web        # http://127.0.0.1:5173，默认拒绝环回/私网目标
+ | `--no-verify` | 跳过原站截图与本地镜像画面校验（只做资源存档，也不抓额外视口） |
+ | `--max-bytes <size>` | 第 124 轮：archive 资源总字节预算（CSS+资源实际写盘总大小，支持 `10MB`/`512KB`/纯字节数，1024 进制）；超出记 `skipped`/`超过总字节预算` 使资源门禁不通过；第 134 轮起资源下载按剩余预算做 `Content-Length` 预检与流式早停；Web 对应环境变量 `KAGE_ARCHIVE_MAX_BYTES`（字节数，0=不限） |
+ | `--max-archive-bytes <size>` | 第 133 轮：archive 整站归档总字节预算（截图 + 内容快照 + 页面 HTML + 下载资源，支持 `50MB`/`2GB`/纯字节数，1024 进制，须为正整数）；入口页 HTML/内容快照优先保留，其余可选内容按剩余预算写入，不足跳过并告警；与 `--max-bytes` 同时设置时资源取更严格上限；对应 `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes`；Web 对应环境变量 `KAGE_ARCHIVE_TOTAL_BYTES`（第 136 轮）；结果在 `archive.meta.json` 与返回值的 `byteBudget` 中；第 136 轮起页面预占按实际写出的 HTML（默认剔除内联脚本）计算 |
++| `--max-assets <n>` | 第 144 轮：archive 资源下载上限（1~5000 的整数，缺省 400，与 Web 任务级 `assetLimit` 同区间）；超出记 `skipped`/`超过资源上限` 并使镜像门禁判「副本不完整」；非法值/缺值在预检前直接报错（不发请求、不留任务目录）；库层对应 `ArchiveOptions.assetLimit` |
+ | `--ignore-asset <regex>` | 第 123 轮：`kage compare` 专用；忽略完整资源 URL 匹配该正则（不区分大小写，可用 `a\|b` 组合）的资源增删/改/状态对比，命中数记 `summary.assetsIgnored`（如 `"hm\\.gif\|cdnversion="` 滤掉百度动态埋点/版本参数） |
+ | `--settle <ms>` | 页面稳定等待地板时长，默认 700 |
+ 
+-> 第 131 轮起：`kage archive` 会先完成全部本地参数解析/校验（视口、页数、include/exclude、深度、query 忽略规则及与 `--keep-query` 的配对、字节预算、校验视口），再发起网络预检与抓取；参数写错会立即报错，不发请求、不创建任务目录。
++> 第 131 轮起：`kage archive` 会先完成全部本地参数解析/校验（视口、页数、include/exclude、深度、query 忽略规则及与 `--keep-query` 的配对、字节预算、资源上限、校验视口），再发起网络预检与抓取；参数写错会立即报错，不发请求、不创建任务目录。
+ 
+ > 说明：`--keep-scripts` 只影响脚本保留；`www.baidu.com` 这类裸域名在 CLI、Web、库层 `checkCaptureUrl` 都会自动补 `https://`。安全协议白名单不变：`file://`、`javascript:`、`ftp:`、`ws:` 等一律拒绝。
+ 
+diff --git "a/docs/116-\347\254\254117\350\275\256\346\236\266\346\236\204\346\200\273\350\247\210\344\270\216\346\250\241\345\235\227\345\234\260\345\233\276.md" "b/docs/116-\347\254\254117\350\275\256\346\236\266\346\236\204\346\200\273\350\247\210\344\270\216\346\250\241\345\235\227\345\234\260\345\233\276.md"
+index 1c8cbf1..d6a1e5f 100644
+--- "a/docs/116-\347\254\254117\350\275\256\346\236\266\346\236\204\346\200\273\350\247\210\344\270\216\346\250\241\345\235\227\345\234\260\345\233\276.md"
++++ "b/docs/116-\347\254\254117\350\275\256\346\236\266\346\236\204\346\200\273\350\247\210\344\270\216\346\250\241\345\235\227\345\234\260\345\233\276.md"
+@@ -2,7 +2,7 @@
+ 
+ > **简体中文** | [English](en/architecture.md)
+ 
+-> 适用版本：第 143 轮（代码基线提交 `9bbcf61` 之后）。本文描述**现在代码真的长什么样**，不是早期愿景；历史决策与踩坑记录看 [CHANGELOG.md](../CHANGELOG.md) 与 `docs/01~141` 落地记录。
++> 适用版本：第 144 轮（代码基线提交 `9bbcf61` 之后）。本文描述**现在代码真的长什么样**，不是早期愿景；历史决策与踩坑记录看 [CHANGELOG.md](../CHANGELOG.md) 与 `docs/01~142` 落地记录。
+ 
+ ## 1. 两条主路线一句话
+ 
+@@ -37,7 +37,7 @@
+ | 重建采集编排 | `capture/capture.ts`（400） | `capture()`：重建路线的浏览器生命周期、多视口（1440/375）截图、页面内容提取、写 `capture.json`/`capture-mobile.json`（第143轮 `CaptureOptions.signal` + 23 处 `throwIfAborted(signal)` 关键边界检查，首次在 `checkCaptureUrl` 之后、建目录之前；两处 `downloadAssets` 透传 `signal`） |
+ | 采集素材下载 | `capture/assets.ts`（199） | `downloadAssets()`：并发下载、瞬时失败重试与降级（第143轮 `DownloadOptions.signal`：fetch 用 `AbortSignal.any([timeout, opts.signal])` 合并外部取消与单次超时，外部取消抛 `AbortError` 不重试不记 `status=fail`，本机单次超时仍重试一次记 fail） |
+ | 采集/直译/评分/模板 | `capture/`、`codegen/`、`distill/`、`verify/`、`ir/` | 重建路线的 DOM/几何采集、剪枝、布局推断、flow 混排、令牌、SVG 原语、评分、模板与类名 |
+-| 管线与 CLI | `pipeline/index.ts`（245）、`cli.ts`（1094） | `runCapture/runBuild/runArchive/runAll` 编排（第133轮 `ArchiveRequest.maxArchiveBytes` 透传；第143轮 `CaptureRequest.signal` 透传 `runCapture`）；`kage` 子命令（capture/archive/compare/serve/build/all/diff/health/plan 等；第122轮 `compare` 与 `archive --keep-query`，第130轮 `archive --ignore-query-params` 校验与透传，第131轮 archive 全部本地参数校验提前到网络预检之前，且 `--ignore-query-params` 必须与 `--keep-query` 同用，第133轮新增 `archive --max-archive-bytes` 并打印 `byteBudget` 摘要；第141轮 `ArchiveRequest.maxAssetsByType` 透传，新增 `archive --max-type-assets image=20,font=4`（预检前校验，摘要打印 `类型配额 …：跳过 N 个`）） |
++| 管线与 CLI | `pipeline/index.ts`（245）、`cli.ts`（1119） | `runCapture/runBuild/runArchive/runAll` 编排（第133轮 `ArchiveRequest.maxArchiveBytes` 透传；第143轮 `CaptureRequest.signal` 透传 `runCapture`）；`kage` 子命令（capture/archive/compare/serve/build/all/diff/health/plan 等；第122轮 `compare` 与 `archive --keep-query`，第130轮 `archive --ignore-query-params` 校验与透传，第131轮 archive 全部本地参数校验提前到网络预检之前，且 `--ignore-query-params` 必须与 `--keep-query` 同用，第133轮新增 `archive --max-archive-bytes` 并打印 `byteBudget` 摘要；第141轮 `ArchiveRequest.maxAssetsByType` 透传，新增 `archive --max-type-assets image=20,font=4`（预检前校验，摘要打印 `类型配额 …：跳过 N 个`）；第144轮新增 `archive --max-assets <n>`（1~5000，`parseAssetLimit` 预检前校验并透传 `assetLimit`）） |
+ 
+ ### Web 工作台（`packages/web/src`，只通过 `@kage/core` 消费 core）
+ 
+@@ -124,7 +124,7 @@ server.ts emit → snapshot → SSE 推送 + events 缓冲（≤500 条）；任
+ 
+ - `mirror-plan.ts`：实时校验与恢复共享页面清单解析，不在规划阶段过滤缺失文件。
+ 
+-- **单测**：`npm test`（1288 条 / 125 文件）。结构守卫是重要部分：
++- **单测**：`npm test`（1293 条 / 126 文件）。结构守卫是重要部分：
+   - `core-public-api.test.ts`：`@kage/core` 导出与内部同引用；Web 禁止深层导入 core；core 不引用 web；
+   - `mirror-summary.test.ts` / `archive-artifact-contract.test.ts`：门禁/恢复契约与 Web 不再手写解析；
+   - `archive-resources.test.ts` / `page-snapshot.test.ts`：资源图边界、第124轮 `maxTotalBytes` 预算（CSS/队列/未写盘文件校验）、冻结原语顺序/帧数与结构守卫；
+diff --git "a/docs/142-\347\254\254144\350\275\256CLI\350\265\204\346\272\220\344\270\212\351\231\220-max-assets.md" "b/docs/142-\347\254\254144\350\275\256CLI\350\265\204\346\272\220\344\270\212\351\231\220-max-assets.md"
+new file mode 100644
+index 0000000..0043006
+--- /dev/null
++++ "b/docs/142-\347\254\254144\350\275\256CLI\350\265\204\346\272\220\344\270\212\351\231\220-max-assets.md"
+@@ -0,0 +1,77 @@
++# 第 144 轮：CLI 资源上限旗标 `--max-assets`
++
++> 轮次：第 144 轮（2027-01-01） · 代码基线：提交 `9bbcf61` 之后（第 143 轮代码） · 前置：[docs/137](137-第139轮Web任务级采集上限-maxPages与assetLimit.md)（Web 任务级 `assetLimit`）、[docs/139](139-第141轮按资源类型独立配额-max-type-assets.md)（`--max-type-assets` 与「预检前校验」纪律）、[docs/131](131-第133轮整站归档总字节预算-max-archive-bytes.md)（字节预算旗标的同级写法）
++
++## 一、这轮在解决什么
++
++归档的资源限制有三条入口，但**只有 CLI 缺了「总数」这一档**：
++
++| 入口 | 总资源上限 | 按类型配额 | 字节预算 |
++|---|---|---|---|
++| 库层 | `ArchiveOptions.assetLimit`（默认 400） | `maxAssetsByType` | `maxTotalBytes` / `maxArchiveBytes` |
++| Web | 环境变量 `KAGE_ARCHIVE_ASSET_LIMIT`（默认 800）+ 第 139 轮任务级 `assetLimit`（1~5000）+ 工作台「高级选项」输入 | 第 142 轮任务级 `maxAssetsByType` + 6 个输入 | 任务级 / 部署级两档 |
++| CLI | **没有旗标（固定 400）** | `--max-type-assets`（第 141 轮） | `--max-bytes` / `--max-archive-bytes` |
++
++后果很具体：一个图片几百张的站，用户想把总名额从 400 收紧到 100（省带宽、缩短归档时间），CLI 上做不到——只能改代码、或绕到 Web 上跑。第 141 轮给 CLI 补了「按类型」配额，但「总量」这一维仍然是洞。
++
++本轮补上旗标 `--max-assets <n>`，区间与 Web 任务级 `assetLimit` 对齐（**1~5000 的整数**，缺省仍取库层默认 400），并按第 131 轮定下的纪律——**所有本地参数校验都必须早于 `preflight()`**：写错立即失败，不发请求、不创建任务目录。
++
++## 二、实现
++
++### 1. 解析（`core/src/cli.ts`，1094 → 1119 行）
++
++- 新增 `parseAssetLimit(value: string | undefined): number | undefined`（与 `parsePages` / `parseDepth` 同款纯函数）：
++  - `undefined` → `undefined`（不传 = 不覆盖库层默认 400）；
++  - `"true"`（裸开关缺值）或空白 → 报错「需要 1~5000 的整数，例如 --max-assets 200（默认 400）」；
++  - 只接受 `^\d+$` 的十进制字面量，再校验 `Number.isSafeInteger(n) && 1 <= n <= 5000`；`0` / `5001` / `-1` / `1.5` / `abc` / 空串全部报错，错误信息带旗标名、区间与收到的原值。
++  - 为什么与 Web 同区间（1~5000）而不是「任意正整数」：同一份上限在 CLI / Web / API 三条入口上语义一致，用户不必记两套边界；上限 5000 也挡住了「手滑多敲两个 0」把大站整站拉一遍的情况。
++- `archive` 命令里 `const maxAssetsArg = parseAssetLimit(flags["max-assets"]);` 的位置在 `parseTypeAssets` 之前、**`await preflight(url, 15_000)` 之前**——与 `--pages` / `--include` / `--max-bytes` / `--max-type-assets` 同一段「先校验后触网」。
++- 透传：`archive({ ... })` 里 `...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg })`，放在 `maxTotalBytes` 之前（资源数量上限先于字节预算声明，读起来与外层语义顺序一致）。
++- `--help` 在 `--max-bytes` 之上新增一行：`--max-assets <n>   archive 资源下载上限（1~5000 的整数，默认 400；超出记 skipped=超过资源上限）`。
++
++### 2. 旗标登记与 `--flag=value`（`core/src/util/args.ts`，131 行）
++
++`max-assets` 同时进 `VALUE_FLAGS` 与 `KNOWN_FLAGS`：
++
++- 进 `VALUE_FLAGS` 才会「取值」，否则 `kage archive <url> --max-assets 200` 会把 `200` 当位置参数、旗标被记成 `"true"`；
++- 进 `KNOWN_FLAGS` 才不会被第 65 轮的「未知旗标必须 FATAL」拦下（并保证 `--max-asset` 这种拼写错误能拿到 did-you-mean 建议）。
++
++顺带修掉一个会让新旗标「静默失效」的既有缺口：第 65 轮只让 `findUnknownFlags` 认 `--flag=value`（按 `=` 之前取名字判未知），而 `parseArgs` 一直不拆 `=`——于是 `kage archive <url> --max-assets=300` 会被存成 `"max-assets=300"` 这个没人读的键，命令照旧跑默认 400，且**不报错**。这与本文件开头那张「参数被静默忽略」的表同形，属于典型的假绿来源。本轮让 `parseArgs` 把 `--flag=value` 与 `--flag value` 等价处理（布尔开关与有值开关都适用，未知开关的行为随之对齐），因此 `--max-assets=abc` 也会照常快速失败而不是被忽略。
++
++### 3. 语义不变的部分
++
++- 库层 `archive()` 未改：`const assetLimit = options.assetLimit ?? 400;` 仍是唯一默认值来源，CLI 只是把值传进去；
++- 超限资源仍记 `skipped` / `超过资源上限`（不写盘、不占字节预算），门禁失败原因仍是「超过资源上限被跳过：N 个，副本不完整」；
++- 与第 141 轮的类型配额关系不变：**总上限先判**，超出记「超过资源上限」；类型配额在其后判，且被类型配额拒绝的不占总名额。
++
++## 三、测试
++
++新增 `packages/core/test/cli-max-assets-r144.test.ts` **5 条**：
++
++- **非法值快速失败 2 条**：
++  1. `0` / `5001` / `-1` / `1.5` / `abc` / 空串六种非法值逐一跑真实 CLI 子进程（URL 用必然拒连的 `http://127.0.0.1:9/`，`--out` 指向临时目录）：exit 1、错误信息同时含 `--max-assets` 与「需要 1~5000 的整数」、**不含「预检」**（证明错误来自解析层而不是网络层，即没有触网）、临时目录仍为空；裸开关缺值同样 exit 1 且不再静默当默认值；`--max-assets=abc` 内联写法也被读到并快速失败；
++  2. `--help` 输出含 `--max-assets` 且匹配 `--max-assets <n>.*1~5000.*默认 400`。
++- **旗标登记与透传（结构守卫）2 条**：
++  1. `KNOWN_FLAGS.has("max-assets")`、`findUnknownFlags(["--max-assets","200"])` 为空、`parseArgs` 能取出 `"200"` 且不吞位置参数、裸开关记 `"true"`、`--max-assets=300` 与空格写法等价且不吞位置参数；
++  2. `cli.ts` 里 `parseAssetLimit(flags["max-assets"])` 的下标 **小于** `await preflight(url, 15_000)` 的下标（顺序即约束），并含 `...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg })`；`archive.ts` 仍保留 `options.assetLimit ?? 400`（默认值只有一处）。
++- **超限记 skipped（真实浏览器 + 本地站）1 条**：本地静态站（入口页 4 张 `<img>` + `<link rel="icon">` + `style.css` = 6 个资源任务，用 icon 链接避免浏览器自动请求不存在的 `/favicon.ico`，保证任务集合确定）以 `assetLimit: 2` 归档：`assets` 共 6 条，2 条 `ok`、4 条 `skipped` 且 `error === "超过资源上限"`、被跳过的 `localPath` 为空且 `site/` 下没有对应文件、成功的都能在盘上找到；`summarizeArchive(out).gate.pass === false` 且失败原因含「超过资源上限被跳过：4 个，副本不完整」。
++
++定向回归：新测试 5 条 + `args`/`review-r131`/`gate-independence` 3 文件 28 条全部通过；`npm run typecheck:all` 通过。
++
++全量单测：**1293 条 / 126 文件**（1286 通过 + 4 跳过 + 3 条环境相关失败，见下）；`npm run check-docs` **17/18**。
++
++关于两条门禁的如实说明（本轮没有改它们的判定逻辑，也不应为了让它们变绿而放宽断言）：
++
++- 全量 1293 条里有 2 条与本轮改动无关的**环境失败**：`trial-r84.test.ts` 断言 `jobs/<id>/capture.json` 等冻结固件存在，而 `jobs/` 是 `.gitignore` 的本地产物，本沙箱里没有；`transpile.test.ts` 的 R82「单行标题舍入」在本机 Chrome 上量到 890.3 vs 890.28125 的子像素差（字体/排版度量随浏览器版本变化）。
++- 第 3 条 `http.test.ts`「`/api/jobs` 不泄漏 jobDir」在整轮并发跑时偶发 `ECONNRESET`，单独跑 19 条全过（既有 flake）。
++- 因此 `check-docs` 的第 5 项「文档单测数与实际一致」无法解析出 `Tests N passed`（它要求全量全绿），其余 17 项全 PASS；实际总数 1293 与 README / docs/README / docs/22 的口径一致。
++
++文档同步：新增本文（`docs/142`，编号文档 141→142 篇，源文件仍 85 个）；同步 README（文档索引、篇数、单测数、特性与下一步）、docs/README（索引/最新一轮/接手路径重排）、docs/22（资源上限行）、docs/115（CLI 参数表与分轮记录）、docs/116（`cli.ts` 行数与 CLI 职责）、CHANGELOG（轮次表/本轮章节/口径变更）及 `docs/en/` 的 README、usage、cli-reference、architecture、limitations、release-history。
++
++## 四、边界
++
++- **只作用于 CLI `archive`**：`capture` / `build` / `all`（重建路线）没有资源数量上限这一维，传了也不会生效；Web 任务级上限仍是第 139 轮的 `assetLimit`，未改。
++- **不写 `archive.meta.json` 新字段**：与任务级 `maxTotalBytes` 一致，被跳过条目在 `assets[].error` 里可核对，CLI 摘要按既有口径打印「资源 成功 X / 失败 Y」；本轮没有新增「上限 N，跳过 M」的摘要行（保持改动最小；需要逐条看时读 `archive.meta.json`）。
++- **校验只做整数区间，不猜用户意图**：`--max-assets 0` 不会被解释成「不限」，而是报错——0 与「不传」在语义上完全相反，静默兜底会得到「以为收紧了、其实照旧 400」或「以为不限、其实一个都不下」的假结论。
++- **库层仍未校验 `assetLimit`**：`archive({ assetLimit: 0 })` 不经 CLI 时不在本轮范围内（CLI 已挡住非法值），如需库层同等严格可另起一轮，避免与 Web 任务级 0=不覆盖的语义冲突。
++- 资源上限**不区分类型**（那是第 141 轮的 `--max-type-assets`），也**不影响字节预算**（第 124/133 轮）：三者可同时给，先判总数量、再判类型配额、再判剩余字节。
+diff --git "a/docs/22-\345\267\262\347\237\245\351\231\220\345\210\266\346\270\205\345\215\225.md" "b/docs/22-\345\267\262\347\237\245\351\231\220\345\210\266\346\270\205\345\215\225.md"
+index 2c2545b..520a987 100644
+--- "a/docs/22-\345\267\262\347\237\245\351\231\220\345\210\266\346\270\205\345\215\225.md"
++++ "b/docs/22-\345\267\262\347\237\245\351\231\220\345\210\266\346\270\205\345\215\225.md"
+@@ -152,7 +152,7 @@ D4 的 flex 收拢只能处理「严格对齐的兄弟」，对这种密集平
+ | 归档差异对比 `kage compare`（第 122/123/125 轮） | 只读两个已完成镜像归档（`archive.meta.json`）对比页面增删改/文字相似度/资源增删改与状态变化/共同页主视口截图视觉相似度（`pages[].visual`、`visualChanged`、`summary.pagesVisualChanged`）与共同页两侧同 width 的 `extraShots` 额外视口逐个视觉对比（`pages[].extraVisuals`，任一视口 <99.9 即 `visualChanged`）；HTML 哈希变化时输出首个差异片段摘要 `pages[].htmlChange`（`offset`/`removedLength`/`addedLength`/`before`/`after`，每侧 ≤260 字符并 `…` 折叠，非完整 diff）；`--ignore-asset <regex>` / `ignoreAssetPatterns` 忽略匹配的资源 URL（不区分大小写，`summary.assetsIgnored` 计数）以抑制 `hm.gif?rnd=`、`cdnversion=` 等动态埋点/版本参数噪声；不联网、不开浏览器、不比对重建路线 `out/`；旧归档缺 `content/page-N.json` 时文字显示“不可比”；两侧都有 `pages[].shot` 才做逐页主视口视觉，额外视口仅比双方都有的 width；`htmlChange` 只展示首个差异窗口且为字符级；无完整 HTML 行/节点 diff；第 126/127 轮起 Web 工作台首屏提供「对比两次镜像」面板与 `GET /api/compare?a=&b=[&ignore=<regex>...]`（仅列出已完成 S4 镜像任务，至少 2 个时显示；缺参 400/未知 404/缺归档 409/对比错误 422；`ignore` 可重复最多 20 条、单条 ≤500 字符、非法正则 400，透传 `ignoreAssetPatterns`）；Web 面板用一个输入框发送单条正则（多条用 `|` 组合）并记忆在 localStorage，未做服务端持久化忽略配置；无完整 HTML diff | 后续可加完整 HTML diff、忽略规则服务端配置；退出码不因改版变化判失败，监控脚本读 `--json` 的 `summary.changed` |
+ | 反爬/人机验证挑战页（第 121 轮） | preflight 新增 `challenge` 类别：Cloudflare `__cf_chl_/challenge-platform/Just a moment...`、Akamai Reference #、PerimeterX、DataDome、Imperva、Google sorry/reCAPTCHA、百度安全验证/wappass、阿里云滑块等强特征直接拦；弱特征仅在薄页面（<500 字且 <80 标签）或 HTTP 403/429/503 时拦；正常登录页仅出现「验证码」不误拦；Web 与 CLI archive 均提前报错并明确「不绕过」 | 基于静态 HTML/状态码特征，不执行 JS 挑战；自定义 WAF 页可能未命中特征、由后续失败原因暴露；不绕过任何验证码 |
+ | 依赖远程接口/登录 | 搜索弹窗、登录后数据、提交/支付后端不在副本内 | 固有限制（后续可做接口快照）|
+-| 资源上限（Web 800 / CLI 400） | 超限记 `skipped/超过资源上限` 并判镜像门禁未通过 | 未做分片/增量；Web 可用 `KAGE_ARCHIVE_ASSET_LIMIT` 或第 139 轮任务级 `assetLimit`（1~5000，API / 工作台「高级选项」）调整；CLI 没有对应总上限旗标（固定 400），但可用第 141 轮按类型配额 `--max-type-assets` 限某一类 |
++| 资源上限（Web 800 / CLI 400） | 超限记 `skipped/超过资源上限` 并判镜像门禁未通过 | 未做分片/增量；Web 可用 `KAGE_ARCHIVE_ASSET_LIMIT` 或第 139 轮任务级 `assetLimit`（1~5000，API / 工作台「高级选项」）调整；CLI 第 144 轮起有对应总上限旗标 `--max-assets <n>`（1~5000 的整数，默认仍 400，校验先于预检），另可用第 141 轮按类型配额 `--max-type-assets` 限某一类 |
+ | 按资源类型独立配额（第 141 轮） | CLI `--max-type-assets image=20,font=4` / 库层 `ArchiveOptions.maxAssetsByType`：6 类（image/font/style/script/media/other），每类最多处理 N 个（含 external CSS，尝试即计数），超出记 `skipped/超过类型配额（type）`、不占 `assetLimit` 名额，门禁单独失败原因「超过类型配额被跳过：N 个」 | 只有数量配额（无按类型字节配额）；类型按 URL 扩展名优先、kind 兜底（无扩展名的 `css-ref`/`style-or-font` 归 other）；Web 任务级透传见第 142 轮（`POST /api/jobs` 的 `maxAssetsByType`、工作台高级选项 6 类输入、结果屏回显） |
+ | Web 任务级按类型配额（第 142 轮） | `POST /api/jobs` 接受 `maxAssetsByType` 对象（6 类键、值 1~5000 整数或数字字符串；未知类型/`__proto__`/0/负数/小数/超界/非对象 400 且不建任务不启动）；未设/`{}`/null 不启用；工作台「高级选项」6 个输入（`quota-image`…`quota-other`，空/0/非法忽略=该类不限）；`resolveArchiveTypeQuotas` 透传 `runArchive`；结果屏镜像摘要回显「类型配额」 | 没有服务端默认值/环境变量；API 对值 0 严格 400（省略键=不限）；不写 `archive.meta.json`，服务重启后磁盘恢复的已完成任务不回显；结果屏只回显配置，不显示按类型跳过明细（跳过总数见「超过上限跳过」与门禁「超过类型配额被跳过：N 个」） |
+ | 资源总字节预算（第 124 / 134 / 138 轮） | `--max-bytes <size>`（CLI，支持 B/KB/MB/GB，1024 进制且允许小数向下取整）、`ArchiveOptions.maxTotalBytes` / `ArchiveRequest.maxTotalBytes`（API）、`KAGE_ARCHIVE_MAX_BYTES`（Web，字节数，0=不限）；CSS 与资源实际写盘字节合计受预算约束，超出记 `skipped`/`超过总字节预算` 并触发资源门禁失败；第 134 轮起新增 `readResponseWithLimit`：`Content-Length` 声明超剩余预算时不读 body 直接判超预算，未声明/偏小时按块累计并在超限时立即 `reader.cancel()`；第 138 轮起资源 worker 共用一本「在途字节」账本（`util/bytes.ts` 的 `createInFlightLedger`）：每读一块先 `tryAcquire`（看 `已提交 + 在途 + 本块 ≤ 上限`），超限立即 `releaseAcquired()` + `reader.cancel()`，成功/失败都在 `finally` 归还；`Content-Length` 预判改看 `available()`（已扣掉别的 worker 的在途）；external CSS 仍在 worker 之前串行抓取，按当前剩余额度传上限；超预算资源不重试、不写盘；预算紧张时并发 worker 仍是谁先写盘谁占额度（保留集合非确定）；超预算 CSS 不进 `cssLocalMap`；第 137 轮起 Web 可逐任务覆盖 `maxTotalBytes`（API/工作台「高级选项」按 MB 输入），且 external CSS 抓取对瞬时失败重试一次（404/预算跳过不重试） | 未做按资源类型独立配额、Web UI 显式展示资源 `totalBytes`（第 135 轮已展示整站 `byteBudget`）；第 138 轮起任一时刻「已提交 + 在途 ≤ 上限」（写盘前同步预占继续兜底），并发读取的内存峰值不再随 worker 数放大；但被拒方已拉取的块仍算浪费（5×100KB/50KB 预算实测总拉取 280KB→184KB，非理论下界） |
+diff --git a/docs/README.md b/docs/README.md
+index 3bdb0cb..7571dc2 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -2,7 +2,7 @@
+ 
+ > **简体中文** | [English](en/README.md)
+ 
+-> **141 篇文档（01~141）+ 本索引**。**先说怎么读，再说每篇讲什么。**
++> **142 篇文档（01~142）+ 本索引**。**先说怎么读，再说每篇讲什么。**
+ 
+ ---
+ 
+@@ -64,47 +64,48 @@ npm run web                                     # 或打开 Web 工作台 http:/
+ 
+ ### 我要接手继续做
+ 
+-> **最新一轮**：[`141-第143轮重建路线采集接入AbortSignal.md`](141-第143轮重建路线采集接入AbortSignal.md) —— 第143轮：重建路线采集接入 AbortSignal（取消细化）——`CaptureRequest.signal` → `runCapture` → `capture()` 23 处关键边界检查（首次在建目录前）+ `downloadAssets` `AbortSignal.any` 中止在途 fetch（取消不重试不记 fail）+ Web `job-runner` 重建分支传共享 `signal`
+-
+-1. [`141-重建路线采集接入AbortSignal.md`](141-第143轮重建路线采集接入AbortSignal.md) —— 第143轮：`CaptureOptions.signal` / `CaptureRequest.signal` / `DownloadOptions.signal`，`capture()` 23 处 `throwIfAborted(signal)`（导航重试/滚动/settle/双视口截图/素材下载前后），`downloadAssets` `AbortSignal.any([timeout, opts.signal])` 与外部取消不重试不记 fail，Web 重建路线 `runCapture` 传 `signal`，core 12 + web 1 条测试与边界
+-2. [`140-Web任务级按类型资源配额-maxAssetsByType.md`](140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) —— 第142轮：`POST /api/jobs` 的 `maxAssetsByType` 校验（未知类型/`__proto__`/0/负数/小数/超界/非对象 400）、`JobState.maxAssetsByType`、`resolveArchiveTypeQuotas`、工作台 6 类输入（`quota-*`，`typeQuotas()` 复用 `limitInt`）、结果屏「类型配额」回显、测试与边界
+-3. [`139-按资源类型独立配额-max-type-assets.md`](139-第141轮按资源类型独立配额-max-type-assets.md) —— 第141轮：`util/resource-type.ts`（`RESOURCE_TYPES` / `classifyResourceType` 扩展名优先+kind 兜底 / `normalizeMaxAssetsByType`）、worker 与 external CSS 的配额执行、`--max-type-assets` 校验、门禁「超过类型配额被跳过」、测试与边界
+-4. [`138-前端按屏拆分-结果屏独立result.js.md`](138-第140轮前端按屏拆分-结果屏独立result.js.md) —— 第140轮：`app.js` 848→539 行、新增 `result.js` 342 行（`window.KageResult.render`）、`currentJob` 替代 `state.current`、结构守卫 + VM 渲染 4 条测试、边界
+-5. [`137-Web任务级采集上限-maxPages与assetLimit.md`](137-第139轮Web任务级采集上限-maxPages与assetLimit.md) —— 第139轮：`parseLimitField` 校验/回显、`resolveArchiveLimits` 优先级、`limitInt` 与两个工作台输入、测试与边界
+-6. [`136-并发在途读取预算账本.md`](136-第138轮并发在途读取预算账本.md) —— 第138轮：`InFlightLedger`/`createInFlightLedger`、`readResponseWithLimit(…, ledger)`、worker 共用账本、被拒立即归还、测试与边界
+-7. [`135-任务级预算参数与CSS重试-favicon门禁校准.md`](135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md) —— 第137轮：`maxArchiveBytes`/`maxTotalBytes` 校验与优先级、`fetchCssAttempt` 重试、`isAutoFaviconFailure`、冒烟与边界
+-8. [`134-评审修复-预算预占对齐与Web整站预算配置.md`](134-第136轮评审修复-预算预占对齐与Web整站预算配置.md) —— 第136轮：R133-1 预占偏差、R134-2 告警文案、R133-2 Web 整站预算、R133-3/R133-4/R134-3/R134-6 清理、测试与边界
+-9. [`133-Web工作台展示归档预算摘要.md`](133-第135轮Web工作台展示归档预算摘要-byteBudget.md) —— 第135轮：摘要透传、meta 恢复校验、`fmtBytes`/卡片渲染、测试与边界
+-10. [`132-归档资源预算流式早停.md`](132-第134轮归档资源预算流式早停与Content-Length预判.md) —— 第134轮：Content-Length 预检/流式 cancel、资源队列与 CSS 接入、超时 AbortError 修复、测试与并发边界
+-11. [`131-整站归档总字节预算.md`](131-第133轮整站归档总字节预算-max-archive-bytes.md) —— 第133轮：预算与资源预算区别、入口页优先语义、Buffer 截图/资源额度/CSS 修正/HTML 结算、CLI 与 `byteBudget`、测试与边界
+-12. [`130-页面身份键与多页队列抽离.md`](130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md) —— 第132轮：pageIdentityKey、page-frontier.ts 抽离与语义保持、sitemap 查询候选去重、测试与边界
+-13. [`129-代码评审修复.md`](129-第131轮代码评审修复.md) —— 第131轮：评审发现 4 项、死类型删除、校验先于副作用（mkdir/preflight）、CLI/API 参数边界、review-r131 测试与边界
+-14. [`128-查询参数规范化与忽略规则.md`](128-第130轮查询参数规范化与忽略规则.md) —— 第130轮：查询规范化纯函数、keepQuery 去重/别名/导航本地化、CLI 参数校验、HTML 属性实体修复、测试与边界
+-15. [`127-英文文档体系提升.md`](127-第129轮英文文档体系提升.md) —— 第129轮：英文文档缺口/新增清单/校正点/准确性核对方式/维护边界
+-16. [`126-前端拆分-对比面板独立compare.js.md`](126-第128轮前端拆分-对比面板独立compare.js.md) —— 第128轮：文件/行数/加载顺序、KageCompare 接口、结构守卫 + VM 运行测试、边界
+-17. [`125-Web配置集中化与对比忽略规则.md`](125-第127轮Web配置集中化与对比忽略规则.md) —— 第127轮：config.ts 契约/默认与回落、`ignore` 参数校验与面板输入、测试与边界
+-18. [`124-Web任务对比-API与工作台对比面板.md`](124-第126轮Web任务对比-API与工作台对比面板.md) —— 第126轮：Web 对比 API 状态码/安全复用、前端面板交互与展示范围、测试与边界
+-19. [`123-归档对比增强二-额外视口视觉与HTML差异摘要.md`](123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) —— 第125轮：extraShots 视口对比、htmlChange 摘要契约/截断、测试与边界
+-20. [`122-归档资源总字节预算-max-bytes.md`](122-第124轮归档资源总字节预算-max-bytes.md) —— 第124轮：字节预算语义（含 CSS/并发预占/回滚）、CLI/Web/API、测试与边界
+-21. [`121-归档对比增强-逐页截图视觉与资源忽略规则.md`](121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) —— 第123轮：逐页视觉对比、`--ignore-asset`/`ignoreAssetPatterns`，断言/真实百度验证与边界
+-22. [`120-两次归档差异对比与查询参数多页.md`](120-第122轮两次归档差异对比与查询参数多页.md) —— 第122轮：`kage compare`（页面/文字/资源/入口画面）与 `--keep-query`，契约/CLI/测试与边界
+-23. [`119-多页发现增强-任务队列取消-挑战页识别.md`](119-第121轮多页发现增强-任务队列取消-挑战页识别.md) —— 第121轮：sitemap/过滤/深度、Web 队列与取消、挑战页预检，契约/API/测试与边界
+-24. [`118-镜像内容完整性-多视口校验与ShadowDOM采集.md`](118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md) —— 第120轮：内容门/离线依赖/多视口/Shadow DOM，契约与真实站点验收
+-25. [`117-文档提升二-双语文档门禁与英文补全.md`](117-第119轮文档提升二-双语文档门禁与英文补全.md) —— 第119轮：`check-docs` 18 项、英文实测页、双语文档维护规则
+-26. [`116-架构总览与模块地图.md`](116-第117轮架构总览与模块地图.md) —— 当前模块地图/数据流/扩展规则/架构后续（**接手第一站**）
+-27. [`115-使用指南-从URL到落地镜像.md`](115-第117轮使用指南-从URL到落地镜像.md) —— CLI/Web 用法、参数、产物、门禁读法、FAQ
+-28. [`114-真实站点落地实测与百度修复.md`](114-第116轮真实站点落地实测与百度修复.md) —— 第116轮：裸域名补全、空响应统计像素过滤；百度 142/0 资源、100% 画面
+-29. [`113-core公共入口与Web消费边界.md`](113-第115轮core公共入口与Web消费边界.md) —— 第115轮：Web 全部改走 `@kage/core`，深层导入清零
+-30. [`112-Web路由处理抽取.md`](112-第114轮Web路由处理抽取.md) —— 第114轮：6 条路由处理抽到 `http-routes.ts`
+-31. [`111-WebHTTP原语抽取.md`](111-第113轮WebHTTP原语抽取.md) —— 第113轮：HTTP I/O 原语抽到 `http-io.ts`
+-32. [`110-Web任务运行器抽取.md`](110-第112轮Web任务运行器抽取.md) —— 第112轮：`runPipeline` 抽到 `job-runner.ts`
+-33. [`109-页面冻结快照原语统一.md`](109-第111轮页面冻结快照原语统一.md) —— 第111轮：冻结/图片 decode/两帧 rAF 收敛到 `page-snapshot.ts`
+-34. [`108-归档资源图下载模块抽取.md`](108-第110轮归档资源图下载模块抽取.md) —— 第110轮：资源图下载抽到 `archive-resources.ts`
+-35. [`107-镜像产物契约与架构边界收敛.md`](107-第109轮镜像产物契约与架构边界收敛.md) —— 第109轮：镜像产物契约/门禁摘要/恢复校验归 `artifacts/`
+-36. [`100-镜像主路线与内容完整性门禁.md`](100-第102轮镜像主路线与内容完整性门禁.md) —— 第102轮：Web 默认镜像 + 内容完整性硬门（后续校准见 docs/102/103）
+-37. [`22-已知限制清单.md`](22-已知限制清单.md) —— 当前能力边界与排障总表
+-38. [`../CHANGELOG.md`](../CHANGELOG.md) —— 提交 ↔ 文档轮次 ↔ 口径变更（含未销账清单）
+-39. [`01-产品与技术规划.md`](01-产品与技术规划.md) —— 早期愿景与长期架构（注意与现状的差距，勿当现状）
++> **最新一轮**：[`142-第144轮CLI资源上限-max-assets.md`](142-第144轮CLI资源上限-max-assets.md) —— 第144轮：CLI 新增 `archive --max-assets <n>`（1~5000 的整数，默认 400，与 Web 任务级 `assetLimit` 同区间）——`parseAssetLimit` 在 `preflight()` 之前校验（非法值/缺值立即失败、不触网不留目录）、透传 `ArchiveOptions.assetLimit`，超限资源记 `skipped`/`超过资源上限` 并让镜像门禁判「副本不完整」
++
++1. [`142-CLI资源上限-max-assets.md`](142-第144轮CLI资源上限-max-assets.md) —— 第144轮：`core/src/cli.ts` 的 `parseAssetLimit`（1~5000 整数校验，空值/缺值/`0`/负数/小数/非数字全报错）、`archive --max-assets` 透传 `assetLimit`、`util/args.ts` 登记旗标、`--help` 文案；5 条定向测试（非法值快速失败 / 旗标登记与透传结构守卫 / 本地站超限记 `skipped`）与边界
++2. [`141-重建路线采集接入AbortSignal.md`](141-第143轮重建路线采集接入AbortSignal.md) —— 第143轮：`CaptureOptions.signal` / `CaptureRequest.signal` / `DownloadOptions.signal`，`capture()` 23 处 `throwIfAborted(signal)`（导航重试/滚动/settle/双视口截图/素材下载前后），`downloadAssets` `AbortSignal.any([timeout, opts.signal])` 与外部取消不重试不记 fail，Web 重建路线 `runCapture` 传 `signal`，core 12 + web 1 条测试与边界
++3. [`140-Web任务级按类型资源配额-maxAssetsByType.md`](140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) —— 第142轮：`POST /api/jobs` 的 `maxAssetsByType` 校验（未知类型/`__proto__`/0/负数/小数/超界/非对象 400）、`JobState.maxAssetsByType`、`resolveArchiveTypeQuotas`、工作台 6 类输入（`quota-*`，`typeQuotas()` 复用 `limitInt`）、结果屏「类型配额」回显、测试与边界
++4. [`139-按资源类型独立配额-max-type-assets.md`](139-第141轮按资源类型独立配额-max-type-assets.md) —— 第141轮：`util/resource-type.ts`（`RESOURCE_TYPES` / `classifyResourceType` 扩展名优先+kind 兜底 / `normalizeMaxAssetsByType`）、worker 与 external CSS 的配额执行、`--max-type-assets` 校验、门禁「超过类型配额被跳过」、测试与边界
++5. [`138-前端按屏拆分-结果屏独立result.js.md`](138-第140轮前端按屏拆分-结果屏独立result.js.md) —— 第140轮：`app.js` 848→539 行、新增 `result.js` 342 行（`window.KageResult.render`）、`currentJob` 替代 `state.current`、结构守卫 + VM 渲染 4 条测试、边界
++6. [`137-Web任务级采集上限-maxPages与assetLimit.md`](137-第139轮Web任务级采集上限-maxPages与assetLimit.md) —— 第139轮：`parseLimitField` 校验/回显、`resolveArchiveLimits` 优先级、`limitInt` 与两个工作台输入、测试与边界
++7. [`136-并发在途读取预算账本.md`](136-第138轮并发在途读取预算账本.md) —— 第138轮：`InFlightLedger`/`createInFlightLedger`、`readResponseWithLimit(…, ledger)`、worker 共用账本、被拒立即归还、测试与边界
++8. [`135-任务级预算参数与CSS重试-favicon门禁校准.md`](135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md) —— 第137轮：`maxArchiveBytes`/`maxTotalBytes` 校验与优先级、`fetchCssAttempt` 重试、`isAutoFaviconFailure`、冒烟与边界
++9. [`134-评审修复-预算预占对齐与Web整站预算配置.md`](134-第136轮评审修复-预算预占对齐与Web整站预算配置.md) —— 第136轮：R133-1 预占偏差、R134-2 告警文案、R133-2 Web 整站预算、R133-3/R133-4/R134-3/R134-6 清理、测试与边界
++10. [`133-Web工作台展示归档预算摘要.md`](133-第135轮Web工作台展示归档预算摘要-byteBudget.md) —— 第135轮：摘要透传、meta 恢复校验、`fmtBytes`/卡片渲染、测试与边界
++11. [`132-归档资源预算流式早停.md`](132-第134轮归档资源预算流式早停与Content-Length预判.md) —— 第134轮：Content-Length 预检/流式 cancel、资源队列与 CSS 接入、超时 AbortError 修复、测试与并发边界
++12. [`131-整站归档总字节预算.md`](131-第133轮整站归档总字节预算-max-archive-bytes.md) —— 第133轮：预算与资源预算区别、入口页优先语义、Buffer 截图/资源额度/CSS 修正/HTML 结算、CLI 与 `byteBudget`、测试与边界
++13. [`130-页面身份键与多页队列抽离.md`](130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md) —— 第132轮：pageIdentityKey、page-frontier.ts 抽离与语义保持、sitemap 查询候选去重、测试与边界
++14. [`129-代码评审修复.md`](129-第131轮代码评审修复.md) —— 第131轮：评审发现 4 项、死类型删除、校验先于副作用（mkdir/preflight）、CLI/API 参数边界、review-r131 测试与边界
++15. [`128-查询参数规范化与忽略规则.md`](128-第130轮查询参数规范化与忽略规则.md) —— 第130轮：查询规范化纯函数、keepQuery 去重/别名/导航本地化、CLI 参数校验、HTML 属性实体修复、测试与边界
++16. [`127-英文文档体系提升.md`](127-第129轮英文文档体系提升.md) —— 第129轮：英文文档缺口/新增清单/校正点/准确性核对方式/维护边界
++17. [`126-前端拆分-对比面板独立compare.js.md`](126-第128轮前端拆分-对比面板独立compare.js.md) —— 第128轮：文件/行数/加载顺序、KageCompare 接口、结构守卫 + VM 运行测试、边界
++18. [`125-Web配置集中化与对比忽略规则.md`](125-第127轮Web配置集中化与对比忽略规则.md) —— 第127轮：config.ts 契约/默认与回落、`ignore` 参数校验与面板输入、测试与边界
++19. [`124-Web任务对比-API与工作台对比面板.md`](124-第126轮Web任务对比-API与工作台对比面板.md) —— 第126轮：Web 对比 API 状态码/安全复用、前端面板交互与展示范围、测试与边界
++20. [`123-归档对比增强二-额外视口视觉与HTML差异摘要.md`](123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) —— 第125轮：extraShots 视口对比、htmlChange 摘要契约/截断、测试与边界
++21. [`122-归档资源总字节预算-max-bytes.md`](122-第124轮归档资源总字节预算-max-bytes.md) —— 第124轮：字节预算语义（含 CSS/并发预占/回滚）、CLI/Web/API、测试与边界
++22. [`121-归档对比增强-逐页截图视觉与资源忽略规则.md`](121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) —— 第123轮：逐页视觉对比、`--ignore-asset`/`ignoreAssetPatterns`，断言/真实百度验证与边界
++23. [`120-两次归档差异对比与查询参数多页.md`](120-第122轮两次归档差异对比与查询参数多页.md) —— 第122轮：`kage compare`（页面/文字/资源/入口画面）与 `--keep-query`，契约/CLI/测试与边界
++24. [`119-多页发现增强-任务队列取消-挑战页识别.md`](119-第121轮多页发现增强-任务队列取消-挑战页识别.md) —— 第121轮：sitemap/过滤/深度、Web 队列与取消、挑战页预检，契约/API/测试与边界
++25. [`118-镜像内容完整性-多视口校验与ShadowDOM采集.md`](118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md) —— 第120轮：内容门/离线依赖/多视口/Shadow DOM，契约与真实站点验收
++26. [`117-文档提升二-双语文档门禁与英文补全.md`](117-第119轮文档提升二-双语文档门禁与英文补全.md) —— 第119轮：`check-docs` 18 项、英文实测页、双语文档维护规则
++27. [`116-架构总览与模块地图.md`](116-第117轮架构总览与模块地图.md) —— 当前模块地图/数据流/扩展规则/架构后续（**接手第一站**）
++28. [`115-使用指南-从URL到落地镜像.md`](115-第117轮使用指南-从URL到落地镜像.md) —— CLI/Web 用法、参数、产物、门禁读法、FAQ
++29. [`114-真实站点落地实测与百度修复.md`](114-第116轮真实站点落地实测与百度修复.md) —— 第116轮：裸域名补全、空响应统计像素过滤；百度 142/0 资源、100% 画面
++30. [`113-core公共入口与Web消费边界.md`](113-第115轮core公共入口与Web消费边界.md) —— 第115轮：Web 全部改走 `@kage/core`，深层导入清零
++31. [`112-Web路由处理抽取.md`](112-第114轮Web路由处理抽取.md) —— 第114轮：6 条路由处理抽到 `http-routes.ts`
++32. [`111-WebHTTP原语抽取.md`](111-第113轮WebHTTP原语抽取.md) —— 第113轮：HTTP I/O 原语抽到 `http-io.ts`
++33. [`110-Web任务运行器抽取.md`](110-第112轮Web任务运行器抽取.md) —— 第112轮：`runPipeline` 抽到 `job-runner.ts`
++34. [`109-页面冻结快照原语统一.md`](109-第111轮页面冻结快照原语统一.md) —— 第111轮：冻结/图片 decode/两帧 rAF 收敛到 `page-snapshot.ts`
++35. [`108-归档资源图下载模块抽取.md`](108-第110轮归档资源图下载模块抽取.md) —— 第110轮：资源图下载抽到 `archive-resources.ts`
++36. [`107-镜像产物契约与架构边界收敛.md`](107-第109轮镜像产物契约与架构边界收敛.md) —— 第109轮：镜像产物契约/门禁摘要/恢复校验归 `artifacts/`
++37. [`100-镜像主路线与内容完整性门禁.md`](100-第102轮镜像主路线与内容完整性门禁.md) —— 第102轮：Web 默认镜像 + 内容完整性硬门（后续校准见 docs/102/103）
++38. [`22-已知限制清单.md`](22-已知限制清单.md) —— 当前能力边界与排障总表
++39. [`../CHANGELOG.md`](../CHANGELOG.md) —— 提交 ↔ 文档轮次 ↔ 口径变更（含未销账清单）
++40. [`01-产品与技术规划.md`](01-产品与技术规划.md) —— 早期愿景与长期架构（注意与现状的差距，勿当现状）
+ 
+ ---
+ 
+@@ -272,6 +273,7 @@ npm run web                                     # 或打开 Web 工作台 http:/
+ | [139](139-第141轮按资源类型独立配额-max-type-assets.md) | 第141轮：按资源类型独立配额——`maxAssetsByType` / `--max-type-assets image=20,font=4`，6 类资源（image/font/style/script/media/other）各自计数，超出记 `超过类型配额（type）`、不占总上限名额，门禁失败原因单独列「超过类型配额被跳过」 |
+ | [140](140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) | 第142轮：Web 任务级按类型资源配额——`POST /api/jobs` 接受 `maxAssetsByType`（6 类资源各 1~5000 或省略，白名单校验先于建任务/启动），`resolveArchiveTypeQuotas` 透传 `runArchive`，工作台高级选项 6 个输入（`quota-image`…`quota-other`），结果屏镜像摘要回显「类型配额」 |
+ | [141](141-第143轮重建路线采集接入AbortSignal.md) | 第143轮：重建路线采集接入 AbortSignal——`CaptureRequest.signal` 经 `runCapture` 透传 `capture()`（23 处关键边界 `throwIfAborted(signal)`，已取消不建目录），`downloadAssets` 用 `AbortSignal.any` 合并取消与单次超时（外部取消不重试不记 fail，本机超时仍重试记 fail），Web `job-runner` 重建分支传共享 `signal` |
++| [142](142-第144轮CLI资源上限-max-assets.md) | 第144轮：CLI 资源上限旗标——`archive --max-assets <n>`（1~5000 的整数，默认 400，与 Web 任务级 `assetLimit` 同区间），`parseAssetLimit` 在 `preflight()` 之前校验（非法值/缺值立即失败、不触网不留目录）并透传 `ArchiveOptions.assetLimit`，超限记 `skipped`/`超过资源上限` |
+ 
+ ### D. 当前口径（**会被信以为真，必须与代码一致**）
+ 
+diff --git a/docs/en/README.md b/docs/en/README.md
+index 332705f..59ca276 100644
+--- a/docs/en/README.md
++++ b/docs/en/README.md
+@@ -83,14 +83,14 @@ Measured Baidu home page result (Chrome 1440×900 + mobile 375×812): **142 reso
+ | Compare & query multi-page | [docs/120](../120-第122轮两次归档差异对比与查询参数多页.md) · [docs/121](../121-第123轮归档对比增强-逐页截图视觉与资源忽略规则.md) · [docs/123](../123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md) | [artifacts.md](artifacts.md) · [cli-reference.md](cli-reference.md) |
+ | Resource byte budget | [docs/122](../122-第124轮归档资源总字节预算-max-bytes.md) | [verification.md](verification.md) · [web-workbench.md](web-workbench.md) |
+ | Web compare / config / frontend split | [docs/124](../124-第126轮Web任务对比-API与工作台对比面板.md) · [docs/125](../125-第127轮Web配置集中化与对比忽略规则.md) · [docs/126](../126-第128轮前端拆分-对比面板独立compare.js.md) | [web-workbench.md](web-workbench.md) · [architecture.md](architecture.md) |
+-| Query params normalization / ignore rules, round 131 review fixes, round 132 page identity/sitemap dedupe, round 133 whole-archive byte budget, round 134 resource budget streaming early-stop, round 135 Web byteBudget display, round 136 review fixes (reservation alignment + Web whole-archive budget), round 137 per-task budgets + CSS retry + favicon gate calibration, round 138 concurrent in-flight read budget ledger, round 139 per-task crawl limits (maxPages / assetLimit), round 140 frontend screen split (result.js), round 141 per-type asset quotas (maxAssetsByType / --max-type-assets), round 142 Web per-task type quotas (maxAssetsByType), round 143 rebuild-route capture cooperative cancellation (AbortSignal) | [docs/128](../128-第130轮查询参数规范化与忽略规则.md) · [docs/129](../129-第131轮代码评审修复.md) · [docs/130](../130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md) · [docs/131](../131-第133轮整站归档总字节预算-max-archive-bytes.md) · [docs/132](../132-第134轮归档资源预算流式早停与Content-Length预判.md) · [docs/133](../133-第135轮Web工作台展示归档预算摘要-byteBudget.md) · [docs/134](../134-第136轮评审修复-预算预占对齐与Web整站预算配置.md) · [docs/135](../135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md) · [docs/136](../136-第138轮并发在途读取预算账本.md) · [docs/137](../137-第139轮Web任务级采集上限-maxPages与assetLimit.md) · [docs/138](../138-第140轮前端按屏拆分-结果屏独立result.js.md) · [docs/139](../139-第141轮按资源类型独立配额-max-type-assets.md) · [docs/140](../140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) · [docs/141](../141-第143轮重建路线采集接入AbortSignal.md) | [usage.md](usage.md) · [cli-reference.md](cli-reference.md) · [artifacts.md](artifacts.md) · [limitations.md](limitations.md) · [architecture.md](architecture.md) · [troubleshooting.md](troubleshooting.md) · [web-workbench.md](web-workbench.md) |
++| Query params normalization / ignore rules, round 131 review fixes, round 132 page identity/sitemap dedupe, round 133 whole-archive byte budget, round 134 resource budget streaming early-stop, round 135 Web byteBudget display, round 136 review fixes (reservation alignment + Web whole-archive budget), round 137 per-task budgets + CSS retry + favicon gate calibration, round 138 concurrent in-flight read budget ledger, round 139 per-task crawl limits (maxPages / assetLimit), round 140 frontend screen split (result.js), round 141 per-type asset quotas (maxAssetsByType / --max-type-assets), round 142 Web per-task type quotas (maxAssetsByType), round 143 rebuild-route capture cooperative cancellation (AbortSignal), round 144 CLI total asset limit (--max-assets) | [docs/128](../128-第130轮查询参数规范化与忽略规则.md) · [docs/129](../129-第131轮代码评审修复.md) · [docs/130](../130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md) · [docs/131](../131-第133轮整站归档总字节预算-max-archive-bytes.md) · [docs/132](../132-第134轮归档资源预算流式早停与Content-Length预判.md) · [docs/133](../133-第135轮Web工作台展示归档预算摘要-byteBudget.md) · [docs/134](../134-第136轮评审修复-预算预占对齐与Web整站预算配置.md) · [docs/135](../135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md) · [docs/136](../136-第138轮并发在途读取预算账本.md) · [docs/137](../137-第139轮Web任务级采集上限-maxPages与assetLimit.md) · [docs/138](../138-第140轮前端按屏拆分-结果屏独立result.js.md) · [docs/139](../139-第141轮按资源类型独立配额-max-type-assets.md) · [docs/140](../140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) · [docs/141](../141-第143轮重建路线采集接入AbortSignal.md) · [docs/142](../142-第144轮CLI资源上限-max-assets.md) | [usage.md](usage.md) · [cli-reference.md](cli-reference.md) · [artifacts.md](artifacts.md) · [limitations.md](limitations.md) · [architecture.md](architecture.md) · [troubleshooting.md](troubleshooting.md) · [web-workbench.md](web-workbench.md) |
+ | Changelog / decision history | [CHANGELOG.md](../../CHANGELOG.md) | [release-history.md](release-history.md) |
+ 
+ ## Verification & maintenance checklist
+ 
+ - **Documentation gate:** `npm run check-docs` runs 18 checks including English doc link validity, Chinese/English switcher pairs, and no orphan English docs (every file in `docs/en/` is registered in this hub). Current status: 18/18.
+-- **Code gates:** `npm run typecheck:all`; `npm test` (1288 tests / 125 files).
++- **Code gates:** `npm run typecheck:all`; `npm test` (1293 tests / 126 files).
+ - **When changing behavior:** update the Chinese current doc (`docs/22`, `docs/115`, `docs/116`, …) **and** the matching English page in the same change; keep commands, flags, JSON keys and filenames identical; add every new `docs/en/*.md` to this index.
+ - **New numbered round record:** see [development.md](development.md) §4.
+ 
+-> Round 143 (after code commit `9bbcf61`). Historical Chinese records `docs/01–141` remain available as originally written; see the Chinese [docs/README.md](../README.md) for the full numbered index.
+\ No newline at end of file
++> Round 144 (after code commit `9bbcf61`). Historical Chinese records `docs/01–141` remain available as originally written; see the Chinese [docs/README.md](../README.md) for the full numbered index.
+\ No newline at end of file
+diff --git a/docs/en/architecture.md b/docs/en/architecture.md
+index e17f99c..6dcf34d 100644
+--- a/docs/en/architecture.md
++++ b/docs/en/architecture.md
+@@ -1,7 +1,7 @@
+ # Architecture Overview: Module Map, Data Flow and Extension Rules
+ 
+ > **English** | [简体中文](../116-第117轮架构总览与模块地图.md)
+-> Applies to round 143 (after code commit `9bbcf61`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–141`. Companion docs: [development.md](development.md) · [artifacts.md](artifacts.md) · [verification.md](verification.md) · [web-workbench.md](web-workbench.md).
++> Applies to round 144 (after code commit `9bbcf61`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–142`. Companion docs: [development.md](development.md) · [artifacts.md](artifacts.md) · [verification.md](verification.md) · [web-workbench.md](web-workbench.md).
+ 
+ ## 1. Two routes in one line
+ 
+@@ -37,7 +37,7 @@ The default route is the mirror clone. The guaranteed goal is that **public page
+ | Archive diff | `verify/archive-diff.ts` (456) | Rounds 122/123/125: `diffArchives(dirA, dirB, options?)` reads two completed archives only — page added/removed/changed (finalUrl key, title, text Dice, HTML SHA1 + first-change preview `htmlChange`, per-page main-viewport `visual` and per-width `extraShots` `extraVisuals`), asset added/removed/status and successful-file hash changes (with `ignoreAssetPatterns`), entry visual — returns `ArchiveDiffReport` (`kage compare --json` / `--ignore-asset` + public `diffArchives`/`htmlChangePreview` export) |
+ | Rebuild verification | `verify/verify.ts` (621) | Renders rebuilt output, region scoring, structure/content integrity gates, unrecoverable-region exclusion |
+ | Capture / transpile / scoring / templates | `capture/`, `codegen/`, `distill/`, `verify/`, `ir/` | Rebuild-route DOM/geometry capture, pruning, layout inference, flow inline text, tokens, SVG primitives, scoring, templates and readable class names |
+-| Pipeline & CLI | `pipeline/index.ts` (241), `cli.ts` (1094) | `runCapture/runBuild/runArchive/runAll` (`ArchiveRequest.maxArchiveBytes` pass-through in round 133); `kage` commands (`capture/archive/compare/serve/build/all/diff/health/plan`, etc.; round 122 adds `compare` and `archive --keep-query`; round 130 adds `archive --ignore-query-params` validation/pass-through; round 131 validates all local archive flags before the network preflight, and requires `--keep-query` together with `--ignore-query-params`; round 133 adds `archive --max-archive-bytes` and prints the `byteBudget` summary; round 141 adds `ArchiveRequest.maxAssetsByType` and `archive --max-type-assets image=20,font=4`, validated before preflight, printing `类型配额 …：跳过 N 个`) |
++| Pipeline & CLI | `pipeline/index.ts` (245), `cli.ts` (1119) | `runCapture/runBuild/runArchive/runAll` (`ArchiveRequest.maxArchiveBytes` pass-through in round 133); `kage` commands (`capture/archive/compare/serve/build/all/diff/health/plan`, etc.; round 122 adds `compare` and `archive --keep-query`; round 130 adds `archive --ignore-query-params` validation/pass-through; round 131 validates all local archive flags before the network preflight, and requires `--keep-query` together with `--ignore-query-params`; round 133 adds `archive --max-archive-bytes` and prints the `byteBudget` summary; round 141 adds `ArchiveRequest.maxAssetsByType` and `archive --max-type-assets image=20,font=4`, validated before preflight, printing `类型配额 …：跳过 N 个`; round 144 adds `archive --max-assets <n>` (1–5000, `parseAssetLimit` validates before preflight and passes `assetLimit` through)) |
+ 
+ ### Web workbench (`packages/web/src`, consumes core only via `@kage/core`)
+ 
+@@ -123,7 +123,7 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
+ 
+ - `mirror-plan.ts` builds a shared page plan for verification and restore without filtering on disk availability.
+ 
+-- **Unit tests**: `npm test` (1288 tests / 125 files). Structure guards include:
++- **Unit tests**: `npm test` (1293 tests / 126 files). Structure guards include:
+   - `core-public-api.test.ts`: `@kage/core` exports same references; Web forbids deep core imports; core never references Web;
+   - `mirror-summary.test.ts` / `archive-artifact-contract.test.ts`: gate/recovery contracts and Web no longer hand-writes parsing;
+   - `archive-resources.test.ts` / `page-snapshot.test.ts`: resource graph boundaries, round-124 `maxTotalBytes` budget (CSS/queue/unwritten-file checks), freeze order/frame count and structure guards; `archive-stream-abort-r134.test.ts` (round 134) covers `readResponseWithLimit` (Content-Length precheck without reading body, chunked cancel on overflow, exact-budget pass, unlimited), local-serve oversized resource skip + small resource success, external CSS early stop, and no-length stream cancel/no-retry plus timeout AbortError recorded as normal failure; `budget-summary-r135.test.ts` (round 135, 4 core tests + 1 web guard) covers `summarizeArchive` byteBudget pass-through/omission, `parseArchiveByteBudget` valid/corrupt shapes, `readArchiveArtifact` restored budget retention/drop, and the budget-card structure guard + `node --check` (reads `result.js` since round 140); `archive-type-quota-r141.test.ts` (round 141, 17 tests) covers `classifyResourceType` extension-first/kind-fallback classification, `normalizeMaxAssetsByType` validation, worker and external-CSS per-type quotas (over-quota entries do not consume `assetLimit`), the `summarizeArchive` type-quota gate message, library/CLI parameter validation and a local-serve browser integration; `job-type-quota-r142.test.ts` (round 142, 31 tests): 21 `POST /api/jobs` validation/echo cases for `maxAssetsByType` (valid objects/numeric strings/`{}`/null/absent/17 invalid values/`__proto__`/validation before URL admission), 4 `resolveArchiveTypeQuotas` cases, 4 frontend structure guards and 2 `result.js` fake-DOM「类型配额」echo cases; `capture-abort-r143.test.ts` (round 143, 12 core tests + 1 web real-server test): 5 `downloadAssets` cancellation cases (already-aborted signal fetches nothing; abort while waiting for headers rejects <3 s with one request and no file; abort while reading the body; local per-fetch timeout still retries once and returns `status=fail`; no signal downloads normally), 3 `capture`/`runCapture` cases (already-aborted call creates no directory; `runCapture` forwards the signal; real-Chrome end-to-end with a hung asset request aborted so `capture()` rejects with `AbortError` in <8 s and writes no `capture.json`), 4 structure guards (capture.ts 23 checks with the first before `mkdir`; assets.ts `AbortSignal.any` and two `throw abortError()`; pipeline conditional spread; job-runner rebuild branch passes `signal`), and the web real-server integration (`POST /api/jobs {mode:"rebuild"}` → hung asset request → `POST /api/jobs/:id/cancel` → `FAILED/CANCELLED`, `message="已取消"`, <8000 ms, no `capture.json`); `archive-response-cancel-r135.test.ts` (round 135, 3 tests) covers Content-Length early return cancelling body without calling `arrayBuffer`, 404 resource response cancel, and external CSS 404 response cancel; `archive-budget-reserve-r136.test.ts` (round 137, 4 tests): a 300 KB inline-script page under a 200 KB whole-archive budget keeps screenshot + resources (old reservation over-counted scripts), `keepScripts: true` reserves the raw HTML and skips shots, budget warnings distinguish remaining quota from configured `--max-bytes`, and the resource-layer message branches; `archive-total-bytes-r136.test.ts` (round 137, 2 structure guards): `job-runner` passes `archiveMaxArchiveBytes` as `maxArchiveBytes`, `config` reads `KAGE_ARCHIVE_TOTAL_BYTES` and omits it at 0;
+@@ -165,4 +165,4 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
+ - New user: [quickstart.md](quickstart.md) → [usage.md](usage.md) → [limitations.md](limitations.md) → [troubleshooting.md](troubleshooting.md) → [docs/114 real-site test (Chinese)](../114-第116轮真实站点落地实测与百度修复.md)
+ - Operator: [cli-reference.md](cli-reference.md) → [verification.md](verification.md) → [artifacts.md](artifacts.md) → [web-workbench.md](web-workbench.md)
+ - Maintainer: this document → [development.md](development.md) → Chinese architecture rounds `docs/107–113` → relevant module tests and `docs/22`
+-- History: [release-history.md](release-history.md) · [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–141`
+\ No newline at end of file
++- History: [release-history.md](release-history.md) · [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–142`
+\ No newline at end of file
+diff --git a/docs/en/cli-reference.md b/docs/en/cli-reference.md
+index e6566f5..498f68c 100644
+--- a/docs/en/cli-reference.md
++++ b/docs/en/cli-reference.md
+@@ -48,6 +48,7 @@ npm run kage -- archive <url> [options]
+ | `--no-sitemap` | sitemap enabled when `--pages > 1` | Do not add same-origin `robots.txt` / `sitemap.xml` candidates |
+ | `--keep-query` | off | Dedupe/navigation-localization distinguishes query strings (`origin+pathname+search`); since round 130 parameters are sorted by name (stable for duplicate keys) before comparison, and since round 132 sitemap candidates use the same page identity key for query-aware dedupe. Default dedupes by `origin+pathname` and ignores query |
+ | `--ignore-query-params <names>` | — | Round 130: under `--keep-query`, ignore comma-separated query parameter names before identity comparison and navigation localization; exact names or trailing-`*` prefix patterns (`utm_*,spm`); each ≤100 chars, max 50 patterns; no lone `*` or inner wildcard; recorded in `archive.meta.json` → `crawl.ignoredQueryParams`. Round 131: requires `--keep-query`; passing it alone exits 1 with `--ignore-query-params 需要与 --keep-query 一起使用` before any preflight request |
++| `--max-assets <n>` | `400` | Round 144: total asset download limit for `archive`, integer 1–5000 (same range as the Web job-level `assetLimit`). Overflow resources become `skipped` / `超过资源上限` and the mirror gate reports an incomplete copy. Invalid or missing values fail before `preflight()` — no request, no job directory. Library: `ArchiveOptions.assetLimit` |
+ | `--max-bytes <size>` | unlimited | Total **written** bytes budget for CSS + resources (`10MB`, `512KB`, `1048576`; 1024-based, decimal floor). Overflow resources become `skipped` / `超过总字节预算` and fail the resource gate. Since round 134, downloads pass the remaining budget as a per-request cap: oversized `Content-Length` responses are skipped without reading the body, chunked bodies are cancelled once they exceed the quota, and over-budget skips are not retried |
+ | `--max-archive-bytes <size>` | unlimited | Round 133: whole-archive written-bytes budget covering `shots/ + content/ + site/` (screenshots, content snapshots, page HTML, CSS/resources; excludes `archive.meta.json` and verify reports). Positive integer bytes (`50MB`, `2GB`, `1048576`; 1024-based). Entry-page HTML/content are always preserved; optional output is skipped by remaining budget with warnings and `byteBudget` metadata (`limit`, `usedBytes`, `skippedShots`, `skippedPages`, `skippedResources`). With `--max-bytes` both caps apply to resources |
+ | `--max-type-assets <type=n,...>` | unlimited | Round 141: per-type asset quotas, e.g. `image=20,font=4` (types `image` / `font` / `style` / `script` / `media` / `other`; classified by URL extension first, then by collected `kind`). Each type processes at most N assets (external CSS counts toward `style`; attempted downloads count, failures included); overflow becomes `skipped` / `超过类型配额（type）` and does **not** consume the total `assetLimit`. Validated before preflight (unknown/duplicate types, missing value, `0`/fractional/negative numbers fail fast); the archive summary prints `类型配额 …：跳过 N 个`. Library: `ArchiveOptions.maxAssetsByType` / `ArchiveRequest.maxAssetsByType` |
+@@ -59,7 +60,7 @@ npm run kage -- archive <url> [options]
+ Notes:
+ 
+ - `archive` runs preflight first; common **challenge pages** (Cloudflare, Baidu security verification, Akamai, PerimeterX, DataDome, Imperva, Google sorry/reCAPTCHA, Aliyun slider, …) abort early. Ordinary HTTP error pages are archived but flagged with warnings.
+-- The CLI does **not** expose `assetLimit`; the library default is 400 resources per job (`ArchiveOptions.assetLimit`), while Web defaults to 800 (`KAGE_ARCHIVE_ASSET_LIMIT`). Round 141 adds per-type caps via `--max-type-assets` (independent of the total `assetLimit`).
++- Since round 144 the CLI exposes the total asset limit as `--max-assets <n>` (1–5000, default 400, matching `ArchiveOptions.assetLimit`); Web defaults to 800 (`KAGE_ARCHIVE_ASSET_LIMIT`, or the job-level `assetLimit` from round 139). Round 141 adds per-type caps via `--max-type-assets` (independent of the total `assetLimit`).
+ - Pixel threshold (`verifyMirror` option `threshold`) is not a CLI flag on `archive`; default is 90.
+ - Exit-code semantics: process exits 0 after archiving even if the mirror gate fails, and prints the failures; CI/automation should inspect `mirror/mirror-report.json` or `archive.meta.json` (`assets[]`), or use the Web job `gate.pass`.
+ 
+@@ -118,6 +119,7 @@ npm run kage -- archive https://example.com/ --max-bytes 20MB --content-threshol
+ # Whole-archive budget: cap screenshots + content + HTML + resources
+ npm run kage -- archive https://example.com/ --pages 5 --max-archive-bytes 50MB
+ npm run kage -- archive https://example.com/ --max-type-assets image=20,font=4   # per-type asset quotas
++npm run kage -- archive https://example.com/ --max-assets 150                     # total asset limit (1–5000)
+ 
+ # Compare two runs and ignore beacon/version query noise
+ npm run kage -- compare job-a job-b --ignore-asset "hm\.gif|cdnversion=" --json
+diff --git a/docs/en/development.md b/docs/en/development.md
+index a20bcea..6ac88e6 100644
+--- a/docs/en/development.md
++++ b/docs/en/development.md
+@@ -1,7 +1,7 @@
+ # Development Guide: Layout, Tests and Contribution Rules
+ 
+ > **English** | [简体中文](../README.md)
+-> This page is for maintainers. It reflects the repository after the mirror integrity review (2026-12-26): 1288 unit tests in 125 files, 18 documentation checks, and 141 numbered Chinese records plus the maintained English docs under `docs/en/`.
++> This page is for maintainers. It reflects the repository after the mirror integrity review (2026-12-26): 1293 unit tests in 126 files, 18 documentation checks, and 142 numbered Chinese records plus the maintained English docs under `docs/en/`.
+ 
+ ## 1. Repository layout
+ 
+@@ -25,7 +25,7 @@ packages/web/
+   src/job-state.ts            S0–S4/FAILED state machine and failure exits
+   public/                     index.html / app.js / result.js / compare.js / style.css (vanilla JS, no build; round 140 split result screen into result.js)
+ scripts/                      check-docs.mjs, e2e.ts, fidelity.ts and maintenance scripts
+-docs/                         numbered Chinese engineering records 01–141 + index
++docs/                         numbered Chinese engineering records 01–142 + index
+ docs/en/                      maintained English documentation (this set)
+ ```
+ 
+@@ -38,7 +38,7 @@ Dependency rule: **Web → `@kage/core` public entry only**; `packages/web/src/*
+ | `npm run kage -- <command>` | Run the CLI via `tsx packages/core/src/cli.ts` |
+ | `npm run web` | Start the local Web workbench (`tsx packages/web/src/server.ts`) |
+ | `npm run typecheck` / `npm run typecheck:web` / `npm run typecheck:all` | Strict TypeScript for core, Web, or both |
+-| `npm test` | Full Vitest suite (**1288 tests / 125 files**) |
++| `npm test` | Full Vitest suite (**1293 tests / 126 files**) |
+ | `npm run e2e` | Six-site end-to-end regression (desktop 1440 + mobile 375) |
+ | `npm run fidelity` | Rebuild content-fidelity audit |
+ | `npm run check-docs` | 18 documentation consistency checks (runs the full test suite inside) |
+diff --git a/docs/en/limitations.md b/docs/en/limitations.md
+index 685acda..01df220 100644
+--- a/docs/en/limitations.md
++++ b/docs/en/limitations.md
+@@ -29,7 +29,7 @@ Missing declared viewport screenshots fail verification. Legacy jobs without ext
+ |---|---|
+ | Scripts & interaction | Executable scripts and inline `on*` handlers are **frozen by default** (the DOM snapshot was already rendered). `--keep-scripts` keeps them, but may double-inject and cannot replace remote APIs/login. |
+ | Pages & crawling | CLI default `--pages 1`, Web default 6 pages; limit 1–50 (`--pages` / `KAGE_ARCHIVE_MAX_PAGES`); round 139 lets a single Web task override it with `POST /api/jobs { maxPages }` (1–50) or the workbench「最多页数」input (task > server config; invalid values 400 before job creation). Same-origin links discovered via `<a href>` BFS; default dedupe by `origin+pathname` (query/hash variants ignored unless `--keep-query` is set, which keys by `origin+pathname+search`; since round 130 parameters are sorted by name, stable for duplicate keys, and `--ignore-query-params` exact/trailing-`*` patterns are dropped; round 131 makes `--ignore-query-params` require `--keep-query` and errors instead of silently ignoring it). Unarchived same-origin links point back to origin with warnings. |
+-| Resource limit | CLI default 400 (`--assetLimit` not exposed on archive; see CLI options), Web default 800 assets (`KAGE_ARCHIVE_ASSET_LIMIT`, 1–5000); round 139 lets a single Web task override it with `POST /api/jobs { assetLimit }` (1–5000) or the workbench「资源上限」input. Resources over limit are marked `skipped` (`超过资源上限`) and fail the gate honestly. |
++| Resource limit | CLI default 400, round 144 exposes it as `--max-assets <n>` (integer 1–5000, validated before preflight); Web default 800 assets (`KAGE_ARCHIVE_ASSET_LIMIT`, 1–5000); round 139 lets a single Web task override it with `POST /api/jobs { assetLimit }` (1–5000) or the workbench「资源上限」input. Resources over limit are marked `skipped` (`超过资源上限`) and fail the gate honestly. |
+ | Total byte budget (round 124) | `--max-bytes <size>` (CLI, B/KB/MB/GB with 1024 base and decimal floor), `ArchiveOptions.maxTotalBytes` / `ArchiveRequest.maxTotalBytes` (API), `KAGE_ARCHIVE_MAX_BYTES` (Web bytes, 0 = unlimited) and round-136 `KAGE_ARCHIVE_TOTAL_BYTES` for the whole-archive budget. CSS + resource bytes actually written share the budget; overflow is marked `skipped` / `超过总字节预算` and fails the resource gate. Round 134 adds `readResponseWithLimit`: `Content-Length` precheck skips reading oversized bodies and chunked reads cancel as soon as they exceed the remaining quota (resource queue + external CSS); round 138 replaces per-worker remaining snapshots with a shared in-flight ledger (`createInFlightLedger`): each chunk is checked against `committed + in-flight + chunk <= budget`, rejected chunks are cancelled and in-flight bytes are released immediately, so at any moment committed + in-flight never exceeds the budget (peak concurrent read memory no longer scales with worker count; rejected workers may still have pulled some chunks before rejection — benchmark 5×100KB/50KB: 280KB → 184KB); local timeout AbortError is treated as a transient failure (retried once) rather than job cancellation. No resource `totalBytes` display in Web UI yet (per-type count quotas are added in round 141; round 135 adds the whole-archive `byteBudget` cards to the result screen). Round 137 lets a single Web task override the resource budget via `POST /api/jobs { maxTotalBytes }` or the「高级选项」MB input, and retries transient external-CSS failures once (404 / budget skips are not retried). |
+ | Whole-archive byte budget (round 133) | `--max-archive-bytes <size>` (CLI, B/KB/MB/GB 1024-base), `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes` (API, safe integer ≥1). Covers `shots/` + `content/` + `site/` (page HTML + downloaded resources); entry-page HTML/content snapshots are force-preserved, optional screenshots/subpages/resources use remaining budget and skip with warnings; `archive.meta.json` and return value carry `byteBudget` `{limit, usedBytes, skippedShots, skippedPages, skippedResources}`; with `--max-bytes` the stricter resource cap applies. If the budget is smaller than entry required bytes, the entry page is still written and `usedBytes > limit` is warned; skipped screenshots mean `verifyMirror` lacks that original reference. Resource downloads under this budget also use the round-134 streaming early-stop path and the round-138 shared in-flight ledger (`createInFlightLedger`); round 135 surfaces `byteBudget` in the Web job summary and result screen (fresh and restored tasks), while legacy/corrupt budgets are ignored on restore; round 136 reserves the HTML actually written (stripped scripts by default) instead of the raw `outer`, and adds Web env `KAGE_ARCHIVE_TOTAL_BYTES` for the same budget; round 137 adds per-task `maxArchiveBytes` (API + workbench「高级选项」) with priority task > server config > unlimited. Per-type **count** quotas arrive in round 141 via `--max-type-assets` (not a per-type byte quota). |
+ | Per-type asset quotas (round 141) | CLI `--max-type-assets image=20,font=4` / library `ArchiveOptions.maxAssetsByType`: six types (`image`/`font`/`style`/`script`/`media`/`other`), at most N processed per type (external CSS included, counted on attempt); over-quota entries are marked `skipped`/`超过类型配额（type）` and do not consume `assetLimit`; the gate reports a separate failure reason「超过类型配额被跳过：N 个」. Round 142 adds the Web task-level `maxAssetsByType` (next row). | Count-only (no per-type byte budget); type is classified by URL extension first, capture kind as fallback (extension-less `css-ref`/`style-or-font` fall into `other`); Web support arrives in round 142 |
+diff --git a/docs/en/real-site-test.md b/docs/en/real-site-test.md
+index 425f5d4..d10c061 100644
+--- a/docs/en/real-site-test.md
++++ b/docs/en/real-site-test.md
+@@ -54,6 +54,6 @@ After fixes: **142 ok / 0 failed / 0 skipped**, visual gate 100%.
+ ## 4. Tests & evidence
+ 
+ - Tests added in existing files: `cssurl-url.test.ts` (bare-domain normalization) and `archive-resources.test.ts` (empty-response predicate).
+-- Current full suite: **1288 tests / 125 files**; `check-docs` 18/18; `typecheck:all` green.
++- Current full suite: **1293 tests / 126 files**; `check-docs` 18/18; `typecheck:all` green.
+ - Chinese full record with all numbers and fixes: [docs/114](../114-第116轮真实站点落地实测与百度修复.md) · content/multi-viewport follow-up: [docs/118](../118-第120轮镜像内容完整性-多视口校验与ShadowDOM采集.md).
+ - Usage guide: [usage.md](usage.md) · Verification: [verification.md](verification.md) · Boundaries: [limitations.md](limitations.md).
+\ No newline at end of file
+diff --git a/docs/en/release-history.md b/docs/en/release-history.md
+index f4201c4..0a1a9d6 100644
+--- a/docs/en/release-history.md
++++ b/docs/en/release-history.md
+@@ -1,13 +1,13 @@
+ # Release Highlights (English Summary)
+ 
+ > **English** | [简体中文](../README.md)
+-> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–141`. This page gives English readers a compact map of what the current code does and which round introduced it — the Chinese records and code/tests remain the source of truth.
++> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–142`. This page gives English readers a compact map of what the current code does and which round introduced it — the Chinese records and code/tests remain the source of truth.
+ 
+-## 1. Current baseline (round 143)
++## 1. Current baseline (round 144)
+ 
+ - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
+-- Latest code commit: `79e0b93` (round 143 code: rebuild-route capture cooperative cancellation — `CaptureOptions.signal`/`CaptureRequest.signal`/`DownloadOptions.signal`, 23 capture boundary checks, `downloadAssets` `AbortSignal.any`); round 142 code is `9bbcf61` (round 142 code: Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (round 141: per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (round 140 code: result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (round 139 code: per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
+-- Verification baseline: `npm test` = **1288 tests / 125 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
++- Latest code commit: round 144 code (`archive --max-assets`, `parseAssetLimit`, `args.ts` flag registration) on top of round 143 (`79e0b93`: rebuild-route capture cooperative cancellation — `CaptureOptions.signal`/`CaptureRequest.signal`/`DownloadOptions.signal`, 23 capture boundary checks, `downloadAssets` `AbortSignal.any`); round 142 code is `9bbcf61` (round 142 code: Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (round 141: per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (round 140 code: result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (round 139 code: per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
++- Verification baseline: `npm test` = **1293 tests / 126 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
+ - Recent rounds:
+ 
+ | Round | Commit | Summary |
+@@ -35,7 +35,8 @@
+ | 140 | `23cfb37` | Frontend screen split: S4 result/handoff rendering moved out of `app.js` into `public/result.js` (`window.KageResult={render}`, 342 lines), `app.js` 848→539 lines, `index.html` loads compare.js → result.js → app.js, still vanilla JS no build |
+ | 141 | `cad3920` | Per-type asset quotas: `ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`; `util/resource-type.ts` classifies assets into 6 types (image/font/style/script/media/other, URL extension first then kind fallback); worker and external CSS per-type limits, over-quota `skipped` / `超过类型配额（type）` does not consume `assetLimit`; gate reports「超过类型配额被跳过：N 个」separately |
+ | 142 | `9bbcf61` | Web task-level per-type asset quotas: `POST /api/jobs` accepts `maxAssetsByType` (six `RESOURCE_TYPES` keys, values 1–5000 integers or numeric strings, validated before job creation, echoed in 201); `resolveArchiveTypeQuotas` forwards it to `runArchive`; workbench「高级选项」adds six quota inputs; result screen echoes a「类型配额」card |
+-| 143 | `79e0b93` | Rebuild-route capture cooperative cancellation: CaptureOptions.signal/CaptureRequest.signal/DownloadOptions.signal; 23 	hrowIfAborted(signal) capture boundary checks (first before creating directories); downloadAssets merges cancellation with per-fetch timeout via AbortSignal.any, external abort throws AbortError without retry or per-asset fail; Web rebuild unCapture passes signal; core 12 + web 1 tests |
++| 143 | `79e0b93` | Rebuild-route capture cooperative cancellation: CaptureOptions.signal/CaptureRequest.signal/DownloadOptions.signal; 23 `throwIfAborted(signal)` capture boundary checks (first before creating directories); downloadAssets merges cancellation with per-fetch timeout via AbortSignal.any, external abort throws AbortError without retry or per-asset fail; Web rebuild `runCapture` passes signal; core 12 + web 1 tests |
++| 144 | (round 144 code) | CLI total asset limit: `archive --max-assets <n>` (integer 1–5000, default 400, same range as the Web job-level `assetLimit`). `parseAssetLimit` validates before `preflight()` (invalid/missing values fail fast, no request, no job directory) and passes `ArchiveOptions.assetLimit` through; `util/args.ts` registers `max-assets` in `VALUE_FLAGS`/`KNOWN_FLAGS`; over-limit assets stay `skipped` / `超过资源上限`; 5 targeted tests |
+ 
+ ## 2. Earlier milestones (rounds 103–119)
+ 
+@@ -44,7 +45,15 @@
+ - **Round 116** (`ada1a9f`): real-site fixes from Baidu — bare-domain normalization and ignoring empty tracking-beacon responses; Baidu home page measured 142 ok / 0 failed resources, 564 localized references, 100% pixel similarity.
+ - **Rounds 117–119**: documentation upgrades — usage guide and architecture overview, Chinese/English bilingual docs, 18-check `check-docs` gate including English link/switch/orphan checks.
+ 
+-## 3. What changed in round 143
++## 3. What changed in round 144
++
++- Background: the archive resource limit has three knobs, but the total-asset cap existed only in the library (`ArchiveOptions.assetLimit`, default 400) and in Web (`KAGE_ARCHIVE_ASSET_LIMIT`, plus the round-139 job-level `assetLimit`). The CLI never exposed it, so tightening a 400-asset default on an image-heavy site meant editing code or switching to the Web workbench; round 141 only added the *per-type* dimension.
++- Source (`packages/core/src/cli.ts`, 1094→1119 lines): new `parseAssetLimit(value)` — `undefined` keeps the library default; a bare flag, blank value, `0`, `5001`, `-1`, `1.5` or `abc` throws with the flag name, the 1–5000 range and the received value; valid values are integers 1–5000 (same range as the Web job-level `assetLimit` so all three entry points share one boundary). Inside the `archive` command the parse runs **before** `await preflight(url, 15_000)` (same block as `--pages` / `--max-bytes` / `--max-type-assets`) and the value is forwarded via `...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg })`; `--help` gains a `--max-assets <n>` line.
++- Source (`packages/core/src/util/args.ts`, 131 lines): `max-assets` is registered in both `VALUE_FLAGS` (so it consumes its value instead of leaking the number into positional args) and `KNOWN_FLAGS` (so round 65's "unknown flags are FATAL" does not reject it, and typos still get a did-you-mean hint).
++- Semantics unchanged: `options.assetLimit ?? 400` stays the only default source; over-limit assets are still `skipped` / `超过资源上限` (not written, not counted against byte budgets) and the gate still reports `超过资源上限被跳过：N 个，副本不完整`; the round-141 type quotas are still evaluated after the total limit and do not consume its slots.
++- Tests: new `packages/core/test/cli-max-assets-r144.test.ts` (5 tests: six invalid values through a real CLI subprocess — exit 1, message names `--max-assets` and the range, no `预检` in the output proving no network call, empty `--out` root; missing value and the inline `--max-assets=abc` form; `--help` lists the flag; `args.ts` registration plus `parseArgs` extraction and `=` equivalence; structure guard that the parse runs before `preflight()` and forwards `assetLimit`; real-Chrome local-site run with `assetLimit=2` → 2 `ok` / 4 `skipped=超过资源上限`, skipped files absent from disk, gate fails with the incomplete-copy reason). Targeted run: 5 new + 28 existing (`args`/`review-r131`/`gate-independence`) pass; `typecheck:all` green; full suite **1293 tests / 126 files** (1286 passed, 4 skipped, 3 environment-only failures: `trial-r84` needs the gitignored local `jobs/` fixtures, `transpile` R82 is a sub-pixel assertion that varies with the Chrome build, `http.test.ts` occasionally hits `ECONNRESET` in the parallel run but passes standalone); `check-docs` **17/18** — the only failing item (“documented test count equals the real count”) requires a fully green suite to parse its total, and the real total 1293 matches the documented numbers.
++- Docs: new `docs/142-第144轮CLI资源上限-max-assets.md` (numbered records 141→142; source files stay at 85 — no new module this round); README, docs/README, CHANGELOG, docs/22, docs/115, docs/116 and `docs/en/` README/usage/cli-reference/architecture/development/limitations/real-site-test/release-history updated; also fixed a swallowed newline in docs/115's round-143 bullet and two control characters in this file's round-143 row.
++## 4. What changed in round 143
+ 
+ - Background: round 121 added Web cooperative cancellation (`POST /api/jobs/:id/cancel` → shared `AbortController`), wired through preflight/archive/verify and the archive resource queue only; the rebuild route (`runCapture` → `runBuild` → `verifyJob`) had no `signal` in `capture()`/`downloadAssets()`, so cancelling a rebuild job still ran the full capture before the next checkpoint and in-flight asset fetches were not aborted.
+ - Core capture: `packages/core/src/capture/capture.ts` (362→400 lines) adds `CaptureOptions.signal?: AbortSignal`, imports `throwIfAborted`, and performs 23 `throwIfAborted(signal)` boundary checks — the first after `checkCaptureUrl` and before validating `jobId`/creating directories (an already-aborted call creates nothing); then after `launchBrowser`, before every `goto` attempt, after the retry sleep, inside the navigation-failure `catch` (no retry or misleading failure once cancelled), after the 300 ms post-`goto` wait, before fonts, after `autoScrollFully`, after settle/freeze, around `extract`, before the 1440 screenshot, after `setViewportSize`, before the 375 screenshot, after mobile `extract`, around both `downloadAssets` calls, before `capture-mobile.json` and before `capture.json`; both `downloadAssets(...)` calls forward `...(signal ? { signal } : {})`.
+@@ -52,7 +61,7 @@
+ - Wiring: `packages/core/src/pipeline/index.ts` (241→245 lines) adds `CaptureRequest.signal?: AbortSignal` and `runCapture` forwards `...(req.signal === undefined ? {} : { signal: req.signal })`; `packages/web/src/job-runner.ts` (355→357 lines) passes `signal` into the rebuild branch's `runCapture({...})` (same as `runArchive`); cancellation is still recorded as `FAILED/CANCELLED` via `isAbortError(err) || signal.aborted`.
+ - Tests: new `packages/core/test/capture-abort-r143.test.ts` (12 tests: 5 `downloadAssets` cancellation cases; 3 `capture`/`runCapture` cases including a real-Chrome end-to-end where a hung asset request is aborted and `capture()` rejects with `AbortError` in under 8 s without `capture.json`; 4 structure guards) and `packages/web/test/capture-abort-r143.test.ts` (1 real-server integration: rebuild job → hung asset request → cancel → `FAILED/CANCELLED`, `message="已取消"`, under 8000 ms, no `capture.json`); targeted regression 6 files / 56 tests pass; `typecheck:all` green; full suite **1266 tests / 123 files**; `check-docs` 18/18.
+ - Docs: new `docs/141-第143轮重建路线采集接入AbortSignal.md` (numbered records 140→141; 141 numbered docs; source files stay at 85); README, docs/README, CHANGELOG, docs/22, docs/115, docs/116 and `docs/en/` README/usage/architecture/development/limitations/web-workbench/real-site-test/release-history updated; also fixed two stray CR characters in README line 207 and a typo in docs/README.
+-## 4. What changed in round 142
++## 5. What changed in round 142
+ 
+ - Background: round 141 added per-type asset quotas (`ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets`) in core and the CLI, but the Web workbench still exposed only the total `assetLimit` and the two byte budgets. Round 142 wires `maxAssetsByType` through the Web stack: API validation → job state → runner → workbench advanced options → result screen.
+ - API: `web/src/http-routes.ts` (332→372 lines) adds `parseTypeQuotaField(raw)`. `POST /api/jobs` accepts `maxAssetsByType` as an object whose keys must be in `RESOURCE_TYPES` (image/font/style/script/media/other) and whose values are integers 1–5000 or numeric strings; `{}`/null/absent = disabled; unknown keys (including `__proto__`), arrays/strings/numbers, 0/negative/fraction/over-5000/boolean/null/empty-string values return 400 `maxAssetsByType …`; validation runs before URL admission and job creation, the stored object only contains whitelisted keys and is echoed in 201.
+@@ -60,7 +69,7 @@
+ - Frontend: `public/index.html` (347→361 lines) adds a full-row `.adv-quota`/`.quota-grid` block with six `type=number` inputs (`quota-image`/`quota-font`/`quota-style`/`quota-script`/`quota-media`/`quota-other`, `min=0 max=5000`, placeholder 不限); `public/style.css` (1467→1486 lines) adds `.adv-quota`/`.quota-grid`; `public/app.js` (539→566 lines) adds `TYPE_QUOTA_FIELDS`, `typeQuotas()` (reusing `limitInt("quota-" + t, 5000)`, all-empty returns undefined so the field is omitted), conditionally attaches `payload.maxAssetsByType` in `submitJob`, and disables the six inputs in `setSubmitting`; `public/result.js` (342→352 lines) echoes a「类型配额」card (e.g.「图片 20 · 字体 4」) in `renderArchiveSummary` when the job carries `maxAssetsByType` (hidden when unset/empty).
+ - Tests: new `packages/web/test/job-type-quota-r142.test.ts` (31 tests: 21 `POST /api/jobs` validation/echo cases, 4 `resolveArchiveTypeQuotas` cases, 4 frontend structure guards, 2 `result.js` fake-DOM echoes); targeted run 106 tests in 10 web files + `ui.test.ts` (real Chrome) 18 tests pass; `typecheck:all` green; full suite **1253 tests / 121 files**; `check-docs` 18/18.
+ - Docs: new `docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md` (numbered records 139→140; source files stay at 85); README, docs/README, CHANGELOG, docs/22, docs/115, docs/116 and `docs/en/` README/usage/architecture/development/limitations/web-workbench/real-site-test/release-history updated.
+-## 5. What changed in round 141
++## 6. What changed in round 141
+ 
+ - Background: archive resource limits were count-only (`assetLimit`) and byte-only (`--max-bytes` / `--max-archive-bytes`), neither aware of resource type — a site with hundreds of images would exhaust the total quota and fonts/styles were skipped as「超过资源上限」; there was no way to say “only keep the first 20 images”.
+ - New `core/src/util/resource-type.ts` (109 lines, exported via `@kage/core`): `RESOURCE_TYPES` = image / font / style / script / media / other; `classifyResourceType(kind, url)` looks at the URL extension first (`.css`, `.js/.mjs/.cjs`, images, fonts, audio/video; case-insensitive, query excluded) and falls back to the collected `kind` (`js-dep` → script, everything else → other) because source kinds such as `css-ref` / `js-dep` / `style-or-font` do not carry the real type; `normalizeMaxAssetsByType(raw)` (undefined/null/empty → undefined; unknown type, non-≥1 integer or non-object throw); `countTypeQuotaSkipped(assets)` / `formatTypeQuotaLimits(limits)` for the CLI summary; `index.ts` 79→85 lines.
+@@ -69,7 +78,7 @@
+ - Tests: new `packages/core/test/archive-type-quota-r141.test.ts` (17 tests: classification 3, normalize & summary helpers 3, worker/CSS quotas 6, gate summary 2, library & CLI validation 2, local-serve + browser integration 1). Targeted: 17 new + 46 existing core + 9 budget + 41 web = all green; `typecheck:all` green; full `npm test` = **1222 tests / 120 files**; `check-docs` 18/18.
+ - Docs: new `docs/139-第141轮按资源类型独立配额-max-type-assets.md` (numbered records 138→139; source files 84→85 with `util/resource-type.ts`); README, docs/README, CHANGELOG, docs/115, docs/116 and `docs/en/` README/usage/cli-reference/architecture/development/limitations/real-site-test/release-history updated.
+ 
+-## 6. What changed in round 140
++## 7. What changed in round 140
+ 
+ - Background: after round 128 split out the compare panel, `public/app.js` grew back to 848 lines (round 135 archive budget cards, round 137/139 advanced-option inputs) with the S4 result/handoff screen rendering and the screenshot review block mixed into the same closure as the state machine and SSE client.
+ - Frontend split (pure refactor, no behavior/DOM/CSS change): new `public/result.js` (342 lines, vanilla JS IIFE, `"use strict"`, still no build step) owns the S4 result/handoff rendering — `PAGE_CHECK_KEYS`, `fmtBytes`, `gradeClass`, `renderScore`, `renderGate`, `renderArchiveSummary` (incl. the round-135「归档预算」/「预算跳过」cards), `renderArtifacts`, the review block (`wipe`/`wipeRange`/`viewButtons`/`shots`/`viewHints`/`chosenView`/`updateReview`/`checkNumbers`/`showPageChecks`/`setupReview` + listeners) and its own minimal `$`/`el` helpers. It exposes only `window.KageResult = { render: renderResult }`; `renderResult(job)` sets `currentJob` (module-local, replacing the old `state.current` stale-response guard), sets `#result-title` (「镜像影分身」 vs 「分身评分」), calls `renderScore(job)` for non-archive jobs and `renderArtifacts(job)` always; all server-provided text still goes through `textContent` (no `innerHTML`).
+@@ -77,7 +86,7 @@
+ - Tests: new `packages/web/test/frontend-result-split-r140.test.ts` (4 tests: 1 structure guard — script order, 10 functions no longer defined in `app.js`, `window.KageResult.render(job)` call, `{ render: renderResult }` export, no `state.current` comparison, no `innerHTML`, `node --check` on both files; 3 `node:vm` fake-DOM runs of `KageResult.render()`: archive job with budget cards/artifact link/handoff text, rebuild job with failed gate badges + page-checks report fetch + screenshot loading state, rebuild job with empty artifacts showing the placeholders); `packages/web/test/budget-summary-r135.test.ts` now reads `result.js` and asserts `app.js` no longer inlines the budget card. Targeted: 4 + 1 + 2 (`frontend-compare-split`) + 18 (`ui.test.ts`, real Chrome) = 25 passed; `typecheck:all` green; full `npm test` = **1205 tests / 119 files**; `check-docs` 18/18.
+ - Docs: new `docs/138-第140轮前端按屏拆分-结果屏独立result.js.md` (numbered records 137→138); README, docs/README, CHANGELOG, docs/115, docs/116 and `docs/en/` README/architecture/development/limitations/web-workbench/real-site-test/release-history updated.
+ 
+-## 7. What changed in round 139
++## 8. What changed in round 139
+ 
+ - Routes (`packages/web/src/http-routes.ts` 296→332 lines): new `parseLimitField(raw, name, max)` — integers or numeric strings; `0`/omitted/null = use the server config; `1..max` accepted; negative/fraction/NaN/boolean/empty/out-of-range → 400. `POST /api/jobs` accepts optional `maxPages` (1–50) and `assetLimit` (1–5000), validated together with the budgets before any job is created, and echoed in 201 when set.
+ - State & runner (`job-state.ts` 235→242 lines, `job-runner.ts` 308→326 lines): `JobState` gains optional `maxPages`/`assetLimit` (pass through `snapshot()`); new exported `resolveArchiveLimits(job, cfg)` returns `job.maxPages ?? cfg.archiveMaxPages` / `job.assetLimit ?? cfg.archiveAssetLimit`; `runPipeline` passes `limits.maxPages` / `limits.assetLimit` to `runArchive` instead of reading the config directly.
+@@ -85,7 +94,7 @@
+ - Tests: new `packages/web/test/job-limits-r139.test.ts` (19 tests: 12 route — echo, numeric strings & boundaries 1/50 & 1/5000, 9 invalid cases via `it.each` → 400 without creating a job, 0/null/missing; 4 runner — override, fallback, one-side fallback, structure guard; 3 frontend guards). Targeted 52 tests pass (6 files); `typecheck:all` green; full suite **1201 tests / 118 files**; `check-docs` 18/18.
+ - Docs: new `docs/137-第139轮Web任务级采集上限-maxPages与assetLimit.md` (numbered records 136→137); README, docs/README, docs/22, docs/115, docs/116, CHANGELOG and `docs/en/` README/architecture/development/limitations/web-workbench/real-site-test/release-history updated.
+ 
+-## 8. What changed in round 138
++## 9. What changed in round 138
+ 
+ - In-flight budget ledger (`core/src/util/bytes.ts` 76→127 lines): new `InFlightLedger` / `createInFlightLedger(committed, limit)` — `available()` = `max(0, limit - committed() - inFlight)`, `tryAcquire(n)` rejects (without charging) when `committed + in-flight + n > limit`, `release(n)` returns in-flight bytes (clamped at 0); `committed` is read through a callback so the caller's `totalBytes` counter stays the single source of truth; limit 0 is valid (exhausted budget), negative/NaN throw.
+ - Streaming read (`core/src/capture/archive-resources.ts` 622→665 lines): `readResponseWithLimit(res, maxBytes?, ledger?)` accepts the shared ledger — the Content-Length precheck uses `ledger.available()`, each chunk is `tryAcquire`d, a rejected chunk first releases the bytes already registered synchronously (otherwise other workers would be rejected while `await reader.cancel()` is pending — the CSS budget case turned both 10KB files into `skipped`), then cancels the reader; success/failure/catch all release in `finally`.
+@@ -93,7 +102,7 @@
+ - Tests: new `packages/core/test/archive-inflight-budget-r138.test.ts` (8 tests: ledger unit semantics; Content-Length precheck with ledger + cancel; concurrent manual-stream read stops after 4 chunks and releases; deterministic manual-stream download where B's 70-byte chunk is cancelled while A holds 40 in flight; 5×100KB files / 50KB budget all skipped with total pulled < 280KB; CSS bytes counted in committed; retry does not leak in-flight bytes; Content-Length equal to available fits). Benchmark (`.test-tmp/dbg-r138b.ts`, not committed): 5×100KB files, 8KB chunks, 50KB budget: old total pulled 280KB → 184KB (stable across 6 runs). Targeted 40 tests pass; `typecheck:all` green; full suite **1182 tests / 117 files**; `check-docs` 18/18.
+ - Docs: new `docs/136-第138轮并发在途读取预算账本.md` (numbered records 135→136); README, docs/README, docs/22, docs/115, docs/116, CHANGELOG and `docs/en/` README/limitations/architecture/development/release-history/real-site-test updated.
+ 
+-## 9. What changed in round 137
++## 10. What changed in round 137
+ 
+ - Per-task budgets (`packages/web/src/http-routes.ts` 259→296 lines, `job-runner.ts` 288→308 lines, `job-state.ts` 215→235 lines): `POST /api/jobs` now accepts optional `maxArchiveBytes` (whole archive) and `maxTotalBytes` (resources) as integer bytes or numeric strings in `0..MAX_SAFE_INTEGER`; `0`/`null`/omitted means "use the server config", and invalid values (negative/fraction/NaN/boolean/overflow) return **400 before any job is created**. `JobState` records the effective per-task budgets, and `resolveArchiveBudgets(job, cfg)` implements **task > server config > unlimited** (using `??`, so an explicit 0 in config is not confused with "unset").
+ - Workbench (`public/index.html` 322→334 lines, `app.js` 808→829 lines, `style.css` 1450→1467 lines): the input screen has a collapsed「高级选项」section with two MB inputs (whole archive / resources). `budgetBytes(id)` converts MB→bytes and treats empty/0/invalid as "do not send"; the JSON body only carries the fields when set, and both inputs are disabled while a request is in flight.
+@@ -101,7 +110,7 @@
+ - Integrity gate calibration (`artifacts/summary.ts` 140→163 lines): a browser-requested `/favicon.ico` that returns an external 4xx (i.e. the page never referenced it) no longer counts as a gate failure. `archive.assetsFail` still counts it truthfully and a warning is appended (`源站缺少 favicon（N 个 4xx），未计入完整性门禁`). favicon 5xx/timeouts, `<link rel="icon">` targets that 404, and any other failing resource still turn the gate red. Before this change a minimal page with no favicon was reported as「完成，但完整性未通过」.
+ - Tests: new `packages/core/test/archive-css-retry-r137.test.ts` (4), `packages/core/test/archive-gate-favicon-r137.test.ts` (5), `packages/web/test/job-budget-r137.test.ts` (15: 9 route validation, 4 runner priority, 3 frontend guards); `archive-total-bytes-r136.test.ts` guards updated to assert the request budget comes from `resolveArchiveBudgets()`. Full suite **1174 tests / 116 files**; `typecheck:all` green; `check-docs` 18/18. A real smoke run (local static site + Web + Chrome, `maxArchiveBytes=120000`) ended `S4` with `byteBudget.limit=120000`, `usedBytes=50269`, no skips and `gate.pass=true`. Chinese record: [docs/135](../135-第137轮任务级预算参数与CSS重试-favicon门禁校准.md).
+ 
+-## 10. What changed in round 136
++## 11. What changed in round 136
+ 
+ - `capture/archive.ts` (1134→1139 lines): the per-page reservation now uses the HTML actually written — `const reserveHtml = options.keepScripts ? outer : stripExecutableScripts(outer)` plus content-snapshot bytes — instead of the raw `outer`. Previously a page with a few hundred KB of inline scripts reserved that size even though scripts are stripped by default, so screenshots and resources were skipped as "over budget" while the written HTML was a few hundred bytes. `keepScripts: true` still reserves the raw HTML because scripts are written.
+ - `capture/archive-resources.ts` (565→578 lines): optional `budgetTotalBytes` (passed from `archive()` as `options.maxTotalBytes`) feeds a `budgetNote` used by the three CSS skip warnings — when the remaining quota differs from the configured budget the message reads「剩余额度 X B / 资源总预算 N B」instead of「超出总字节预算 0 B」.
+@@ -109,7 +118,7 @@
+ - Cleanups: `ArchiveCrawlSummary.remaining` comment now says it covers `maxPages` **and** whole-archive budget stops; `util/bytes.ts` gets a trailing newline; `archive.ts` uses `budget.overLimit` instead of comparing numbers by hand; CSS timer comment documents that it covers header + body with no transient retry (docs updated instead of changing behavior).
+ - Tests: new `packages/core/test/archive-budget-reserve-r136.test.ts` (4 tests) + `packages/web/test/archive-total-bytes-r136.test.ts` (2 structure guards); `config.test.ts` extended to 4 tests (defaults, env override, invalid fallback). Full suite **1174 tests / 116 files**; `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/134](../134-第136轮评审修复-预算预占对齐与Web整站预算配置.md).
+ 
+-## 11. What changed in round 135
++## 12. What changed in round 135
+ 
+ - `ArchiveSummary` gains optional `byteBudget?: ArchiveByteBudgetSummary` (`artifacts/types.ts` 288→290 lines); `summarizeArchive()` accepts optional `byteBudget` and copies it into `summary.archive.byteBudget` only when provided (`artifacts/summary.ts` 137→140 lines), leaving gate logic and unlimited/legacy summaries unchanged.
+ - Added exported `parseArchiveByteBudget(v)` in `artifacts/store.ts` (267→291 lines): requires finite `limit ≥ 1` and non-negative finite `usedBytes`/`skippedShots`/`skippedPages`/`skippedResources`; `readArchiveArtifact()` validates `archive.meta.json` `byteBudget` and passes valid budgets into the restored summary (missing/corrupt values are dropped without blocking recovery).
+@@ -117,14 +126,14 @@
+ - Parallel review fix (`capture/archive-resources.ts` 542→565 lines): `readResponseWithLimit` now calls `await res.body?.cancel()` before returning on an oversized `Content-Length`; `fetchAttempt` and external CSS `!res.ok` branches cancel their response bodies too; stream-read error paths cancel the reader as a fallback (cancel errors are ignored) so undici does not retain unconsumed response connections.
+ - Tests: new `packages/core/test/budget-summary-r135.test.ts` (4 tests: `summarizeArchive` pass-through/omission; `parseArchiveByteBudget` valid and invalid shapes; `readArchiveArtifact` restores valid budget into summary; corrupt budget dropped without breaking recovery) + `packages/web/test/budget-summary-r135.test.ts` (1 structure guard + `node --check`) + `packages/core/test/archive-response-cancel-r135.test.ts` (3 tests: Content-Length early return cancels body without calling `arrayBuffer`; 404 resource cancels body; external CSS 404 cancels body); `archive-stream-abort-r134.test.ts` first assertion updated to `bodyUsed === true` after cancel (still no content read); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/133](../133-第135轮Web工作台展示归档预算摘要-byteBudget.md).
+ 
+-## 12. What changed in round 134
++## 13. What changed in round 134
+ 
+ - Added exported `readResponseWithLimit(res, maxBytes?)` in `packages/core/src/capture/archive-resources.ts` (file 451→542 lines): an oversized `Content-Length` returns `{ ok:false, budgetExceeded:true, declaredBytes }` without touching the body; otherwise `res.body.getReader()` accumulates chunks and calls `reader.cancel()` immediately when exceeding `maxBytes`; exact fit is allowed; without a budget it reads fully; responses without a body fall back to `arrayBuffer()`.
+ - Resource queue: `fetchAttempt`/`fetchOne` accept `maxBytes?`; budget overflow maps to `{ skipped:true, error:"超过总字节预算" }` and is not retried; each worker passes `max(0, maxTotalBytes - totalBytes)` as the per-request cap; skipped results are recorded directly without writing. External CSS fetch computes remaining budget before fetching (≤0 skips with the existing warning, no request), uses `readResponseWithLimit` for the body, and keeps the timeout timer active through body reading.
+ - Timeout semantics: `fetchAttempt` and CSS catch only throw `abortError()` when the external `signal.aborted` is set; local timeout/stream AbortError is returned as a normal error (then classified by `util/asset-error.ts` and retried once if transient) instead of cancelling the whole job.
+ - Tests: new `packages/core/test/archive-stream-abort-r134.test.ts` (4 tests: `readResponseWithLimit` Content-Length precheck/chunk cancel/exact fit/unlimited; local serve 64KB resource skipped while 4-byte resource succeeds under a 4-byte budget; external CSS early stop + warning; no-length mock stream cancelled without retry and repeated AbortError recorded as `fail`); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/132](../132-第134轮归档资源预算流式早停与Content-Length预判.md).
+ 
+-## 13. What changed in round 133
++## 14. What changed in round 133
+ 
+ - Added whole-archive written-bytes budget `--max-archive-bytes <size>` (CLI, B/KB/MB/GB 1024-base, positive safe integer bytes), `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes` (API), validated before job-directory creation and before CLI network preflight.
+ - New `packages/core/src/util/bytes.ts` (`createByteBudget`, 76 lines): `tryReserve` rejects overflow without mutating `used`, `reserveForced` preserves required entry bytes, `settle` converts reservations to actual bytes, `release` rolls back, `add`/`adjust` account for resources and CSS rewrite deltas.
+@@ -132,34 +141,34 @@
+ - `archive.meta.json` and `archive()` result gain optional `byteBudget` `{limit, usedBytes, skippedShots, skippedPages, skippedResources}`; skipped resource warnings and screenshot-skip warnings are emitted; when unlimited, behavior and metadata remain unchanged.
+ - Tests: new `packages/core/test/archive-byte-budget-r133.test.ts` (5 tests: budget tracker unit semantics; invalid API/CLI flags fast-fail without job directory; local serve tight-budget entry preservation + skipped shot/resource + `byteBudget`; multi-page budget stop `remaining=skippedPages=1`; exact `usedBytes` equals actual `shots/ + content/ + site/` bytes under sufficient budget); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/131](../131-第133轮整站归档总字节预算-max-archive-bytes.md).
+ 
+-## 14. What changed in round 132
++## 15. What changed in round 132
+ 
+ - Added exported `pageIdentityKey(u, keepQuery, ignoreParams)` in `util/query.ts` (default `origin+pathname`; with `keepQuery` appends `normalizeQuerySearch` result), exported from `@kage/core`.
+ - Extracted multi-page BFS queue/dedupe/filter/depth accounting into `packages/core/src/capture/page-frontier.ts` (`createPageFrontier`, 99 lines); `capture/archive.ts` shrank from 1054 to 1016 lines while preserving include/exclude, maxDepth, sitemap ordering and warning counters.
+ - `discoverSitemapUrls` now accepts `keepQuery` / `ignoreQueryParams` (validated and paired; `keepQuery: true` dedupes candidates via `pageIdentityKey`, keeping the first raw URL; default behavior still dedupes by raw href). `archive()` passes both options to sitemap discovery.
+ - Tests: new `packages/core/test/page-frontier-r132.test.ts` (5 tests: `pageIdentityKey` public export/normalization; `createPageFrontier` semantics; sitemap keepQuery dedupe vs default; pairing/wildcard validation errors; local serve sitemap-only query-variant archive integration with 3 pages and `sitemapSeeds=2`); full suite **1174 tests / 116 files** (now after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/130](../130-第132轮页面身份键与多页队列抽离-sitemap查询去重.md).
+ 
+-## 15. What changed in round 131
++## 16. What changed in round 131
+ 
+ - Removed the dead `NormalizeQueryOptions` interface from `util/query.ts` and its public export from `index.ts`; the four query helpers remain exported.
+ - `archive()` now creates `site/`, `shots/` and `shots/pages/` only after all option validation succeeds (invalid options leave no empty job directory), and throws `ignoreQueryParams 需要 keepQuery=true 才生效（未启用 keepQuery 时所有 query 均被忽略）` when `ignoreQueryParams` is non-empty without `keepQuery: true`.
+ - CLI `kage archive` parses/validates all local flags (viewport/pages/include/exclude/depth/ignore-query-params/max-bytes/verify-viewports) before the `preflight` network request; `--ignore-query-params` without `--keep-query` fails with `--ignore-query-params 需要与 --keep-query 一起使用`.
+ - Tests: new `packages/core/test/review-r131.test.ts` (2 tests: API guard + no job directory; CLI subprocess fast-fail cases); full suite was 1,121 tests in 105 files at that round (now 1150/113 after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/129](../129-第131轮代码评审修复.md).
+ 
+-## 16. What changed in round 130
++## 17. What changed in round 130
+ 
+ - Added `packages/core/src/util/query.ts`: `normalizeQuerySearch` (drop ignored params, sort by parameter name with stable order for duplicate keys), `canonicalUrlWithNormalizedQuery`, `normalizeQueryParamPatterns`, `isIgnoredQueryParam`; exported from `@kage/core`.
+ - Under `--keep-query` (`ArchiveOptions.keepQuery`), BFS dedupe keys, page aliases and anchor localization now use the normalized query; `--ignore-query-params <names>` / `ArchiveOptions.ignoreQueryParams` accepts exact names or trailing-`*` prefix patterns (`utm_*,spm`; max 50 patterns, each ≤100 chars); `archive.meta.json` records `crawl.ignoredQueryParams` when patterns are present. Unarchived query links still stay pointed at the origin.
+ - Fixed HTML attribute URL handling in `capture/rewrite.ts`: decode `&amp;`/`&#38;`/`&#x26;` before URL resolution and re-escape `&` when writing remote URLs back, so multi-parameter links and resources localize correctly.
+ - Tests: new `packages/core/test/query-normalize-r130.test.ts` (5 tests incl. local serve archive integration); the round-130 baseline had 1,119 tests in 104 files (now 1150/113 after round 137); `typecheck:all` green; `check-docs` 18/18. Chinese record: [docs/128](../128-第130轮查询参数规范化与忽略规则.md).
+ 
+-## 17. What changed in round 129 (documentation round)
++## 18. What changed in round 129 (documentation round)
+ 
+ - Added English guides for quick start, CLI reference, Web workbench/API, artifact contracts, verification gates, security, development, troubleshooting and this release summary.
+ - Updated `docs/en/README.md` into a full English hub with reading paths and Chinese↔English mapping.
+ - Corrected stale English architecture/usage/limitations details (Web config, compare panel/ignore rules, current file sizes, follow-up list).
+ 
+-## 18. Where to read more
++## 19. Where to read more
+ 
+ - Full history and decision log: [CHANGELOG.md](../../CHANGELOG.md) (Chinese)
+ - Numbered Chinese records: [docs/README.md](../README.md)
+diff --git a/docs/en/usage.md b/docs/en/usage.md
+index fa1cc4b..e2aea27 100644
+--- a/docs/en/usage.md
++++ b/docs/en/usage.md
+@@ -69,10 +69,11 @@ npm run web        # http://127.0.0.1:5173 — loopback/private targets rejected
+ | `--max-bytes <size>` | Round 124: archive total written-bytes budget for CSS + resources (`10MB`/`512KB`/plain bytes, 1024-based); overflow is marked `skipped`/`超过总字节预算` and fails the resource gate; round 134 reads response bodies with `readResponseWithLimit` against the remaining budget (Content-Length precheck + streaming cancel); Web env `KAGE_ARCHIVE_MAX_BYTES` (bytes, 0 = unlimited) |
+ | `--max-archive-bytes <size>` | Round 133: whole-archive written-bytes budget for screenshots + content snapshots + page HTML + downloaded resources (`50MB`/`2GB`/plain positive integer bytes, 1024-based; excludes `archive.meta.json` and verify reports). Entry-page HTML/content snapshots are always kept; extra screenshots/subpages/resources are skipped when remaining budget is insufficient with warnings; combined with `--max-bytes`, the stricter resource cap wins. API: `ArchiveOptions.maxArchiveBytes` / `ArchiveRequest.maxArchiveBytes`; recorded in `archive.meta.json` and return value as `byteBudget`. Since round 135 the Web job summary and result screen also show「归档预算」and「预算跳过」cards from `byteBudget` (restored jobs validate it via `parseArchiveByteBudget`; legacy/corrupt budgets are ignored). Round 136 reserves the HTML actually written (scripts stripped unless `keepScripts`), so script-heavy pages no longer starve screenshots/resources, and Web sets the same budget via env `KAGE_ARCHIVE_TOTAL_BYTES` (bytes, 0 = unlimited) |
+ | `--max-type-assets <type=n,...>` | Round 141: per-type asset quotas, e.g. `image=20,font=4` (types: `image`/`font`/`style`/`script`/`media`/`other`; classified by URL extension first — `css-ref` / `js-dep` / `style-or-font` do not carry the real type — then by collected `kind`). Each type may process at most N assets (external CSS counts toward `style`; attempted downloads count, failures included, like `assetLimit`); overflow is marked `skipped` / `超过类型配额（type）` and does **not** consume the total `assetLimit` quota. API: `ArchiveOptions.maxAssetsByType` / `ArchiveRequest.maxAssetsByType` (unknown types or non-≥1 integers throw before creating a job directory). Unknown/duplicate types, missing values and non-positive/fractional numbers fail before preflight; the archive summary prints `类型配额 image=1：跳过 3 个（image 3）`. The integrity gate reports them separately as「超过类型配额被跳过：N 个」 |
++| `--max-assets <n>` | Round 144: total asset download limit for `archive`, integer 1–5000 (default 400, same range as the Web job-level `assetLimit`); overflow becomes `skipped` / `超过资源上限` and the mirror gate reports an incomplete copy. Invalid or missing values fail before preflight (no request, no job directory). API: `ArchiveOptions.assetLimit` |
+ | `--ignore-asset <regex>` | Round 123: for `kage compare` only; ignore asset URLs matching this case-insensitive regex for added/removed/changed/status comparison (`a\|b` combines patterns), counted in `summary.assetsIgnored` (e.g. `"hm\\.gif\|cdnversion="` suppresses dynamic beacon/version params) |
+ | `--settle <ms>` | Stable-wait floor in ms, default 700 |
+ 
+-> Since round 131, `kage archive` parses and validates all local flags (`--viewport`, `--pages`, `--include`, `--exclude`, `--depth`, `--ignore-query-params` plus its `--keep-query` pairing, `--max-bytes`, `--max-archive-bytes`, `--max-type-assets`, `--verify-viewports` / `--no-verify`) **before** the network preflight and browser launch; malformed flags fail immediately without sending requests or creating a job directory. The `archive()` library API likewise validates all options before creating job directories.
++> Since round 131, `kage archive` parses and validates all local flags (`--viewport`, `--pages`, `--include`, `--exclude`, `--depth`, `--ignore-query-params` plus its `--keep-query` pairing, `--max-bytes`, `--max-archive-bytes`, `--max-assets`, `--max-type-assets`, `--verify-viewports` / `--no-verify`) **before** the network preflight and browser launch; malformed flags fail immediately without sending requests or creating a job directory. The `archive()` library API likewise validates all options before creating job directories.
+ 
+ > `www.baidu.com`-style bare domains are normalized to `https://` across CLI, Web and library `checkCaptureUrl`. The protocol allowlist is unchanged: `file://`, `javascript:`, `ftp:`, `ws:` etc. are rejected.
+ 
+diff --git a/packages/core/src/cli.ts b/packages/core/src/cli.ts
+index 87520de..2b3354d 100644
+--- a/packages/core/src/cli.ts
++++ b/packages/core/src/cli.ts
+@@ -272,6 +272,27 @@ function parseTypeAssets(value: string | undefined): Partial<Record<ResourceType
+   return out;
+ }
+ 
++/**
++ * 第 144 轮：解析 `--max-assets`（archive 资源下载上限，1~5000 的整数）。
++ *
++ * 库层 `ArchiveOptions.assetLimit`（默认 400）与 Web 任务级 `assetLimit`（1~5000）早就有，
++ * CLI 一直缺旗标——大站要把资源上限收紧只能改代码或环境变量。区间与 Web 对齐（1~5000），
++ * 让同一份上限在三条入口上语义一致；0 / 负数 / 小数 / 非数字 / 缺值一律报错，
++ * 且校验发生在 preflight() 之前（写错立即失败，不触网、不留空任务目录）。
++ */
++function parseAssetLimit(value: string | undefined): number | undefined {
++  if (value === undefined) return undefined;
++  if (value === "true" || value.trim() === "") {
++    throw new Error("--max-assets 需要 1~5000 的整数，例如 --max-assets 200（默认 400）");
++  }
++  const text = value.trim();
++  const n = /^\d+$/.test(text) ? Number(text) : Number.NaN;
++  if (!Number.isSafeInteger(n) || n < 1 || n > 5000) {
++    throw new Error(`--max-assets 需要 1~5000 的整数，收到：${value}`);
++  }
++  return n;
++}
++
+ /** 第 123 轮：解析 --ignore-asset（compare 忽略匹配的资源 URL 正则） */
+ function parseIgnoreAsset(value: string | undefined): string[] | undefined {
+   if (value === undefined) return undefined;
+@@ -419,6 +440,7 @@ kage — 前端影分身之术 CLI
+   --no-sitemap       archive 多页时不尝试同源 robots.txt / sitemap.xml 候选
+   --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query；keepQuery 下参数按名排序比较）
+   --ignore-query-params <names>  keepQuery 下忽略的 query 参数（逗号分隔，精确名或末尾 * 通配，如 utm_*,spm）
++  --max-assets <n>   archive 资源下载上限（1~5000 的整数，默认 400；超出记 skipped=超过资源上限）
+   --max-bytes <size> archive 资源总字节预算（CSS+资源写盘总大小，如 10MB / 512KB；超出记 skipped=超过总字节预算）
+   --max-archive-bytes <size> archive 整站归档总字节预算（截图+内容快照+页面 HTML+资源，如 50MB / 2GB；入口页必需内容优先，超出跳过可选内容并告警）
+   --max-type-assets <type=n,...> archive 按资源类型独立配额（如 image=20,font=4；类型 image/font/style/script/media/other；超出记 skipped=超过类型配额，不占总资源上限名额）
+@@ -610,6 +632,8 @@ async function main(): Promise<void> {
+       flags["max-archive-bytes"] === undefined
+         ? undefined
+         : parseMaxBytes(flags["max-archive-bytes"], "--max-archive-bytes");
++    // 第 144 轮：资源下载上限（同样在网络预检之前校验，写错立即失败不触网）
++    const maxAssetsArg = parseAssetLimit(flags["max-assets"]);
+     // 第 141 轮：按资源类型独立配额（同样在网络预检之前校验，写错立即失败不触网）
+     const maxTypeAssetsArg = parseTypeAssets(flags["max-type-assets"]);
+     const verifyViewportsArg = flags["no-verify"]
+@@ -634,6 +658,7 @@ async function main(): Promise<void> {
+       ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
+       ...(flags["keep-query"] ? { keepQuery: true } : {}),
+       ...(ignoreQueryParamsArg === undefined ? {} : { ignoreQueryParams: ignoreQueryParamsArg }),
++      ...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg }),
+       ...(maxBytesArg === undefined ? {} : { maxTotalBytes: maxBytesArg }),
+       ...(maxArchiveBytesArg === undefined ? {} : { maxArchiveBytes: maxArchiveBytesArg }),
+       ...(maxTypeAssetsArg === undefined ? {} : { maxAssetsByType: maxTypeAssetsArg }),
+diff --git a/packages/core/src/util/args.ts b/packages/core/src/util/args.ts
+index 90988c2..0c4638d 100644
+--- a/packages/core/src/util/args.ts
++++ b/packages/core/src/util/args.ts
+@@ -24,7 +24,7 @@ const VALUE_FLAGS = new Set([
+   "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
+   "name", "css-dir", "layout", "entry", "port", "rebuilt-entry", "base-html",
+   "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow", "pages",
+-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
++  "verify-viewports", "content-threshold", "include", "exclude", "depth", "ignore-asset", "max-assets", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
+ ]);
+ 
+ /**
+@@ -47,7 +47,7 @@ export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
+   "name", "css", "css-dir", "layout", "entry", "port",
+   "rebuilt-entry", "rebuilt-sub", "base-html", "space",
+   "threshold", "grid", "rules", "snapshot", "sites", "url", "job", "pages",
+-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
++  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json", "ignore-asset", "max-assets", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
+ ]);
+ 
+ /**
+@@ -85,16 +85,24 @@ export function parseArgs(argv: string[]): ParsedArgs {
+       positional.push(a);
+       continue;
+     }
+-    const key = a.slice(2);
++    // `--flag=value` 与 `--flag value` 等价（第 144 轮）：只有 findUnknownFlags 认 `=`
++    // 而 parseArgs 不拆的话，`--max-assets=300` 会被存成 `"max-assets=300"` 这个没人读的键，
++    // 表现为「旗标静默失效、跑回默认值」——正是本文件开头那张表要防的坑。
++    const eq = a.indexOf("=");
++    const hasInlineValue = eq > 2;
++    const key = hasInlineValue ? a.slice(2, eq) : a.slice(2);
++    const inlineValue = hasInlineValue ? a.slice(eq + 1) : undefined;
+     if (BOOLEAN_FLAGS.has(key)) {
+-      flags[key] = "true";
++      flags[key] = inlineValue === undefined ? "true" : inlineValue;
+       continue;
+     }
+     const next = argv[i + 1];
+     if (VALUE_FLAGS.has(key)) {
+       // 有值开关：只接受「不像开关、也不像 URL/协议」的下一个词。
+       // 缺值时留 "true" 交给命令层报错（parseMs/parseViewport 会明确说需要什么）。
+-      if (next !== undefined && !next.startsWith("--") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(next)) {
++      if (inlineValue !== undefined) {
++        flags[key] = inlineValue;
++      } else if (next !== undefined && !next.startsWith("--") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(next)) {
+         flags[key] = next;
+         i++;
+       } else {
+@@ -103,7 +111,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
+       continue;
+     }
+     // 未知开关：沿用旧行为（下一个不是 -- 就取值），保证既有用法不变
+-    if (next && !next.startsWith("--")) {
++    if (inlineValue !== undefined) {
++      flags[key] = inlineValue;
++    } else if (next && !next.startsWith("--")) {
+       flags[key] = next;
+       i++;
+     } else {
+diff --git a/packages/core/test/cli-max-assets-r144.test.ts b/packages/core/test/cli-max-assets-r144.test.ts
+new file mode 100644
+index 0000000..f1bd52c
+--- /dev/null
++++ b/packages/core/test/cli-max-assets-r144.test.ts
+@@ -0,0 +1,190 @@
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++import { spawn } from "node:child_process";
++import { existsSync, readFileSync } from "node:fs";
++import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
++import os from "node:os";
++import path from "node:path";
++import { archive } from "../src/capture/archive";
++import { serve } from "../src/capture/serve";
++import { summarizeArchive } from "../src/artifacts/summary";
++import { KNOWN_FLAGS, findUnknownFlags, parseArgs } from "../src/util/args";
++
++/**
++ * 第 144 轮：CLI 新增 `--max-assets`（归档资源下载上限）。
++ *
++ * 背景：库层 `ArchiveOptions.assetLimit`（默认 400）与 Web 任务级 `assetLimit`（1~5000）早就有，
++ * 唯独 CLI `archive` 没有对应旗标——大站要把资源上限收紧只能改代码。本轮补上旗标，语义与 Web 对齐：
++ * - 1~5000 的整数；`0` / 负数 / 小数 / 非数字 / 缺值一律报错；
++ * - 校验必须在 `preflight()` 之前：写错立即失败，不触网、不留空任务目录；
++ * - 透传进 `archive({ assetLimit })`，超限资源照旧记 `skipped` / `超过资源上限`。
++ */
++
++const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
++
++function runCli(args: string[], timeoutMs = 60_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
++  return new Promise((resolve, reject) => {
++    const child = spawn(
++      process.execPath,
++      [
++        path.join(REPO_ROOT, "node_modules/tsx/dist/cli.mjs"),
++        path.join(REPO_ROOT, "packages/core/src/cli.ts"),
++        ...args,
++      ],
++      { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"] },
++    );
++    let stdout = "";
++    let stderr = "";
++    const timer = setTimeout(() => {
++      child.kill();
++      reject(new Error("CLI 子进程超时"));
++    }, timeoutMs);
++    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
++    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
++    child.on("error", (err) => {
++      clearTimeout(timer);
++      reject(err);
++    });
++    child.on("close", (code) => {
++      clearTimeout(timer);
++      resolve({ code, stdout, stderr });
++    });
++  });
++}
++
++describe("第 144 轮：--max-assets 非法值快速失败（不触网、不留目录）", () => {
++  it("各类非法值 exit 1、错误信息带 --max-assets 与区间，且不创建任务目录", async () => {
++    const outRoot = await mkdtemp(path.join(os.tmpdir(), "kage-r144-cli-"));
++    try {
++      const cases: Array<[string, RegExp]> = [
++        ["0", /需要 1~5000 的整数/],
++        ["5001", /需要 1~5000 的整数/],
++        ["-1", /需要 1~5000 的整数/],
++        ["1.5", /需要 1~5000 的整数/],
++        ["abc", /需要 1~5000 的整数/],
++        ["", /需要 1~5000 的整数/],
++      ];
++      for (const [value, pattern] of cases) {
++        // 127.0.0.1:9 是必然拒绝连接的地址：若校验晚于 preflight，错误信息会变成网络错误
++        const r = await runCli(["archive", "http://127.0.0.1:9/", "--out", outRoot, "--max-assets", value]);
++        expect(r.code, `value=${value}`).toBe(1);
++        const text = r.stderr + r.stdout;
++        expect(text, `value=${value}`).toContain("--max-assets");
++        expect(text, `value=${value}`).toMatch(pattern);
++        // 参数错误必须来自解析层，而不是「预检失败」——证明没有触网
++        expect(text, `value=${value}`).not.toContain("预检");
++      }
++      // 缺值（写成裸开关）同样报错，不静默当 1 / 默认值
++      const missing = await runCli(["archive", "http://127.0.0.1:9/", "--out", outRoot, "--max-assets"]);
++      expect(missing.code).toBe(1);
++      expect(missing.stderr + missing.stdout).toMatch(/--max-assets 需要 1~5000 的整数/);
++      // `--max-assets=abc` 这种内联写法也要被读到（否则等于旗标静默失效、跑回默认 400）
++      const inline = await runCli(["archive", "http://127.0.0.1:9/", "--out", outRoot, "--max-assets=abc"]);
++      expect(inline.code).toBe(1);
++      expect(inline.stderr + inline.stdout).toContain("--max-assets");
++      expect(inline.stderr + inline.stdout).toMatch(/需要 1~5000 的整数/);
++      // 一个任务目录都没留下
++      expect(await readdir(outRoot)).toEqual([]);
++    } finally {
++      await rm(outRoot, { recursive: true, force: true });
++    }
++  }, 180_000);
++
++  it("--help 列出 --max-assets 与区间/默认值", async () => {
++    const help = await runCli(["--help"]);
++    expect(help.code).toBe(0);
++    expect(help.stdout).toContain("--max-assets");
++    expect(help.stdout).toMatch(/--max-assets <n>.*1~5000.*默认 400/);
++  }, 60_000);
++});
++
++describe("第 144 轮：旗标登记与透传（结构守卫）", () => {
++  it("args.ts 把 max-assets 登记为「有值开关」：能取值、不被当成未知旗标", () => {
++    expect(KNOWN_FLAGS.has("max-assets")).toBe(true);
++    expect(findUnknownFlags(["--max-assets", "200"])).toEqual([]);
++    const parsed = parseArgs(["--max-assets", "200", "archive", "https://example.test/"]);
++    expect(parsed.flags["max-assets"]).toBe("200");
++    expect(parsed.cmd).toBe("archive");
++    expect(parsed.rest).toEqual(["https://example.test/"]);
++    // 裸开关缺值时留 "true"，由 parseAssetLimit 报出可行动的错误
++    expect(parseArgs(["--max-assets"]).flags["max-assets"]).toBe("true");
++    // `--max-assets=300` 与 `--max-assets 300` 等价（否则会存成没人读的 "max-assets=300" 键）
++    expect(parseArgs(["--max-assets=300"]).flags["max-assets"]).toBe("300");
++    expect(parseArgs(["--max-assets=300", "archive"]).cmd).toBe("archive");
++  });
++
++  it("cli.ts：解析在 preflight 之前，并把值透传给 archive({ assetLimit })；库层默认仍是 400", () => {
++    const cli = readFileSync(path.join(REPO_ROOT, "packages/core/src/cli.ts"), "utf8");
++    const parseAt = cli.indexOf('const maxAssetsArg = parseAssetLimit(flags["max-assets"]);');
++    const preflightAt = cli.indexOf("const pre = await preflight(url, 15_000);");
++    expect(parseAt).toBeGreaterThan(0);
++    expect(preflightAt).toBeGreaterThan(0);
++    // 顺序是这一轮的核心约束：非法值不能先发请求
++    expect(parseAt).toBeLessThan(preflightAt);
++    expect(cli).toContain("...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg })");
++    expect(cli).toContain("function parseAssetLimit(value: string | undefined): number | undefined");
++
++    const archiveSrc = readFileSync(path.join(REPO_ROOT, "packages/core/src/capture/archive.ts"), "utf8");
++    expect(archiveSrc).toContain("const assetLimit = options.assetLimit ?? 400;");
++  });
++});
++
++describe("第 144 轮：assetLimit 超限记 skipped（真实浏览器 + 本地站）", () => {
++  let fx: { dir: string; base: string; close: () => Promise<void> };
++
++  beforeAll(async () => {
++    const dir = await mkdtemp(path.join(os.tmpdir(), "kage-r144-site-"));
++    const site = path.join(dir, "src");
++    await mkdir(site, { recursive: true });
++    const svg = (color: string) =>
++      `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="${color}"/></svg>`;
++    await writeFile(
++      path.join(site, "index.html"),
++      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>资源上限测试</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"></head><body><h1>资源上限测试页</h1><img src="/a.svg" alt="a"><img src="/b.svg" alt="b"><img src="/c.svg" alt="c"><img src="/d.svg" alt="d"></body></html>`,
++    );
++    await writeFile(path.join(site, "style.css"), `body { color: rgb(15, 25, 35); }`);
++    await writeFile(path.join(site, "a.svg"), svg("red"));
++    await writeFile(path.join(site, "b.svg"), svg("green"));
++    await writeFile(path.join(site, "c.svg"), svg("blue"));
++    await writeFile(path.join(site, "d.svg"), svg("yellow"));
++    await writeFile(path.join(site, "icon.svg"), svg("black"));
++    const handle = await serve(site, { port: 0, entry: "index.html" });
++    fx = { dir, base: handle.url, close: () => handle.close() };
++  }, 60_000);
++
++  afterAll(async () => {
++    await fx.close().catch(() => {});
++    await rm(fx.dir, { recursive: true, force: true });
++  });
++
++  it("assetLimit=2：只下 2 个资源，其余记 skipped=超过资源上限且不落盘，门禁如实判「副本不完整」", async () => {
++    const out = await archive({
++      url: fx.base,
++      outRoot: path.join(fx.dir, "out-limit"),
++      jobId: "20270101090000-aaaa1441",
++      allowLoopback: true,
++      verifyViewports: [],
++      settleMs: 80,
++      // 与 CLI --max-assets 2 透传后完全同一条路径
++      assetLimit: 2,
++    });
++    // 入口页 4 张 <img> + link rel=icon 1 张 + style.css = 6 个任务
++    expect(out.assets).toHaveLength(6);
++    const ok = out.assets.filter((a) => a.status === "ok");
++    const skipped = out.assets.filter((a) => a.status === "skipped");
++    expect(ok).toHaveLength(2);
++    expect(skipped).toHaveLength(4);
++    for (const a of skipped) {
++      expect(a.error).toBe("超过资源上限");
++      expect(a.localPath).toBeUndefined();
++      const name = path.posix.basename(new URL(a.url).pathname);
++      expect(existsSync(path.join(out.siteDir, name)), name).toBe(false);
++    }
++    for (const a of ok) expect(existsSync(path.join(out.siteDir, a.localPath!))).toBe(true);
++    // CSS 串行先下，占掉 1 个名额；图片再占 1 个
++    expect(out.cssCount).toBe(1);
++
++    const summary = summarizeArchive(out);
++    expect(summary.gate.pass).toBe(false);
++    expect(summary.gate.failures.join("\n")).toContain("超过资源上限被跳过：4 个，副本不完整");
++  }, 120_000);
++});
+-- 
+2.47.3
+
