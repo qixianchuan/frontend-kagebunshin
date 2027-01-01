@@ -1,7 +1,7 @@
 # 外部资料评估：website-rebuild.zip 与 `frontend-kagebunshin` 的关系
 
 > 日期：2026-12-03 · 轮次：51（外部资料评估）
-> 输入：`C:\Users\ASUS\Desktop\code\website-rebuild.zip`（929,809 字节 / 138 文件 / 解压 1.98 MB）
+> 输入：`<workspace>/website-rebuild.zip`（929,809 字节 / 138 文件 / 解压 1.98 MB）
 > 结论：**不是可直接复用的代码,是「同题目、反解法」的方法论资产。建议按 4 项立即吸收、2 项进路线图、其余不碰。**
 > 定位：本篇只做评估与取舍,不改动任何生产代码。
 

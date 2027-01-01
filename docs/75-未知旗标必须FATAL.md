@@ -1,7 +1,7 @@
 # 第 65 轮：补读 website-rebuild skill 后，抓到「未知旗标静默忽略」
 
 > 日期：2026-12-04 · 轮次：65
-> 由来：用户指出 `C:\Users\ASUS\Desktop\code\website-rebuild.zip` **没真读过**
+> 由来：用户指出 `<workspace>/website-rebuild.zip` **没真读过**
 > 结论：他说得对 —— 138 个文件我只读过 4 篇 reference。补读后立刻在本仓抓到 1 个真缺陷。
 
 ---

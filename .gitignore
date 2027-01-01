@@ -8,11 +8,16 @@ dist/
 out/
 .turbo/
 *.tsbuildinfo
+vitest.config.ts.timestamp-*
 
 # 环境
 .env
 .env.*
 !.env.example
+# 密钥与证书（不入库）
+*.pem
+*.key
+*.p12
 
 # 参考物：第三方二进制不入库（见 references/README.md）
 references/**/*.zip
