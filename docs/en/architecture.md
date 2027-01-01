@@ -1,7 +1,7 @@
 # Architecture Overview: Module Map, Data Flow and Extension Rules
 
 > **English** | [简体中文](../116-第117轮架构总览与模块地图.md)
-> Applies to round 143 (after code commit `9bbcf61`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–141`. Companion docs: [development.md](development.md) · [artifacts.md](artifacts.md) · [verification.md](verification.md) · [web-workbench.md](web-workbench.md).
+> Applies to round 144 (after code commit `86757a8`). This describes **what the code actually looks like now**, not early visions. For historical decisions and pitfalls see [CHANGELOG.md](../../CHANGELOG.md) and the Chinese records `docs/01–142`. Companion docs: [development.md](development.md) · [artifacts.md](artifacts.md) · [verification.md](verification.md) · [web-workbench.md](web-workbench.md).
 
 ## 1. Two routes in one line
 
@@ -37,7 +37,7 @@ The default route is the mirror clone. The guaranteed goal is that **public page
 | Archive diff | `verify/archive-diff.ts` (456) | Rounds 122/123/125: `diffArchives(dirA, dirB, options?)` reads two completed archives only — page added/removed/changed (finalUrl key, title, text Dice, HTML SHA1 + first-change preview `htmlChange`, per-page main-viewport `visual` and per-width `extraShots` `extraVisuals`), asset added/removed/status and successful-file hash changes (with `ignoreAssetPatterns`), entry visual — returns `ArchiveDiffReport` (`kage compare --json` / `--ignore-asset` + public `diffArchives`/`htmlChangePreview` export) |
 | Rebuild verification | `verify/verify.ts` (621) | Renders rebuilt output, region scoring, structure/content integrity gates, unrecoverable-region exclusion |
 | Capture / transpile / scoring / templates | `capture/`, `codegen/`, `distill/`, `verify/`, `ir/` | Rebuild-route DOM/geometry capture, pruning, layout inference, flow inline text, tokens, SVG primitives, scoring, templates and readable class names |
-| Pipeline & CLI | `pipeline/index.ts` (241), `cli.ts` (1094) | `runCapture/runBuild/runArchive/runAll` (`ArchiveRequest.maxArchiveBytes` pass-through in round 133); `kage` commands (`capture/archive/compare/serve/build/all/diff/health/plan`, etc.; round 122 adds `compare` and `archive --keep-query`; round 130 adds `archive --ignore-query-params` validation/pass-through; round 131 validates all local archive flags before the network preflight, and requires `--keep-query` together with `--ignore-query-params`; round 133 adds `archive --max-archive-bytes` and prints the `byteBudget` summary; round 141 adds `ArchiveRequest.maxAssetsByType` and `archive --max-type-assets image=20,font=4`, validated before preflight, printing `类型配额 …：跳过 N 个`) |
+| Pipeline & CLI | `pipeline/index.ts` (241), `cli.ts` (1121) | `runCapture/runBuild/runArchive/runAll` (`ArchiveRequest.maxArchiveBytes` pass-through in round 133); `kage` commands (`capture/archive/compare/serve/build/all/diff/health/plan`, etc.; round 122 adds `compare` and `archive --keep-query`; round 130 adds `archive --ignore-query-params` validation/pass-through; round 131 validates all local archive flags before the network preflight, and requires `--keep-query` together with `--ignore-query-params`; round 133 adds `archive --max-archive-bytes` and prints the `byteBudget` summary; round 141 adds `ArchiveRequest.maxAssetsByType` and `archive --max-type-assets image=20,font=4`, validated before preflight, printing `类型配额 …：跳过 N 个`; round 144 adds `archive --max-assets <n>` (1–5000, default 400) wiring the library `assetLimit` into the CLI, validated before preflight) |
 
 ### Web workbench (`packages/web/src`, consumes core only via `@kage/core`)
 
@@ -165,4 +165,4 @@ Restart recovery: `restoreCompletedJobsFromDisk(root)` registers only evidence-c
 - New user: [quickstart.md](quickstart.md) → [usage.md](usage.md) → [limitations.md](limitations.md) → [troubleshooting.md](troubleshooting.md) → [docs/114 real-site test (Chinese)](../114-第116轮真实站点落地实测与百度修复.md)
 - Operator: [cli-reference.md](cli-reference.md) → [verification.md](verification.md) → [artifacts.md](artifacts.md) → [web-workbench.md](web-workbench.md)
 - Maintainer: this document → [development.md](development.md) → Chinese architecture rounds `docs/107–113` → relevant module tests and `docs/22`
-- History: [release-history.md](release-history.md) · [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–141`
+- History: [release-history.md](release-history.md) · [CHANGELOG.md](../../CHANGELOG.md) (commit ↔ doc round ↔ decision changes) + Chinese records `docs/01–142`

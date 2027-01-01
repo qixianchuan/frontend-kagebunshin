@@ -24,7 +24,7 @@ const VALUE_FLAGS = new Set([
   "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
   "name", "css-dir", "layout", "entry", "port", "rebuilt-entry", "base-html",
   "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow", "pages",
-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
+  "verify-viewports", "content-threshold", "include", "exclude", "depth", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "max-assets", "ignore-query-params",
 ]);
 
 /**
@@ -47,7 +47,7 @@ export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
   "name", "css", "css-dir", "layout", "entry", "port",
   "rebuilt-entry", "rebuilt-sub", "base-html", "space",
   "threshold", "grid", "rules", "snapshot", "sites", "url", "job", "pages",
-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
+  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "max-assets", "ignore-query-params",
 ]);
 
 /**
@@ -83,6 +83,20 @@ export function parseArgs(argv: string[]): ParsedArgs {
     if (!a) continue;
     if (!a.startsWith("--")) {
       positional.push(a);
+      continue;
+    }
+    // `--flag=value` 与 `--flag value` 等价。
+    //
+    // 第 144 轮修的真实缺陷：旧实现只按整串取键，`--max-assets=300` 被存成
+    // `flags["max-assets=300"]`——没有任何命令读这个键，于是**静默回退默认值**；
+    // 未知旗标检测（findUnknownFlags）本来就按 `=` 之前取名字，所以也不报错。
+    // 用户以为限制生效了，实际跑的是默认上限。这类「写了没生效」比报错难查得多。
+    const eq = a.indexOf("=");
+    if (eq > 2) {
+      const name = a.slice(2, eq);
+      const value = a.slice(eq + 1);
+      // `--tokens=`（空值）按「开关出现」处理，与 `--tokens` 同义
+      flags[name] = value === "" ? "true" : value;
       continue;
     }
     const key = a.slice(2);

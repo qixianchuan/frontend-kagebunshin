@@ -41,6 +41,14 @@
 
 ---
 
+## 第 144 轮：CLI 资源上限旗标（--max-assets）+ `--flag=value` 解析缺陷
+
+- 背景：库层 `ArchiveOptions.assetLimit` 一直是 400，Web 侧早就能用 `KAGE_ARCHIVE_ASSET_LIMIT` 与第 139 轮任务级 `assetLimit`（1~5000）调整，唯独 CLI 从没暴露过它——命令行用户想少下点资源只能改代码（docs/122 记的「`--asset-limit` 未暴露」就是这个缺口）。同时 `parseArgs` 不拆 `--flag=value`：`--max-assets=300` 被存成 `flags["max-assets=300"]`，没有任何命令读这个键，于是**静默回退默认 400**；未知旗标检测本就按 `=` 之前取名字，所以既不 FATAL 也不生效。
+- 源码（参数解析）：`core/src/util/args.ts`（131→145 行）`parseArgs` 在 `--` 分支先切第一个 `=`（`--max-type-assets=image=20` 仍拿到完整值），`--tokens=` 空值按开关出现记 `"true"`，`--flag value` 分支一字未动；`VALUE_FLAGS`/`KNOWN_FLAGS` 各加 `max-assets`（前者保证不吃位置参数，后者保证未知旗标检测不误报）。
+- 源码（CLI）：`core/src/cli.ts`（1093→1121 行）新增 `DEFAULT_ASSET_LIMIT = 400` 与 `parseMaxAssets()`：未出现旗标 → 400（与库层默认一致）；缺值/空串 → `--max-assets 需要一个 1~5000 的整数，例如 --max-assets 300`；非纯数字（`abc`/`1.5`/`-1`）或越界（`0`/`5001`）→ `--max-assets 需要 1~5000 的整数，收到：<原值>`；上限 5000 与 Web `KAGE_ARCHIVE_ASSET_LIMIT`、第 139 轮 `assetLimit` 一致。解析放在 `archive` 命令的 `preflight()` **之前**，并以 `assetLimit: maxAssetsArg` 传入 `archive()`；`HELP` 新增 `--max-assets <n>` 一行。
+- 测试：新增 `packages/core/test/cli-max-assets-r144.test.ts` 5 条（`parseArgs` 空格/`=` 两种写法 `toEqual` 且 `flags["max-assets=300"]` 不存在、接线守卫；`--help` 含旗标与 1~5000；`0`/`5001`/`-1`/`1.5`/`abc` 真实子进程 exit 1 且输出不含「预检」、临时目录为空；缺值与 `--max-assets=abc` 同样快速失败；本地站 `assetLimit=2` 时 4 张图 2 `ok` / 2 `skipped=超过资源上限` 且只落盘 2 张）。
+- 文档：新增 `docs/142-第144轮CLI资源上限旗标-max-assets.md`（编号文档 141→142 篇，源文件数不变：core 78 + web 8 = 86 个）；同步 README/docs/README/CHANGELOG/docs/22/docs/115/docs/116 及 `docs/en/` 的 cli-reference/architecture/release-history。全量 **1293 条 / 126 文件**（1288 通过 / 4 跳过 / 1 条 `trial-r84` 因本机缺 `jobs/` 六站冻结快照固件失败，与本轮无关）；`typecheck:all` 绿；`check-docs` **17/18**——唯一失败项是第 5 项「文档单测数与实际一致」，它依赖全绿的全量输出解析单测数，缺 `jobs/` 固件的机器上必然报错（其余 17 项含篇数/索引/接手路径/源文件覆盖/英文内链全部通过）。
+
 ## 第 143 轮：重建路线采集接入 AbortSignal（取消细化）
 
 - 背景：第 121 轮的 Web 协作取消（`POST /api/jobs/:id/cancel` → 共享 `AbortController`）只接通了镜像归档路线；重建路线（Web `mode=rebuild`：`runCapture` → `runBuild` → `verifyJob`）的采集函数 `capture()` 没有 `signal` 参数，`downloadAssets()` 的 fetch 只带单次超时 `AbortSignal.timeout`——取消后重建任务仍会跑完整轮采集直到下一个检查点，在途素材请求也不会中止。本轮把 `signal` 贯穿重建路线的采集段（docs/116 §7 item 3 取消细化的收尾）。
@@ -792,6 +800,7 @@
 | 142 | `feat(第141轮): 按资源类型独立配额(maxAssetsByType/--max-type-assets + resource-type 归类 + 门禁类型跳过文案)` | 代码+文档 | `139` | 新增 `util/resource-type.ts`（109 行，6 类资源归一与 `normalizeMaxAssetsByType`）；`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`summary.ts` 163→174、`pipeline/index.ts` 237→241、`index.ts` 79→85；worker 与 external CSS 各自计数、超出不占总上限名额；1222 条/120 文件；文档 139 篇 |
 | 143 | `feat(第142轮): Web 任务级按类型资源配额(maxAssetsByType 校验/回显 + resolveArchiveTypeQuotas + 高级选项 6 输入 + 结果屏类型配额)` | 代码+文档 | `140` | `http-routes.ts` 332→372、`job-state.ts` 242→248、`job-runner.ts` 326→355、`index.html` 347→361、`app.js` 539→566、`result.js` 342→352、`style.css` 1467→1486；新增 `job-type-quota-r142.test.ts` 31 条；1253 条/121 文件；文档 140 篇 |
 | 144 | `feat(第143轮): 重建路线采集接入AbortSignal(capture关键边界检查 + downloadAssets AbortSignal.any/取消不记fail + pipeline/runCapture/web job-runner透传)` | 代码+文档 | `141` | `capture.ts` 362→400、`assets.ts` 180→199、`pipeline/index.ts` 241→245、`job-runner.ts` 355→357；新增 `capture-abort-r143.test.ts`（core 12 + web 1）；1266 条/123 文件；文档 141 篇 |
+| 145 | `feat(第144轮): CLI资源上限旗标--max-assets + parseArgs拆--flag=value` | 代码+文档 | `142` | `cli.ts` 1093→1121（`parseMaxAssets`/`DEFAULT_ASSET_LIMIT`/`assetLimit` 传参/HELP）、`args.ts` 131→145（`=` 与空格等价、登记 `max-assets`）；新增 `cli-max-assets-r144.test.ts` 5 条；1293 条/126 文件；文档 142 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -803,6 +812,16 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2027-01-01 · 第 144 轮（CLI 资源上限旗标 --max-assets + `--flag=value` 解析修复）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1288 条 / 125 文件 | **1293 条 / 126 文件** | 新增 `cli-max-assets-r144.test.ts` 5 条；全量实测 |
+| 编号文档篇数 | 141 篇（01~141） | **142 篇（01~142）** | 新增 `docs/142-第144轮CLI资源上限旗标-max-assets.md` |
+| CLI 资源数量上限 | 库层 `assetLimit` 固定 400，CLI 无对应旗标（只有 Web `KAGE_ARCHIVE_ASSET_LIMIT` / 任务级 `assetLimit` 能调） | **`kage archive --max-assets <n>`（1~5000，默认 400）**：校验先于网络预检，缺值/`0`/`5001`/负数/小数/非数字直接退出 1 且不发请求、不建任务目录 | `cli.ts` 1093→1121、`args.ts` 131→145、测试 `cli-max-assets-r144.test.ts` |
+| `--flag=value` 写法 | 整串当键名（`--max-assets=300` → `flags["max-assets=300"]`），无人读取 → 静默回退默认值，且不报错 | **`--flag=value` 与 `--flag value` 等价**（`parseArgs` 按第一个 `=` 切分，`--tokens=` 空值按开关出现）；`findUnknownFlags` 口径不变 | `args.ts` 131→145 |
+| 架构总览架构基线 | 第143轮 / 代码基线 `9bbcf61` / `docs/01–141`；`cli.ts` 1094 | **第144轮 / 代码基线 `86757a8` / `docs/01–142`；`cli.ts` 1121** | 代码实测行数 + `git log` |
 
 ### 2026-12-23 · 第 143 轮（重建路线采集接入协作取消 AbortSignal）
 

@@ -1,13 +1,13 @@
-# Release Highlights (English Summary)
+﻿# Release Highlights (English Summary)
 
 > **English** | [简体中文](../README.md)
-> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–141`. This page gives English readers a compact map of what the current code does and which round introduced it — the Chinese records and code/tests remain the source of truth.
+> The authoritative, complete history is the Chinese [CHANGELOG.md](../../CHANGELOG.md) plus numbered records in `docs/01–142`. This page gives English readers a compact map of what the current code does and which round introduced it — the Chinese records and code/tests remain the source of truth.
 
-## 1. Current baseline (round 143)
+## 1. Current baseline (round 144)
 
 - Mirror route (`archive`) is the default and recommended workflow; editable rebuild (`capture`/`build`/`all`) remains an optional secondary route.
-- Latest code commit: `79e0b93` (round 143 code: rebuild-route capture cooperative cancellation — `CaptureOptions.signal`/`CaptureRequest.signal`/`DownloadOptions.signal`, 23 capture boundary checks, `downloadAssets` `AbortSignal.any`); round 142 code is `9bbcf61` (round 142 code: Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (round 141: per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (round 140 code: result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (round 139 code: per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
-- Verification baseline: `npm test` = **1288 tests / 125 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
+- Latest code commit: `86757a8` (round 144: CLI resource-count cap `--max-assets` and `--flag=value` argument parsing fix); round 143 code is `79e0b93` (rebuild-route capture cooperative cancellation — `CaptureOptions.signal`/`CaptureRequest.signal`/`DownloadOptions.signal`, 23 capture boundary checks, `downloadAssets` `AbortSignal.any`); round 142 code is `9bbcf61` (Web task-level per-type asset quotas `maxAssetsByType`); round 141 code is `cad3920` (per-type asset quotas `maxAssetsByType` / `--max-type-assets`); round 140 code is `23cfb37` (result/handoff screen rendering split into `public/result.js`); round 139 code is `60cf246` (per-task crawl limits `maxPages`/`assetLimit`); round 138 code is `aec4f9b` (shared in-flight read budget ledger); round 137 code is `00b0b1a` (per-task budgets, CSS fetch retry, favicon gate calibration).
+- Verification baseline: `npm test` = **1293 tests / 126 files**, `npm run typecheck:all` green, `npm run check-docs` = **18/18**.
 - Recent rounds:
 
 | Round | Commit | Summary |
@@ -35,7 +35,9 @@
 | 140 | `23cfb37` | Frontend screen split: S4 result/handoff rendering moved out of `app.js` into `public/result.js` (`window.KageResult={render}`, 342 lines), `app.js` 848→539 lines, `index.html` loads compare.js → result.js → app.js, still vanilla JS no build |
 | 141 | `cad3920` | Per-type asset quotas: `ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`; `util/resource-type.ts` classifies assets into 6 types (image/font/style/script/media/other, URL extension first then kind fallback); worker and external CSS per-type limits, over-quota `skipped` / `超过类型配额（type）` does not consume `assetLimit`; gate reports「超过类型配额被跳过：N 个」separately |
 | 142 | `9bbcf61` | Web task-level per-type asset quotas: `POST /api/jobs` accepts `maxAssetsByType` (six `RESOURCE_TYPES` keys, values 1–5000 integers or numeric strings, validated before job creation, echoed in 201); `resolveArchiveTypeQuotas` forwards it to `runArchive`; workbench「高级选项」adds six quota inputs; result screen echoes a「类型配额」card |
-| 143 | `79e0b93` | Rebuild-route capture cooperative cancellation: CaptureOptions.signal/CaptureRequest.signal/DownloadOptions.signal; 23 	hrowIfAborted(signal) capture boundary checks (first before creating directories); downloadAssets merges cancellation with per-fetch timeout via AbortSignal.any, external abort throws AbortError without retry or per-asset fail; Web rebuild unCapture passes signal; core 12 + web 1 tests |
+| 143 | `79e0b93` | Rebuild-route capture cooperative cancellation: CaptureOptions.signal/CaptureRequest.signal/DownloadOptions.signal; 23 	hrowIfAborted(signal) capture boundary checks (first before creating directories); downloadAssets merges cancellation with per-fetch timeout via AbortSignal.any, external abort throws AbortError without retry or per-asset fail; Web rebuild 
+| 144 | `86757a8` | CLI resource-count cap: `kage archive --max-assets <n>` (integer 1-5000, default 400, same ceiling as `KAGE_ARCHIVE_ASSET_LIMIT`), validated before the network preflight so missing/`0`/`5001`/negative/fractional/non-numeric values exit 1 without any request and without creating a job directory; `parseArgs` now splits `--flag=value` (previously `--max-assets=300` was stored as an unread key and silently fell back to the default), making `=` and whitespace forms equivalent; core 5 tests |
+unCapture passes signal; core 12 + web 1 tests |
 
 ## 2. Earlier milestones (rounds 103–119)
 
