@@ -41,6 +41,14 @@
 
 ---
 
+## 第 144 轮：CLI 资源上限旗标 `--max-assets`
+
+- 背景：归档的资源限制有三条入口，但「总资源上限」这一档只有库层（`ArchiveOptions.assetLimit`，默认 400）与 Web（`KAGE_ARCHIVE_ASSET_LIMIT`、第 139 轮任务级 `assetLimit`）有，CLI `archive` 一直没有旗标——图片几百张的大站想把名额从 400 收紧到 100（省带宽、缩短归档）只能改代码或绕到 Web 跑；第 141 轮补的是「按类型」配额，总量这一维仍是洞。
+- 源码（解析）：`core/src/cli.ts`（1094→1119 行）新增 `parseAssetLimit(value)`：`undefined` → 不覆盖默认值；裸开关缺值/空白、`0`/`5001`/`-1`/`1.5`/`abc` 一律报错并带区间与原值；合法值限定 1~5000 的整数（与 Web 任务级 `assetLimit` 同区间，避免三条入口两套边界）。`archive` 命令里的解析位置在 `await preflight(url, 15_000)` **之前**（与 `--pages`/`--max-bytes`/`--max-type-assets` 同一段「先校验后触网」），并以 `...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg })` 透传给 `archive()`；`--help` 新增 `--max-assets <n>` 一行。
+- 源码（旗标登记与 `=` 写法）：`core/src/util/args.ts`（131 行）把 `max-assets` 同时登记进 `VALUE_FLAGS`（能取值，不会把数字当位置参数）与 `KNOWN_FLAGS`（不被第 65 轮「未知旗标必须 FATAL」误拦，并保留 did-you-mean 建议）；顺带修掉既有缺口——第 65 轮只让 `findUnknownFlags` 认 `--flag=value`，`parseArgs` 一直不拆 `=`，于是 `--max-assets=300` 会被存成没人读的 `"max-assets=300"` 键、命令静默跑回默认 400 且不报错；本轮让 `parseArgs` 把 `--flag=value` 与 `--flag value` 等价处理（布尔/有值/未知开关一致），`--max-assets=abc` 因此也会快速失败。
+- 语义：库层未改（`options.assetLimit ?? 400` 仍是唯一默认值来源）；超限资源仍记 `skipped` / `超过资源上限`、不写盘、不占字节预算，门禁失败原因仍是「超过资源上限被跳过：N 个，副本不完整」；与第 141 轮类型配额的关系不变（总上限先判，被类型配额拒绝的不占总名额）。
+- 测试：新增 `packages/core/test/cli-max-assets-r144.test.ts` 5 条（非法值 6 例真实 CLI 子进程快速失败 + 不触网 + 不留目录；缺值与 `--max-assets=abc` 内联写法报错；`--help` 含旗标与区间；`args.ts` 登记与 `parseArgs` 取值/`=` 等价；`cli.ts` 解析先于 `preflight()` 且透传 `assetLimit` 的结构守卫；本地站 + 真实浏览器 `assetLimit=2` → 2 ok / 4 skipped=超过资源上限 / 跳过项不落盘 / 门禁判「副本不完整」）。定向：新 5 条 + `args`/`review-r131`/`gate-independence` 28 条全过；`typecheck:all` 绿；全量 **1293 条 / 126 文件**（1286 通过 + 4 跳过 + 3 条环境相关失败：`trial-r84` 缺 `.gitignore` 的本地 `jobs/` 固件、`transpile` R82 子像素断言随 Chrome 版本差异、`http.test.ts` 并发跑偶发 `ECONNRESET` 单跑通过）；`check-docs` **17/18**（第 5 项要求全量全绿才能解析单测数，其余 17 项 PASS，实际 1293 与文档口径一致）。
+- 文档：新增 `docs/142-第144轮CLI资源上限-max-assets.md`（编号文档 141→142 篇，源文件仍 85 个：本轮无新增源码文件）；同步 README/docs/README/docs/22/docs/115/docs/116/CHANGELOG 及 `docs/en/` 的 README/usage/cli-reference/architecture/limitations/release-history；顺手修复 docs/115 第 143 轮条目里被吞掉的换行（`` `n- 第 142 轮``）与 docs/en/release-history 的两处控制字符（`	hrowIfAborted` / `unCapture`）。
 ## 第 143 轮：重建路线采集接入 AbortSignal（取消细化）
 
 - 背景：第 121 轮的 Web 协作取消（`POST /api/jobs/:id/cancel` → 共享 `AbortController`）只接通了镜像归档路线；重建路线（Web `mode=rebuild`：`runCapture` → `runBuild` → `verifyJob`）的采集函数 `capture()` 没有 `signal` 参数，`downloadAssets()` 的 fetch 只带单次超时 `AbortSignal.timeout`——取消后重建任务仍会跑完整轮采集直到下一个检查点，在途素材请求也不会中止。本轮把 `signal` 贯穿重建路线的采集段（docs/116 §7 item 3 取消细化的收尾）。
@@ -792,6 +800,7 @@
 | 142 | `feat(第141轮): 按资源类型独立配额(maxAssetsByType/--max-type-assets + resource-type 归类 + 门禁类型跳过文案)` | 代码+文档 | `139` | 新增 `util/resource-type.ts`（109 行，6 类资源归一与 `normalizeMaxAssetsByType`）；`archive-resources.ts` 665→701、`archive.ts` 1139→1152、`cli.ts` 1033→1094、`summary.ts` 163→174、`pipeline/index.ts` 237→241、`index.ts` 79→85；worker 与 external CSS 各自计数、超出不占总上限名额；1222 条/120 文件；文档 139 篇 |
 | 143 | `feat(第142轮): Web 任务级按类型资源配额(maxAssetsByType 校验/回显 + resolveArchiveTypeQuotas + 高级选项 6 输入 + 结果屏类型配额)` | 代码+文档 | `140` | `http-routes.ts` 332→372、`job-state.ts` 242→248、`job-runner.ts` 326→355、`index.html` 347→361、`app.js` 539→566、`result.js` 342→352、`style.css` 1467→1486；新增 `job-type-quota-r142.test.ts` 31 条；1253 条/121 文件；文档 140 篇 |
 | 144 | `feat(第143轮): 重建路线采集接入AbortSignal(capture关键边界检查 + downloadAssets AbortSignal.any/取消不记fail + pipeline/runCapture/web job-runner透传)` | 代码+文档 | `141` | `capture.ts` 362→400、`assets.ts` 180→199、`pipeline/index.ts` 241→245、`job-runner.ts` 355→357；新增 `capture-abort-r143.test.ts`（core 12 + web 1）；1266 条/123 文件；文档 141 篇 |
+| 145 | `feat(第144轮): CLI 资源上限旗标 --max-assets(解析先于preflight + args登记 + 透传assetLimit)` | 代码+文档 | `142` | `cli.ts` 1094→1119（`parseAssetLimit` 1~5000 校验、`--help` 文案、`assetLimit` 透传）、`util/args.ts` 登记 `VALUE_FLAGS`/`KNOWN_FLAGS`；新增 `cli-max-assets-r144.test.ts` 5 条（非法值快速失败/不触网/旗标透传守卫/本地站超限记 skipped）；1293 条/126 文件；文档 142 篇 |
 
 > 「轮次」是本表的序号，**不是提交数**：一次工作轮次可能含多个提交，纯文档/校验器提交不单独占行。
 > 2026-12-06 起每轮的完整口径（旧值 → 新值 → 依据）同时记在上方各轮 `R78` 起的分节，本节只留一行索引。
@@ -803,6 +812,15 @@
 ## 二、口径变更记录（重要）
 
 > 这里记录**文档里的数字/说法变过的地方**，以及为什么变。防止后来人"修正"回旧值。
+
+### 2027-01-01 · 第 144 轮（CLI 资源上限旗标 --max-assets）
+
+| 项 | 旧值 | 新值 | 依据 |
+|---|---|---|---|
+| 单测 / 文件数 | 1288 条 / 125 文件 | **1293 条 / 126 文件** | 新增 `cli-max-assets-r144.test.ts` 5 条；全量实测 |
+| 编号文档篇数 | 141 篇（01~141） | **142 篇（01~142）** | 新增 `docs/142-第144轮CLI资源上限-max-assets.md` |
+| CLI 总资源上限 | 无旗标，固定 400（只有库层 `assetLimit` 与 Web 任务级 `assetLimit` 可调） | **`archive --max-assets <n>`（1~5000 的整数，缺省仍 400）**：`parseAssetLimit` 在 `preflight()` 之前校验（非法值/缺值立即失败、不触网、不留目录），透传 `ArchiveOptions.assetLimit`；`util/args.ts` 的 `VALUE_FLAGS`/`KNOWN_FLAGS` 登记 `max-assets` | `cli.ts` 1094→1119、`util/args.ts` 131 行、测试 `cli-max-assets-r144.test.ts` |
+| 架构总览架构基线 | 第143轮 / 代码基线 `9bbcf61` / `docs/01–141`；cli.ts 1094、pipeline 245 | **第144轮 / 代码基线 `9bbcf61` 之后 / `docs/01–142`；cli.ts 1119、pipeline 245（其余 core/web 文件行数不变）** | 代码实测行数 + `git log` |
 
 ### 2026-12-23 · 第 143 轮（重建路线采集接入协作取消 AbortSignal）
 

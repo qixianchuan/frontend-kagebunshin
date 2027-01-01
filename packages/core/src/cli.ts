@@ -272,6 +272,27 @@ function parseTypeAssets(value: string | undefined): Partial<Record<ResourceType
   return out;
 }
 
+/**
+ * 第 144 轮：解析 `--max-assets`（archive 资源下载上限，1~5000 的整数）。
+ *
+ * 库层 `ArchiveOptions.assetLimit`（默认 400）与 Web 任务级 `assetLimit`（1~5000）早就有，
+ * CLI 一直缺旗标——大站要把资源上限收紧只能改代码或环境变量。区间与 Web 对齐（1~5000），
+ * 让同一份上限在三条入口上语义一致；0 / 负数 / 小数 / 非数字 / 缺值一律报错，
+ * 且校验发生在 preflight() 之前（写错立即失败，不触网、不留空任务目录）。
+ */
+function parseAssetLimit(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value.trim() === "") {
+    throw new Error("--max-assets 需要 1~5000 的整数，例如 --max-assets 200（默认 400）");
+  }
+  const text = value.trim();
+  const n = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > 5000) {
+    throw new Error(`--max-assets 需要 1~5000 的整数，收到：${value}`);
+  }
+  return n;
+}
+
 /** 第 123 轮：解析 --ignore-asset（compare 忽略匹配的资源 URL 正则） */
 function parseIgnoreAsset(value: string | undefined): string[] | undefined {
   if (value === undefined) return undefined;
@@ -419,6 +440,7 @@ kage — 前端影分身之术 CLI
   --no-sitemap       archive 多页时不尝试同源 robots.txt / sitemap.xml 候选
   --keep-query       archive 多页去重/导航本地化区分 query（默认按 origin+pathname 去重忽略 query；keepQuery 下参数按名排序比较）
   --ignore-query-params <names>  keepQuery 下忽略的 query 参数（逗号分隔，精确名或末尾 * 通配，如 utm_*,spm）
+  --max-assets <n>   archive 资源下载上限（1~5000 的整数，默认 400；超出记 skipped=超过资源上限）
   --max-bytes <size> archive 资源总字节预算（CSS+资源写盘总大小，如 10MB / 512KB；超出记 skipped=超过总字节预算）
   --max-archive-bytes <size> archive 整站归档总字节预算（截图+内容快照+页面 HTML+资源，如 50MB / 2GB；入口页必需内容优先，超出跳过可选内容并告警）
   --max-type-assets <type=n,...> archive 按资源类型独立配额（如 image=20,font=4；类型 image/font/style/script/media/other；超出记 skipped=超过类型配额，不占总资源上限名额）
@@ -610,6 +632,8 @@ async function main(): Promise<void> {
       flags["max-archive-bytes"] === undefined
         ? undefined
         : parseMaxBytes(flags["max-archive-bytes"], "--max-archive-bytes");
+    // 第 144 轮：资源下载上限（同样在网络预检之前校验，写错立即失败不触网）
+    const maxAssetsArg = parseAssetLimit(flags["max-assets"]);
     // 第 141 轮：按资源类型独立配额（同样在网络预检之前校验，写错立即失败不触网）
     const maxTypeAssetsArg = parseTypeAssets(flags["max-type-assets"]);
     const verifyViewportsArg = flags["no-verify"]
@@ -634,6 +658,7 @@ async function main(): Promise<void> {
       ...(flags["no-sitemap"] ? { useSitemap: false } : {}),
       ...(flags["keep-query"] ? { keepQuery: true } : {}),
       ...(ignoreQueryParamsArg === undefined ? {} : { ignoreQueryParams: ignoreQueryParamsArg }),
+      ...(maxAssetsArg === undefined ? {} : { assetLimit: maxAssetsArg }),
       ...(maxBytesArg === undefined ? {} : { maxTotalBytes: maxBytesArg }),
       ...(maxArchiveBytesArg === undefined ? {} : { maxArchiveBytes: maxArchiveBytesArg }),
       ...(maxTypeAssetsArg === undefined ? {} : { maxAssetsByType: maxTypeAssetsArg }),

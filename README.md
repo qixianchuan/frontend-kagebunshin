@@ -46,7 +46,7 @@ npm run web                                     # 或启动 Web 工作台
 ---
 
 <details>
-<summary>📖 完整文档（原样保留：产品愿景、141 篇文档索引、命令手册、实测数据与边界）</summary>
+<summary>📖 完整文档（原样保留：产品愿景、142 篇文档索引、命令手册、实测数据与边界）</summary>
 
 # 前端影分身之术 · frontend-kagebunshin
 
@@ -126,7 +126,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（141 篇怎么读）| v1 |
+| **[docs/README.md](docs/README.md)** | **📖 文档索引 + 按角色的阅读路径**（142 篇怎么读）| v1 |
 | [README.en.md](README.en.md) | English README + [English docs hub](docs/en/README.md)（hub + 13 篇英文维护文档：quickstart/usage/cli-reference/web-workbench/artifacts/verification/troubleshooting/limitations/security/development/architecture/real-site-test/release-history；与中文主文档同步维护）| v1 |
 | **[docs/22-已知限制清单.md](docs/22-已知限制清单.md)** | **⚠️ 能力边界**：能做什么/不能做什么、评分怎么读、排障入口 | v1 |
 | **[CHANGELOG.md](CHANGELOG.md)** | 提交 ↔ 文档轮次对照 + **口径变更记录**（旧值→新值+依据）| v1 |
@@ -139,7 +139,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/07-D1-采集落地记录.md](docs/07-D1-采集落地记录.md) | 采集器实测数据（4 个真实站点）、踩到的 5 个坑与修法、已知限制 | v1 |
 | [docs/08-D3-直译与评分.md](docs/08-D3-直译与评分.md) | 直译 HTML/CSS、命名规则、还原度口径 | v1 |
 | [docs/09-D6-端到端测试记录.md](docs/09-D6-端到端测试记录.md) | 三个真 bug（伪元素素材/css 相对路径/无重试）与产物健康检查 | v1 |
-| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1288**）+ 6 站 E2E + 移动端 | v1 |
+| [docs/10-D7-端到端测试体系.md](docs/10-D7-端到端测试体系.md) | 端到端测试体系建立（当时 33 单测，**现 1293**）+ 6 站 E2E + 移动端 | v1 |
 | [docs/11-D8-对齐记录与剪枝.md](docs/11-D8-对齐记录与剪枝.md) | 文档与代码逐条对齐，修 4 个缺陷（2 个静默型），DOM 剪枝降 74.6% 节点零像素代价 | v1 |
 | [docs/12-D9-多轮CodeReview.md](docs/12-D9-多轮CodeReview.md) | 三轮 review，修 5 个缺陷（含 2 个「假绿」判据缺陷），单测 56→77（**当时**）| v1 |
 | [docs/13-D4-布局推断.md](docs/13-D4-布局推断.md) | D4 布局推断：判据 R1~R12、收益归因（flex 净贡献≈0）、验收指标 | v1 |
@@ -270,6 +270,7 @@ npm run kage -- serve <任务号> --port 8123      # 浏览器打开 http://127.
 | [docs/139-第141轮按资源类型独立配额-max-type-assets.md](docs/139-第141轮按资源类型独立配额-max-type-assets.md) | 第141轮：按资源类型独立配额 —— `ArchiveOptions.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`；`util/resource-type.ts` 把资源归一到 6 类（image/font/style/script/media/other），worker 与 external CSS 各自计数，超出记 `skipped`/`超过类型配额（type）` 且不占总上限名额，门禁失败原因单独列「超过类型配额被跳过」 | v1 |
 | [docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md](docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md) | 第142轮：Web 任务级按类型资源配额 —— POST /api/jobs 接受 maxAssetsByType（6 类资源各 1~5000 或省略，白名单校验先于建任务/启动，非法 400）；JobState.maxAssetsByType + resolveArchiveTypeQuotas 透传 runArchive；工作台高级选项加 6 个输入（quota-image…quota-other），结果屏镜像摘要回显「类型配额」 | v1 |
 | [docs/141-第143轮重建路线采集接入AbortSignal.md](docs/141-第143轮重建路线采集接入AbortSignal.md) | 第143轮：重建路线采集接入 AbortSignal —— `CaptureRequest.signal` 经 `runCapture` 透传到 `capture()`（23 处关键边界 `throwIfAborted(signal)`，首次在建目录前），`downloadAssets` 用 `AbortSignal.any([timeout, opts.signal])` 中止在途 fetch（外部取消不重试不记 fail，本机单次超时仍重试一次记 fail），Web `job-runner` 重建分支传入共享 `signal`；新增 core 12 + web 1 条测试（真实浏览器双视口 + 真实服务取消集成） | v1 |
+| [docs/142-第144轮CLI资源上限-max-assets.md](docs/142-第144轮CLI资源上限-max-assets.md) | 第144轮：CLI 新增 `archive --max-assets <n>`（1~5000 的整数，默认 400，与 Web 任务级 `assetLimit` 同区间）——`parseAssetLimit` 在 `preflight()` 之前校验（非法值/缺值立即失败、不触网不留目录）、透传 `ArchiveOptions.assetLimit`，超限资源照旧记 `skipped`/`超过资源上限` 并让镜像门禁判「副本不完整」 | v1 |
 | [references/README.md](references/README.md) | 外部参考物清单与校验值（二进制本身不入库） | - |
 
 ## 快速开始
@@ -347,7 +348,7 @@ mirror/mirror-report.json    画面校验报告（入口页 + pages[] 逐页明�
 ## 测试
 
 ```bash
-npm test                    # 1288 个单测（125 文件：重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型配额/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
+npm test                    # 1293 个单测（126 文件：CLI 资源上限 max-assets/重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型配额/schema/直译/剪枝/布局推断/令牌提取/颜色科学/边框/告警通道/SSRF 防护/CSS 值校验/编排层/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像文字内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板识别/引用校验/参数解析/移动端/flow识别/serve/zip/gap完成度/e2e判定/素材失败分类/固定试用与冻结复测/静态产物页面健康判定）
 npm run e2e                 # 6 站全链路回归（桌面 1440 + 移动端 375 双表，容差按 regression.json 匹配布局）
 npm run fidelity            # 内容保真度对账（文字/SVG/图片/交互，像素分看不出的丢失）
 npm run web                 # Web 工作台（默认拒绝环回/私网目标）http://127.0.0.1:5173
@@ -548,7 +549,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 
 ### 质量保障
 
-- **1288 个单测**（125 文件），覆盖 重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型独立配额/采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/预算预占对齐/资源预算流式早停/并发在途预算账本/Web 归档预算摘要与整站预算配置/任务级采集上限 maxPages·assetLimit/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
+- **1293 个单测**（126 文件），覆盖 CLI 资源上限 --max-assets/重建路线采集取消 AbortSignal/Web 任务级按类型配额 maxAssetsByType/前端按屏拆分 result.js/资源类型独立配额/采集/直译/剪枝/布局/令牌/评分/保真度/内容完整性门禁/SVG 原语/镜像资源与画面校验/镜像内容与多视口/Shadow DOM 采集/sitemap 多页发现/keep-query 查询参数规范化与忽略规则/页面身份键与多页队列/整站总字节预算/预算预占对齐/资源预算流式早停/并发在途预算账本/Web 归档预算摘要与整站预算配置/任务级采集上限 maxPages·assetLimit/参数边界与评审修复/归档差异对比/Web 任务对比 API/Web 配置集中解析/前端拆分 compare.js/资源总字节预算/Web 队列与取消/挑战页预检/镜像产物契约/归档资源图/页面快照/Web任务运行器/HTTP IO/路由处理/公共入口/模板/状态机/flow/路径重写/serve 安全/内化差距/固定试用与冻结复测/静态产物页面健康
 - **6 站 e2e 回归**：像素分 + 命名 + 引用完整性 + 产物健康（0 console 错误 / 0 破图）
 - **内容保真度审计**（`npm run fidelity`）：文字/SVG/图片/交互四维对账，
   抓像素分看不出的丢失（历史上靠它抓到「SVG 全丢」「描边图标被填实心」等真缺陷）
@@ -575,6 +576,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 - **归档对比增强（二）**（第125轮）——`kage compare` 共同页 `extraShots` 额外视口逐个视觉对比（`pages[].extraVisuals`，任一视口 <99.9 即 `visualChanged`/`changed`）；HTML 哈希变化时输出 `pages[].htmlChange` 首个差异片段摘要（`offset`/`removedLength`/`addedLength`/`before`/`after`，每侧 ≤260 字符并 `…` 折叠），并导出纯函数 `htmlChangePreview`（见 [docs/123](docs/123-第125轮归档对比增强二-额外视口视觉与HTML差异摘要.md)）
 - **Web 任务对比**（第126轮）——新增 `GET /api/compare?a=<jobA>&b=<jobB>`（缺参 400 / 任务不存在 404 / 缺镜像归档 409 / 对比错误 422，正常返回 `diffArchives` 报告）与首屏「对比两次镜像」面板：仅列出已完成（S4）镜像任务，至少两个时显示，默认旧→新，展示摘要条、入口文字/画面相似度、页面状态与额外视口、`htmlChange` 折叠片段、资源变化列表（见 [docs/124](docs/124-第126轮Web任务对比-API与工作台对比面板.md)）
 - **Web 配置集中化与对比忽略规则**（第127轮）——新增 `packages/web/src/config.ts`：`parseWebConfig(env)`/`envInt`/`runnerConfigFor` 统一解析端口/主机/任务根/试用开关/镜像页数/资源数/总字节预算/并发上限，非法值安全回落默认（端口不再可能 NaN），`server.ts` 460→446 行；`GET /api/compare` 支持可重复 `ignore=<regex>`（≤20 条、单条 ≤500 字符、非法 400）透传 `ignoreAssetPatterns`，工作台面板新增可选忽略资源正则输入并记忆在 localStorage（见 [docs/125](docs/125-第127轮Web配置集中化与对比忽略规则.md)）
+- **CLI 资源上限旗标 `--max-assets`**（第144轮）——库层 `ArchiveOptions.assetLimit`（默认 400）与 Web 任务级 `assetLimit`（1~5000）早就有，CLI `archive` 却一直没有对应旗标。新增 `--max-assets <n>`（1~5000 的整数，缺省仍 400，与 Web 同区间）：`parseAssetLimit` 在 `preflight()` 之前校验（`0`/负数/小数/非数字/缺值立即报错，不发请求、不创建任务目录），值以 `assetLimit` 透传给 `archive()`；超限资源照旧记 `skipped`/`超过资源上限`，门禁如实判「副本不完整」（见 [docs/142](docs/142-第144轮CLI资源上限-max-assets.md)）。
 - **重建路线采集接入协作取消**（第143轮）——把第 121 轮的 Web 任务协作取消接通重建路线采集：`CaptureRequest.signal` → `runCapture` → `capture()` 23 处 `throwIfAborted(signal)` 关键边界检查（首次在建目录之前，已取消不建目录；导航重试/滚动/稳定性等待/双视口截图/素材下载前后均检查），`downloadAssets` 用 `AbortSignal.any([timeout, opts.signal])` 中止在途 fetch（外部取消抛 `AbortError`、不重试、不记 `status=fail`；本机单次超时仍重试一次记失败），`web/src/job-runner.ts` 重建分支向 `runCapture` 传入共享 `signal`（见 [docs/141](docs/141-第143轮重建路线采集接入AbortSignal.md)）。
 - **Web 任务级按类型资源配额**（第142轮）——把第 141 轮的 `maxAssetsByType` 接通 Web 全链路：`POST /api/jobs` 接受 `maxAssetsByType` 对象（6 个 `RESOURCE_TYPES` 键，值 `1~5000` 整数或数字字符串；未知类型/`__proto__`/0/负数/小数/超界/非对象一律 400 且不建任务不启动，`{}`/null/缺省不启用），`JobState.maxAssetsByType` 随任务快照透传，`resolveArchiveTypeQuotas(job)` 条件展开传给 `runArchive`（无服务端默认值）；工作台「高级选项」新增 6 个按类型配额输入（`typeQuotas()` 复用 `limitInt`，全空不发字段，提交期间禁用）；结果屏镜像摘要回显「类型配额：图片 20 · 字体 4」（见 [docs/140](docs/140-第142轮Web任务级按类型资源配额-maxAssetsByType.md)）
 - **按资源类型独立配额**（第141轮）——新增 `util/resource-type.ts`（109 行）：`RESOURCE_TYPES`（image/font/style/script/media/other）与 `classifyResourceType(kind, url)`（URL 扩展名优先——`css-ref`/`js-dep` 这类来源 kind 不携带真实类型；认不出再按 kind 兜底）、`normalizeMaxAssetsByType`；`ArchiveOptions.maxAssetsByType` / `ArchiveRequest.maxAssetsByType` / CLI `--max-type-assets image=20,font=4`（未知类型/重复类型/非 ≥1 整数在预检前报错，库层校验先于建目录）；worker 在总上限之后判类型配额，超出记 `skipped`/`超过类型配额（type）` 且**不占 assetLimit 名额**；external CSS 计入 style 配额并告警；门禁失败原因单独写「超过类型配额被跳过：N 个」（见 [docs/139](docs/139-第141轮按资源类型独立配额-max-type-assets.md)）
@@ -601,7 +603,7 @@ people 取 9453px 主布局 —— 该站有 3 个真实布局，其它文档高
 | 2 | ~~**混排文字**~~ | ✅ **已完成**（R19~R23，文字 60%→97%，flow 默认开）|
 | 3 | **图片内文字识别** | apple 类站点保真 **90%**（R27 时 84%）的剩余缺口是位图文字，需 OCR，非克隆范畴 |
 | 4 | **重建路线 SPA 采集提速 / 深色** | M2 范围（镜像路线第 120 轮已支持 1440/375 双视口校验） |
-| 5 | **镜像路线后续** | 参数值级 query 白名单/黑名单、重建路线深色/OCR、剩余前端按屏拆分（第 143 轮已完成重建路线采集接入 AbortSignal（capture 关键边界 23 处取消检查 + downloadAssets AbortSignal.any 中止在途 fetch 且取消不重试不记 fail + pipeline/runCapture/web job-runner 透传 signal；Web 真实服务重建取消集成测试）；第 142 轮已完成 Web 任务级按类型资源配额 `maxAssetsByType`（`POST /api/jobs` 校验 + `resolveArchiveTypeQuotas` + 工作台高级选项 6 类输入 + 结果屏「类型配额」回显）；第 141 轮已完成按资源类型独立配额 `maxAssetsByType` / `--max-type-assets`（6 类资源各自名额、超出记 `超过类型配额（type）`、不占总上限名额、门禁单独失败原因）；第 140 轮已完成结果屏/交付屏渲染拆出 `public/result.js`（`window.KageResult={render}`，342 行），`app.js` 848→539 行，`index.html` 按 compare.js → result.js → app.js 加载；第 139 轮已完成 Web 任务级采集上限 `maxPages`/`assetLimit`（API + 工作台高级选项）；第 138 轮已完成并发在途读取预算账本 `createInFlightLedger` 收尾 R134-4；第 137 轮已完成任务级预算参数 / CSS 重试 / favicon 门禁校准；第 135 轮已完成 Web 工作台归档预算摘要 `byteBudget` 展示与恢复校验；第 134 轮已完成归档资源预算流式早停 `readResponseWithLimit`：Content-Length 预检+分块 cancel 与超时 AbortError 语义修复；第 133 轮已完成整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` 与 `byteBudget` 摘要、`util/bytes.ts` 预算追踪器；第 132 轮已完成 `pageIdentityKey` 统一页面身份键、多页 BFS 抽离 `page-frontier.ts` 与 sitemap 查询候选去重联动；第 131 轮已完成 code review 修复：参数边界、死类型清理、校验先于 mkdir/preflight；第 130 轮已完成 keepQuery 参数排序规范化与 `--ignore-query-params` 忽略规则；第 128 轮已完成对比面板拆出为 `public/compare.js`；第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
+| 5 | **镜像路线后续** | 参数值级 query 白名单/黑名单、重建路线深色/OCR、剩余前端按屏拆分（第 144 轮已完成 CLI 资源上限旗标 `archive --max-assets`（1~5000，`parseAssetLimit` 在 preflight 之前校验、透传 `assetLimit`，超限记 `skipped`/`超过资源上限`）；第 143 轮已完成重建路线采集接入 AbortSignal（capture 关键边界 23 处取消检查 + downloadAssets AbortSignal.any 中止在途 fetch 且取消不重试不记 fail + pipeline/runCapture/web job-runner 透传 signal；Web 真实服务重建取消集成测试）；第 142 轮已完成 Web 任务级按类型资源配额 `maxAssetsByType`（`POST /api/jobs` 校验 + `resolveArchiveTypeQuotas` + 工作台高级选项 6 类输入 + 结果屏「类型配额」回显）；第 141 轮已完成按资源类型独立配额 `maxAssetsByType` / `--max-type-assets`（6 类资源各自名额、超出记 `超过类型配额（type）`、不占总上限名额、门禁单独失败原因）；第 140 轮已完成结果屏/交付屏渲染拆出 `public/result.js`（`window.KageResult={render}`，342 行），`app.js` 848→539 行，`index.html` 按 compare.js → result.js → app.js 加载；第 139 轮已完成 Web 任务级采集上限 `maxPages`/`assetLimit`（API + 工作台高级选项）；第 138 轮已完成并发在途读取预算账本 `createInFlightLedger` 收尾 R134-4；第 137 轮已完成任务级预算参数 / CSS 重试 / favicon 门禁校准；第 135 轮已完成 Web 工作台归档预算摘要 `byteBudget` 展示与恢复校验；第 134 轮已完成归档资源预算流式早停 `readResponseWithLimit`：Content-Length 预检+分块 cancel 与超时 AbortError 语义修复；第 133 轮已完成整站归档总字节预算 `--max-archive-bytes` / `maxArchiveBytes` 与 `byteBudget` 摘要、`util/bytes.ts` 预算追踪器；第 132 轮已完成 `pageIdentityKey` 统一页面身份键、多页 BFS 抽离 `page-frontier.ts` 与 sitemap 查询候选去重联动；第 131 轮已完成 code review 修复：参数边界、死类型清理、校验先于 mkdir/preflight；第 130 轮已完成 keepQuery 参数排序规范化与 `--ignore-query-params` 忽略规则；第 128 轮已完成对比面板拆出为 `public/compare.js`；第 127 轮已完成 Web 配置集中化与 Web 对比忽略规则；第 126 轮已完成 Web 任务对比 API 与工作台面板；第 125 轮已完成 compare 额外视口视觉与 HTML 变化摘要；第 124 轮已完成归档资源总字节预算 `--max-bytes`；第 123 轮已完成归档对比逐页视觉与 `--ignore-asset`；第 122 轮已完成两次归档差异对比与 `--keep-query`；第 121 轮已完成多页过滤深度、Web 队列取消、挑战页识别） |
 
 完整的分期整改记录见 [docs/16](docs/16-CodeReview与分期整改.md)。
 

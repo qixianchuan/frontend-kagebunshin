@@ -126,7 +126,7 @@ Common options: `--out <dir>`, `--channel chrome|msedge`, `--viewport 1440x900`,
 
 ```bash
 npm run typecheck:all       # strict TypeScript for core + web
-npm test                    # 1288 unit tests / 125 files
+npm test                    # 1293 unit tests / 126 files
 npm run e2e                 # six-site end-to-end regression (desktop 1440 + mobile 375)
 npm run fidelity            # content fidelity audit (text/SVG/images/interactions)
 npm run check-docs          # 18 documentation consistency checks (incl. English links/switchers/orphans)
@@ -161,7 +161,7 @@ packages/web/src/
   job-runner.ts               runPipeline + artifactRel + Job/RunnableJob shapes
   job-state.ts                S0–S4/FAILED state machine
   public/                     vanilla JS workbench UI (round 142: app.js 566 lines + result.js 352 lines + compare.js 198 lines, no build step; round 135: result screen renders archive `byteBudget` cards when present)
-docs/                         numbered Chinese engineering records (01–141) + index
+docs/                         numbered Chinese engineering records (01–142) + index
 docs/en/                      maintained English docs (hub + 13 guides; see docs/en/README.md)
 ```
 

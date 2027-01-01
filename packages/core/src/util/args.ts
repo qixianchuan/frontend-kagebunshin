@@ -24,7 +24,7 @@ const VALUE_FLAGS = new Set([
   "out", "channel", "viewport", "mobile", "settle", "idle-timeout", "nav-timeout",
   "name", "css-dir", "layout", "entry", "port", "rebuilt-entry", "base-html",
   "threshold", "grid", "rules", "snapshot", "css", "tokens", "flow", "pages",
-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
+  "verify-viewports", "content-threshold", "include", "exclude", "depth", "ignore-asset", "max-assets", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
 ]);
 
 /**
@@ -47,7 +47,7 @@ export const KNOWN_FLAGS: ReadonlySet<string> = new Set([
   "name", "css", "css-dir", "layout", "entry", "port",
   "rebuilt-entry", "rebuilt-sub", "base-html", "space",
   "threshold", "grid", "rules", "snapshot", "sites", "url", "job", "pages",
-  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json", "ignore-asset", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
+  "verify-viewports", "content-threshold", "include", "exclude", "depth", "no-sitemap", "keep-query", "json", "ignore-asset", "max-assets", "max-bytes", "max-archive-bytes", "max-type-assets", "ignore-query-params",
 ]);
 
 /**
@@ -85,16 +85,24 @@ export function parseArgs(argv: string[]): ParsedArgs {
       positional.push(a);
       continue;
     }
-    const key = a.slice(2);
+    // `--flag=value` 与 `--flag value` 等价（第 144 轮）：只有 findUnknownFlags 认 `=`
+    // 而 parseArgs 不拆的话，`--max-assets=300` 会被存成 `"max-assets=300"` 这个没人读的键，
+    // 表现为「旗标静默失效、跑回默认值」——正是本文件开头那张表要防的坑。
+    const eq = a.indexOf("=");
+    const hasInlineValue = eq > 2;
+    const key = hasInlineValue ? a.slice(2, eq) : a.slice(2);
+    const inlineValue = hasInlineValue ? a.slice(eq + 1) : undefined;
     if (BOOLEAN_FLAGS.has(key)) {
-      flags[key] = "true";
+      flags[key] = inlineValue === undefined ? "true" : inlineValue;
       continue;
     }
     const next = argv[i + 1];
     if (VALUE_FLAGS.has(key)) {
       // 有值开关：只接受「不像开关、也不像 URL/协议」的下一个词。
       // 缺值时留 "true" 交给命令层报错（parseMs/parseViewport 会明确说需要什么）。
-      if (next !== undefined && !next.startsWith("--") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(next)) {
+      if (inlineValue !== undefined) {
+        flags[key] = inlineValue;
+      } else if (next !== undefined && !next.startsWith("--") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(next)) {
         flags[key] = next;
         i++;
       } else {
@@ -103,7 +111,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
     // 未知开关：沿用旧行为（下一个不是 -- 就取值），保证既有用法不变
-    if (next && !next.startsWith("--")) {
+    if (inlineValue !== undefined) {
+      flags[key] = inlineValue;
+    } else if (next && !next.startsWith("--")) {
       flags[key] = next;
       i++;
     } else {
